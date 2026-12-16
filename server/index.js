@@ -8,6 +8,7 @@ app.use(express.json({ limit: '1mb' }));
 app.use('/api/client', require('./client'));
 app.use('/api/reports', require('./reports'));
 app.use('/api/finance', require('./finance').router);
+app.use('/api/settings', require('./settings'));
 app.use('/api', require('./staff'));
 app.use(express.static(path.join(__dirname, '../public')));
 
@@ -19,4 +20,7 @@ app.use((err, req, res, next) => {
 });
 
 const port = process.env.PORT || 3000;
-init().then(() => app.listen(port, () => console.log(`EXPO CARGO AST: http://localhost:${port}`))).catch((e) => { console.error(e); process.exit(1); });
+init().then(() => {
+  app.listen(port, () => console.log(`EXPO CARGO AST: http://localhost:${port}`));
+  require('./backup').start(); // ежедневная резервная копия базы
+}).catch((e) => { console.error(e); process.exit(1); });

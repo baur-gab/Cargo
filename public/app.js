@@ -647,7 +647,37 @@ VIEWS.audit = async (el) => {
 };
 
 const soon = (t, s) => async (el) => { head(t, s); el.innerHTML = `<div class="card"><div class="empty">Раздел в разработке: ${esc(s)}</div></div>`; };
-VIEWS.telegram = soon('Telegram', 'бот для клиентов и бот приёмщика с распознаванием фото подключаются следующим этапом');
+const autoSettings = () => api('GET', '/settings/auto');
+const sw = (id, on) => `<label class="row" style="gap:8px;font-weight:600"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} style="width:22px;height:22px;min-height:auto">Включено</label>`;
+
+VIEWS.telegram = async (el) => {
+  head('Telegram', 'Бот для клиентов и склада, напоминания и вечерний отчёт');
+  if (S.user.role !== 'owner') { el.innerHTML = '<div class="card"><div class="empty">Настройки Telegram меняет главный администратор</div></div>'; return; }
+  const s = await autoSettings();
+  const link = s.bot ? `https://t.me/${s.bot}` : '';
+  el.innerHTML = `<div class="cards">
+      ${tile('s1', '#229ed9', 'tg', 'Бот', s.bot ? '@' + esc(s.bot) : 'не запущен', s.bot_alive ? '<span class="up">● работает</span>' : '<span class="down">● не на связи</span>')}
+      ${tile('s2', '#12a37a', 'users', 'Клиентов в Telegram', fmt(s.clients_linked), 'получают уведомления')}
+    </div>
+    <div class="grid2b g11">
+      <div class="card"><h3>Напоминания клиентам</h3><p class="hint">Если товар лежит на складе долго, бот сам напомнит клиенту и напишет, сколько к оплате. Одно сообщение на каждый срок, только днём (10:00–20:00).</p>
+        <div class="list">${sw('re', s.reminders_enabled)}<label class="f">Напоминать, когда товар лежит (дней)<input id="rd" value="${esc(s.reminder_days.split(',').join(', '))}" placeholder="3, 7, 14"></label>
+        <button class="btn" id="rs">Сохранить</button><div id="rm"></div></div></div>
+      <div class="card"><h3>Вечерний отчёт владельцу</h3><p class="hint">Каждый день в это время бот пришлёт главному администратору итоги дня: сколько принято и выдано, сколько денег получено и долги.</p>
+        <div class="list">${sw('pe', s.report_enabled)}<label class="f">Время<input id="pt" type="time" value="${esc(s.report_time)}"></label>
+        <div class="msg ${s.owners.length ? 'ok' : 'wr'}">${s.owners.length ? `Получат: ${s.owners.map((o) => esc(o.full_name)).join(', ')}` : `Главный администратор ещё не вошёл в бота. Откройте ${link ? `<a href="${link}" target="_blank" rel="noopener">@${esc(s.bot)}</a>` : 'бота'}, нажмите «Старт» → «Я сотрудник» и введите логин и пароль сайта.`}</div>
+        ${s.report_last ? `<small style="color:var(--mut)">Последний отчёт: ${dshort(s.report_last)}</small>` : ''}
+        <div class="row"><button class="btn" id="ps">Сохранить</button><button class="btn sec" id="pn" ${s.owners.length ? '' : 'disabled'}>Прислать отчёт сейчас</button></div><div id="pm"></div></div></div>
+    </div>
+    <div class="card"><h3>Как клиенту подключить уведомления</h3><ol style="margin:0;padding-left:20px;line-height:1.7">
+      <li>Открыть бота ${link ? `<a href="${link}" target="_blank" rel="noopener">@${esc(s.bot)}</a>` : ''} и нажать «Старт».</li>
+      <li>Нажать «📱 Поделиться номером». Номер должен совпасть с номером в базе.</li>
+      <li>Если номер другой: «Клиенты» → «Изменить» → «Сделать ссылку для подключения» и отправить её клиенту.</li></ol>
+      <p class="hint">В боте клиент видит свои посылки на складе, сумму к оплате и историю.</p></div>`;
+  $('#rs').onclick = act(async () => { try { await api('PUT', '/settings/auto', { reminders_enabled: $('#re').checked, reminder_days: $('#rd').value }); msg($('#rm'), 'Сохранено', 'ok'); } catch (e) { msg($('#rm'), e.message); } });
+  $('#ps').onclick = act(async () => { try { await api('PUT', '/settings/auto', { report_enabled: $('#pe').checked, report_time: $('#pt').value }); msg($('#pm'), 'Сохранено', 'ok'); } catch (e) { msg($('#pm'), e.message); } });
+  $('#pn').onclick = act(async () => { await api('POST', '/settings/report-now'); msg($('#pm'), 'Отчёт придёт в Telegram в течение минуты', 'ok'); });
+};
 
 // ---------- отчёты ----------
 const C_IN = '#2f6bff', C_OUT = '#12a37a';
@@ -806,7 +836,20 @@ VIEWS.reports = async (el) => {
   });
   await load();
 };
-VIEWS.settings = soon('Настройки', 'смена пароля, параметры системы');
+VIEWS.settings = async (el) => {
+  head('Настройки', 'Резервные копии базы');
+  const s = await autoSettings();
+  const mb = (n) => (n / 1048576).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' МБ';
+  el.innerHTML = `<div class="card"><h3>Резервные копии базы</h3>
+    <p class="hint">Раз в сутки, пока компьютер включён, сайт сам сохраняет копию всей базы (клиенты, посылки, взвешивания, оплаты). Если компьютер был выключен, копия сделается при следующем запуске. Старые копии удаляются, остаются последние.</p>
+    ${s.backup_error ? `<div class="msg er">Последняя попытка не удалась: ${esc(s.backup_error)}</div>` : ''}
+    <div class="msg ${s.backups.length ? 'ok' : 'wr'}">${s.backups.length ? `Последняя копия: <b>${dt(s.backups[0].at)}</b>` : 'Копий ещё нет'}</div>
+    <p class="hint">Папка с копиями: <b class="mono">${esc(s.backup_dir)}</b>. Для надёжности иногда копируйте эту папку на флешку или в облако (Google Диск).</p>
+    <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><label class="f">Сколько копий хранить<input id="bk" type="number" min="3" max="365" value="${s.backup_keep}"></label><button class="btn sec" id="bs" style="align-self:end">Сохранить</button><button class="btn" id="bn" style="align-self:end">Сделать копию сейчас</button></div><div id="bm" style="margin-top:10px"></div>
+    <div class="tbl" style="margin-top:12px"><table><thead><tr><th>Файл</th><th>Когда</th><th>Размер</th></tr></thead><tbody>${s.backups.map((b) => `<tr><td class="mono">${esc(b.name)}</td><td>${dt(b.at)}</td><td>${mb(b.size)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">Пока нет</td></tr>'}</tbody></table></div></div>`;
+  $('#bs').onclick = act(async () => { try { await api('PUT', '/settings/auto', { backup_keep: $('#bk').value }); msg($('#bm'), 'Сохранено', 'ok'); } catch (e) { msg($('#bm'), e.message); } });
+  $('#bn').onclick = act(async () => { $('#bn').disabled = true; msg($('#bm'), 'Сохраняю…', 'wr'); try { await api('POST', '/settings/backup-now'); VIEWS.settings(el); } catch (e) { msg($('#bm'), e.message); $('#bn').disabled = false; } });
+};
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 (async () => { if (S.token) { try { await loadBranches(); } catch {} } render(); })();

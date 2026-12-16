@@ -105,4 +105,4 @@ r.delete('/payments/:id', roles('owner'), wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-module.exports = { router: r, getTariff, clientDebt, addPayment, METHODS };
+module.exports = { router: r, getTariff, clientDebt, addPayment, balances, METHODS };

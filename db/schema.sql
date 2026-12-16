@@ -165,5 +165,7 @@ CREATE TABLE IF NOT EXISTS payments (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS payments_client_idx ON payments(client_id);
+-- напоминание клиенту: после скольких дней на складе уже напомнили об этой посылке (0 — ещё не напоминали)
+ALTER TABLE parcels ADD COLUMN IF NOT EXISTS reminded_days int NOT NULL DEFAULT 0;
 
 INSERT INTO counters(name,last_value) VALUES ('client_code',1000) ON CONFLICT DO NOTHING;

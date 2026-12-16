@@ -189,7 +189,35 @@ async function handleManual(msg, link, track, codeRaw) {
 //  2) персональная ссылка t.me/<бот>?start=c<токен>, которую сотрудник делает на сайте в карточке клиента.
 const normPhone = (s) => { let d = String(s ?? '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '7') d = '8' + d.slice(1); if (d.length === 10) d = '8' + d; return d; };
 const CONTACT_KB = { reply_markup: { keyboard: [[{ text: '📱 Поделиться номером', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true } };
-const CLIENT_KB = { reply_markup: { keyboard: [[{ text: '📦 Мои посылки' }]], resize_keyboard: true } };
+const CLIENT_KB = { reply_markup: { keyboard: [[{ text: '📦 Мои посылки' }, { text: '💰 К оплате' }], [{ text: '🕘 История' }]], resize_keyboard: true } };
+const fin = require('../server/finance');
+const tenge = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₸';
+const dmy = (d) => new Date(d).toLocaleDateString('ru-RU');
+
+async function clientDebtText(mine) {
+  const lines = [];
+  let total = 0;
+  for (const c of mine) {
+    const d = await fin.clientDebt(pool, c.id); total += Math.max(0, d.debt);
+    lines.push(`<b>EXPO${c.code}</b>: начислено ${tenge(d.charged)}, оплачено ${tenge(d.paid)}${d.debt > 0 ? `, <b>к оплате ${tenge(d.debt)}</b>` : d.debt < 0 ? `, переплата ${tenge(-d.debt)}` : ', долга нет'}`);
+  }
+  const t = await fin.getTariff();
+  return `💰 ${total > 0 ? `К оплате: <b>${tenge(total)}</b>` : 'Долга нет'}\n\n${lines.join('\n')}${t ? `\n\nТариф: ${tenge(t)} за 1 кг. Оплатить можно при получении товара.` : ''}`;
+}
+async function clientHistoryText(chat) {
+  const { rows } = await pool.query(
+    `SELECT * FROM (
+       SELECT p.received_at at, 'in' k, p.track, NULL::numeric amount, c.code FROM parcels p JOIN clients c ON c.id=p.client_id WHERE c.telegram_chat_id=$1 AND p.received_at IS NOT NULL
+       UNION ALL SELECT p.issued_at, 'out', p.track, NULL, c.code FROM parcels p JOIN clients c ON c.id=p.client_id WHERE c.telegram_chat_id=$1 AND p.issued_at IS NOT NULL
+       UNION ALL SELECT w.created_at, 'w', w.weight_kg::text, w.amount, c.code FROM weighings w JOIN clients c ON c.id=w.client_id WHERE c.telegram_chat_id=$1
+       UNION ALL SELECT y.created_at, 'pay', NULL, y.amount, c.code FROM payments y JOIN clients c ON c.id=y.client_id WHERE c.telegram_chat_id=$1
+     ) x ORDER BY at DESC LIMIT 20`, [chat]);
+  const transit = (await pool.query(`SELECT count(*)::int n FROM parcels p JOIN clients c ON c.id=p.client_id WHERE c.telegram_chat_id=$1 AND p.status='in_transit'`, [chat])).rows[0].n;
+  if (!rows.length) return 'История пока пустая.';
+  const t = { in: (x) => `📥 Пришёл на склад: <code>${esc(x.track)}</code>`, out: (x) => `✅ Выдан: <code>${esc(x.track)}</code>`,
+    w: (x) => `⚖️ Взвешено ${Number(x.track).toLocaleString('ru-RU')} кг${x.amount != null ? ` — ${tenge(x.amount)}` : ''}`, pay: (x) => `💳 Оплата ${tenge(x.amount)}` };
+  return `🕘 Последние события:\n\n${rows.map((x) => `${dmy(x.at)} · ${t[x.k](x)}`).join('\n')}${transit ? `\n\nВ пути (ещё не пришли на склад): ${transit} шт.` : ''}`;
+}
 
 async function clientsOf(chat) {
   return (await pool.query('SELECT id,code,first_name,last_name FROM clients WHERE telegram_chat_id=$1 AND active ORDER BY code', [chat])).rows;
@@ -237,7 +265,9 @@ async function handleClient(msg) {
     const lines = rows.slice(0, 50).map((p) => `<code>${esc(p.track)}</code> · ${new Date(p.received_at).toLocaleDateString('ru-RU')}${p.branch ? ' · ' + esc(p.branch) : ''}`);
     return send(chat, `📦 Ждут вас на складе: <b>${rows.length} шт.</b>\n\n${lines.join('\n')}${rows.length > 50 ? `\n…и ещё ${rows.length - 50}` : ''}`, CLIENT_KB);
   }
-  return send(chat, `Ваш код: ${mine.map((c) => `<b>EXPO${c.code}</b>`).join(', ')}. Уведомления о товарах приходят сюда автоматически.\n\nНажмите «📦 Мои посылки», чтобы посмотреть, что ждёт вас на складе.`, CLIENT_KB);
+  if (/оплат|долг|\/pay/i.test(text)) return send(chat, await clientDebtText(mine), CLIENT_KB);
+  if (/истори|\/history/i.test(text)) return send(chat, await clientHistoryText(chat), CLIENT_KB);
+  return send(chat, `Ваш код: ${mine.map((c) => `<b>EXPO${c.code}</b>`).join(', ')}. Уведомления о товарах приходят сюда автоматически.\n\n📦 Мои посылки — что ждёт вас на складе\n💰 К оплате — сколько нужно заплатить\n🕘 История — когда что пришло, выдано и оплачено`, CLIENT_KB);
 }
 
 // ---------- рассылка клиентам: сайт кладёт сообщения в очередь, бот отправляет ----------
@@ -266,6 +296,93 @@ async function outboxLoop() {
       if (rows.length) continue;
     } catch (e) { console.error('Рассылка:', e.message); }
     await sleep(3000);
+  }
+}
+
+// ---------- автоматические напоминания и вечерний отчёт ----------
+async function settings() {
+  const { rows } = await pool.query('SELECT key,value FROM app_settings');
+  return { reminders_enabled: '1', reminder_days: '3,7,14', report_enabled: '1', report_time: '21:00', ...Object.fromEntries(rows.map((x) => [x.key, x.value])) };
+}
+const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// товар лежит на складе 3, 7, 14 дней (дни настраиваются на сайте) — клиенту одно сообщение на каждый порог.
+// Пишем только днём (10:00–20:00), чтобы не будить людей.
+async function remindersTick(s, force = false) {
+  if (s.reminders_enabled !== '1') return 0;
+  const h = new Date().getHours();
+  if (!force && !process.env.REMIND_ANY_HOUR && (h < 10 || h >= 20)) return 0;
+  const days = String(s.reminder_days).split(',').map(Number).filter((n) => n > 0).sort((a, b) => a - b);
+  if (!days.length) return 0;
+  const { rows } = await pool.query(
+    `SELECT p.id, p.track, p.reminded_days, p.received_at, extract(epoch from now()-p.received_at)/86400 age,
+            c.id client_id, c.code, c.first_name, c.telegram_chat_id, b.name branch
+       FROM parcels p JOIN clients c ON c.id=p.client_id LEFT JOIN branches b ON b.id=p.branch_id
+      WHERE p.status='on_stock' AND c.active AND c.telegram_chat_id IS NOT NULL AND p.received_at IS NOT NULL
+      ORDER BY p.received_at`);
+  const due = new Map();
+  for (const p of rows) {
+    const level = days.filter((d) => p.age >= d).pop() || 0;
+    if (level > p.reminded_days) {
+      const g = due.get(p.client_id) || { ...p, level: 0, ids: [] };
+      g.ids.push(p.id); g.level = Math.max(g.level, level); due.set(p.client_id, g);
+    }
+  }
+  for (const g of due.values()) {
+    const all = rows.filter((p) => p.client_id === g.client_id);
+    const oldest = Math.floor(Math.max(...all.map((p) => p.age)));
+    const d = await fin.clientDebt(pool, g.client_id);
+    const tr = all.slice(0, 30).map((p) => p.track).join('\n') + (all.length > 30 ? `\n…и ещё ${all.length - 30}` : '');
+    const text = `Здравствуйте, ${g.first_name}!\n⏰ Напоминаем: на складе EXPO CARGO${g.branch ? ' · ' + g.branch : ''} вас ждут товары — ${all.length} шт., самый давний лежит ${oldest} дн.\n\nТрек-коды:\n${tr}\n\n${d.debt > 0 ? `💰 К оплате: ${tenge(d.debt)}\n` : ''}Ваш код: EXPO${g.code}. Пожалуйста, заберите товар.`;
+    await pool.query('INSERT INTO telegram_outbox(batch_id,client_id,chat_id,text) VALUES ($1,$2,$3,$4)', [`remind-${localDate()}`, g.client_id, g.telegram_chat_id, text]);
+    await pool.query('UPDATE parcels SET reminded_days=$2 WHERE id=ANY($1)', [all.map((p) => p.id), g.level]);
+  }
+  if (due.size) console.log(`Напоминания клиентам: ${due.size}`);
+  return due.size;
+}
+
+async function reportText() {
+  const today = (await pool.query(`SELECT
+      (SELECT count(*)::int FROM parcels WHERE received_at>=current_date) received,
+      (SELECT count(*)::int FROM parcels WHERE issued_at>=current_date) issued,
+      (SELECT COALESCE(sum(weight_kg),0)::float FROM weighings WHERE created_at>=current_date) kg,
+      (SELECT COALESCE(sum(COALESCE(amount, round(weight_kg*$1))),0)::float FROM weighings WHERE created_at>=current_date) charged,
+      (SELECT count(*)::int FROM parcels WHERE status='on_stock') on_stock,
+      (SELECT count(*)::int FROM parcels WHERE status='on_stock' AND received_at < now()-interval '14 days') stale,
+      (SELECT count(*)::int FROM clients WHERE created_at>=current_date) new_clients`, [await fin.getTariff()])).rows[0];
+  const pays = (await pool.query(`SELECT method, sum(amount)::float s FROM payments WHERE created_at>=current_date GROUP BY method`)).rows;
+  const paid = pays.reduce((a, x) => a + x.s, 0);
+  const debtors = (await fin.balances(pool)).map((x) => ({ ...x, debt: Math.round(x.debt) })).filter((x) => x.debt > 0).sort((a, b) => b.debt - a.debt);
+  const debt = debtors.reduce((a, x) => a + x.debt, 0);
+  const m = fin.METHODS;
+  return `📊 <b>Отчёт EXPO CARGO за ${dmy(new Date())}</b>\n\n` +
+    `📥 Принято: <b>${today.received}</b> шт.\n✅ Выдано: <b>${today.issued}</b> шт.\n⚖️ Взвешено: <b>${today.kg.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</b> кг на ${tenge(today.charged)}\n` +
+    `💳 Получено денег: <b>${tenge(paid)}</b>${pays.length ? ` (${pays.map((x) => `${m[x.method] || x.method} ${tenge(x.s)}`).join(', ')})` : ''}\n` +
+    (today.new_clients ? `👤 Новых клиентов: ${today.new_clients}\n` : '') +
+    `\n🏬 На складе сейчас: <b>${today.on_stock}</b> шт.${today.stale ? `, из них дольше 14 дней: <b>${today.stale}</b>` : ''}\n` +
+    `💰 Долг всех клиентов: <b>${tenge(debt)}</b> (должников: ${debtors.length})` +
+    (debtors.length ? `\n\nТоп-3 должника:\n${debtors.slice(0, 3).map((c, i) => `${['🥇', '🥈', '🥉'][i]} EXPO${c.code} ${esc(c.first_name)} ${esc(c.last_name)} — ${tenge(c.debt)}`).join('\n')}` : '');
+}
+async function reportTick(s) {
+  const now = new Date(), [hh, mm] = String(s.report_time || '21:00').split(':').map(Number);
+  const asked = s.report_request === '1';
+  const due = s.report_enabled === '1' && s.report_last !== localDate() && now.getHours() * 60 + now.getMinutes() >= hh * 60 + mm;
+  if (!asked && !due) return;
+  const owners = (await pool.query(`SELECT s.chat_id FROM staff_telegram s JOIN users u ON u.id=s.user_id WHERE u.role='owner' AND u.active`)).rows;
+  if (asked) await pool.query("DELETE FROM app_settings WHERE key='report_request'");
+  if (!owners.length) return; // главный администратор ещё не вошёл в бота
+  const text = await reportText();
+  for (const o of owners) await send(o.chat_id, text).catch((e) => console.error('Отчёт:', e.message));
+  if (due) await setSetting('report_last', localDate());
+}
+async function autoLoop() {
+  for (;;) {
+    try {
+      const s = await settings();
+      await remindersTick(s);
+      await reportTick(s);
+    } catch (e) { console.error('Автозадачи:', e.message); }
+    await sleep(60000);
   }
 }
 
@@ -357,12 +474,15 @@ async function main() {
   await tg('setMyCommands', { commands: [
     { command: 'start', description: 'Подключить уведомления / помощь' },
     { command: 'my', description: 'Мои посылки на складе' },
+    { command: 'pay', description: 'Сколько к оплате' },
+    { command: 'history', description: 'История посылок и оплат' },
   ] }).catch(() => {});
   for (const s of (await pool.query('SELECT chat_id FROM staff_telegram')).rows) {
     await tg('setMyCommands', { commands: STAFF_CMDS, scope: { type: 'chat', chat_id: Number(s.chat_id) } }).catch(() => {});
   }
   console.log(`Telegram-бот @${me.username} запущен. Сайт: ${SITE}`);
   outboxLoop();
+  autoLoop();
 
   let offset = 0;
   const queues = new Map();
