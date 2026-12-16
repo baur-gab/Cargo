@@ -113,4 +113,12 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE INDEX IF NOT EXISTS audit_entity_idx ON audit_log(entity, entity_id);
 CREATE INDEX IF NOT EXISTS audit_created_idx ON audit_log(created_at DESC);
 
+-- Telegram-бот приёмки: чат сотрудника, вошедшего в бот своим логином и паролем сайта
+CREATE TABLE IF NOT EXISTS staff_telegram (
+  chat_id bigint PRIMARY KEY,
+  user_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  branch_id int REFERENCES branches(id),
+  linked_at timestamptz NOT NULL DEFAULT now()
+);
+
 INSERT INTO counters(name,last_value) VALUES ('client_code',1000) ON CONFLICT DO NOTHING;
