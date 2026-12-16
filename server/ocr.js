@@ -18,6 +18,7 @@ async function recognize(file) {
     track: String(r.barcode || '').replace(/\s+/g, '').toUpperCase(),
     client_code: r.expo_code ? String(Number(r.expo_code)) : '',
     expo: r.expo_raw || '',
+    phone: r.phone || '',
     status: r.status === 'ok' ? 'ok' : 'check',
     note: r.note || '',
   })).filter((r) => r.track || r.client_code);

@@ -40,6 +40,11 @@ def get_ocr() -> RapidOCR:
 # (иначе из «EXPO20» получилось бы «020»). Нужен Python 3.11+.
 EXPO_RE = re.compile(r"E\s*X\s*P\s*(?>[OО0]?)\s*([0-9OОILБ]{3,4})(?![0-9OОILБ])")
 CODE_DIGITS = (3, 4)
+
+# Телефон получателя: 8 7XX XXX XX XX (или +7 7XX...). Приводим к виду 87XXXXXXXXX.
+PHONE_RE = re.compile(r"(?<!\d)(?:8|\+?7)(7\d{9})(?!\d)")
+DIGIT_FIX_PHONE = str.maketrans({"O": "0", "o": "0", "О": "0", "I": "1", "l": "1"})
+PHONE_MAX_DIST = 400   # пикселей от кода EXPO: дальше - это уже чужой телефон
 DIGIT_FIX = str.maketrans({"O": "0", "О": "0", "I": "1", "L": "1", "Б": "6"})
 
 
@@ -48,6 +53,8 @@ class Row:
     barcode: str = ""          # поле 1: номер под штрих-кодом
     expo_raw: str = ""         # как прочитано, например EXPO1435
     expo_code: str = ""        # поле 2: 3-4 цифры после EXPO (личный код клиента)
+    phone: str = ""            # телефон получателя 87XXXXXXXXX (рядом с кодом EXPO)
+    phone_reads: int = 0       # сколько раз телефон прочитан одинаково
     source: str = ""           # откуда номер: barcode+ocr / barcode / ocr
     status: str = ""           # ok / check
     note: str = ""
@@ -251,6 +258,32 @@ def process(data: bytes) -> dict:
         numbers.append({"value": value, "center": (cx, cy), "source": src,
                         "reads": n_ocr, "consistent": consistent})
 
+    # Если штрих-код прочитан, одиночные «номера» из OCR, не подтверждённые
+    # повтором, - обычно мусор (куски других чисел на накладной).
+    if any(n["source"] == "barcode" for n in numbers):
+        numbers = [n for n in numbers if n["source"] == "barcode" or n["consistent"]]
+
+    # --- телефоны получателя (Казахстан): 87XXXXXXXXX или +77XXXXXXXXX ---
+    phones = []
+    for ln in lines:
+        txt = re.sub(r"[\s\-()]", "", ln["text"]).translate(DIGIT_FIX_PHONE)
+        for m in PHONE_RE.finditer(txt):
+            phones.append({"value": "8" + m.group(1), "center": ln["center"]})
+
+    def phone_near(pt):
+        if not phones or pt is None:
+            return "", 0
+        near = sorted(phones, key=lambda p: _dist(p["center"], pt))
+        d0 = _dist(near[0]["center"], pt)
+        if d0 > PHONE_MAX_DIST:
+            return "", 0
+        cnt = {}
+        for p in near:
+            if _dist(p["center"], pt) <= d0 + 120:
+                cnt[p["value"]] = cnt.get(p["value"], 0) + 1
+        v = max(cnt, key=cnt.get)
+        return v, cnt[v]
+
     # --- сопоставление номер -> ближайший EXPO ---
     rows = []
     for n in numbers:
@@ -258,6 +291,7 @@ def process(data: bytes) -> dict:
         r = Row(barcode=n["value"], source=n["source"])
         if best:
             r.expo_raw, r.expo_code = best["raw"], best["code"]
+        r.phone, r.phone_reads = phone_near(best["center"] if best else n["center"])
         notes = []
         if n["source"] == "ocr":
             notes.append(f"номер из OCR (прочитан {n['reads']}x"
@@ -271,8 +305,9 @@ def process(data: bytes) -> dict:
 
     if not rows:
         for e in exps:
-            rows.append(Row(expo_raw=e["raw"], expo_code=e["code"], status="check",
-                            note="номер не найден"))
+            ph, reads = phone_near(e["center"])
+            rows.append(Row(expo_raw=e["raw"], expo_code=e["code"], phone=ph, phone_reads=reads,
+                            status="check", note="номер не найден"))
 
     return {"rows": [asdict(r) for r in rows],
             "debug": {"angles": angles, "barcodes": len(bcs), "ocr_lines": len(lines),

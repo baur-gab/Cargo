@@ -305,8 +305,30 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
 // OCR: точка подключения сервиса распознавания фото (следующий этап)
 r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   const ocr = require('./ocr');
-  res.json(await ocr.recognize(req.file));
+  const out = await ocr.recognize(req.file);
+  // сверка телефона с накладной и телефона клиента с этим кодом EXPO
+  for (const row of out.rows || []) Object.assign(row, await phoneCheck(row));
+  if (out.ok) {
+    const best = out.rows.find((x) => x.track === out.track && x.client_code === out.client_code) || out.rows[0];
+    Object.assign(out, { phone: best.phone, phone_check: best.phone_check, phone_text: best.phone_text });
+  }
+  res.json(out);
 }));
+
+// 8 775 123 45 67, +7 775..., 7775... -> 87751234567
+const normPhone = (s) => { let d = String(s ?? '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '7') d = '8' + d.slice(1); if (d.length === 10) d = '8' + d; return d; };
+async function phoneCheck(row) {
+  if (!row.client_code) return { phone_check: 'no_code', phone_text: '' };
+  const cl = (await pool.query('SELECT code,first_name,last_name,phone FROM clients WHERE code=$1', [Number(row.client_code)])).rows[0];
+  if (!cl) return { phone_check: 'no_client', phone_text: `Клиента с кодом ${row.client_code} нет в базе` };
+  const who = `${cl.first_name} ${cl.last_name}`;
+  if (!row.phone) return { phone_check: 'no_phone', client_name: who, phone_text: `Клиент ${cl.code}: ${who}. Телефон на фото не прочитан, сверьте вручную: ${cl.phone}` };
+  const a = normPhone(row.phone), b = normPhone(cl.phone);
+  const diff = a.length === b.length ? [...a].filter((ch, i) => ch !== b[i]).length : 99;
+  if (diff === 0) return { phone_check: 'match', client_name: who, phone_text: `Телефон совпадает: ${cl.phone} (${who})` };
+  if (diff === 1) return { phone_check: 'close', client_name: who, phone_text: `Телефон почти совпадает (1 цифра отличается, возможно плохо прочитано): на накладной ${a}, у клиента ${cl.phone} (${who})` };
+  return { phone_check: 'mismatch', client_name: who, phone_text: `ТЕЛЕФОН НЕ СОВПАДАЕТ: на накладной ${a}, у клиента ${cl.code} ${cl.phone} (${who}). Проверьте код клиента` };
+}
 
 // ---------- взвешивание ----------
 r.get('/weighing/client/:code', wrap(async (req, res) => {

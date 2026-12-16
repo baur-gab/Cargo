@@ -242,7 +242,7 @@ VIEWS.receive = async (el) => {
   el.innerHTML = `<div class="grid2b"><div class="card"><h3>Приёмка</h3><div class="list">
     ${branchSelect()}
     <label class="f">Фото накладной (распознавание)<input type="file" id="ph" accept="image/*" capture="environment"></label>
-    <div id="om"></div>
+    <div id="om"></div><div id="pc"></div>
     <label class="f">Трек-код<input id="tr" class="mono" autocomplete="off" autofocus style="font-size:20px"></label>
     <label class="f">Личный код клиента (цифры после EXPO)<input id="cc" inputmode="numeric" autocomplete="off" style="font-size:20px"></label>
     <button class="btn" id="go">Подтвердить приёмку</button><div id="rm"></div></div></div>
@@ -254,7 +254,7 @@ VIEWS.receive = async (el) => {
     try {
       const r = await api('POST', '/receive', { track, client_code: code, branch_id: brVal() || undefined });
       msg($('#rm'), `Принято: клиент ${r.client_code} (${r.client_name}) · ${r.branch}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
-      $('#tr').value = ''; $('#cc').value = ''; $('#tr').focus();
+      $('#tr').value = ''; $('#cc').value = ''; msg($('#om'), ''); msg($('#pc'), ''); $('#tr').focus();
     } catch (err) { msg($('#rm'), err.message, err.error === 'DUPLICATE_SCAN' ? 'wr' : 'er'); feed.unshift({ ok: 0, track, text: err.message, t: new Date().toLocaleTimeString('ru-RU') }); sound(false); }
     draw();
   });
@@ -263,10 +263,13 @@ VIEWS.receive = async (el) => {
   $('#cc').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
   $('#ph').onchange = act(async () => {
     const fd = new FormData(); fd.append('image', $('#ph').files[0]);
-    msg($('#om'), 'Распознаю фото…', 'wr');
+    msg($('#om'), 'Распознаю фото…', 'wr'); msg($('#pc'), '');
     const r = await api('POST', '/ocr/recognize', fd, true); $('#ph').value = '';
     if (!r.ok) return msg($('#om'), r.message, 'wr');
-    const pick = (x) => { $('#tr').value = x.track; $('#cc').value = x.client_code; $('#cc').focus(); };
+    const pick = (x) => {
+      $('#tr').value = x.track; $('#cc').value = x.client_code; $('#cc').focus();
+      msg($('#pc'), x.phone_text, { match: 'ok', close: 'wr', no_phone: 'wr' }[x.phone_check] || 'er');
+    };
     pick(r);
     const line = (x) => `${x.track || 'трек не найден'} · ${x.expo || 'EXPO не найден'}${x.status === 'ok' ? '' : ' · проверьте'}`;
     if (r.rows.length > 1) {
