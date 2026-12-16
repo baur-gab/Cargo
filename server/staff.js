@@ -302,6 +302,18 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
   res.json(out);
 }));
 
+// сводка принятых посылок по клиентам — для сообщения в группу WhatsApp
+r.get('/receive/summary', wrap(async (req, res) => {
+  const since = new Date(req.query.since || Date.now() - 24 * 3600e3);
+  if (Number.isNaN(since.getTime())) throw new HttpError(400, 'VALIDATION', 'Неверная дата');
+  const branch = branchOf(req, req.query.branch_id);
+  const { rows } = await pool.query(
+    `SELECT c.code, count(*)::int n FROM parcels p JOIN clients c ON c.id=p.client_id
+      WHERE p.received_at >= $1 AND ($2::int IS NULL OR p.branch_id=$2) GROUP BY c.code ORDER BY c.code`, [since, branch]);
+  const br = branch ? (await pool.query('SELECT name FROM branches WHERE id=$1', [branch])).rows[0] : null;
+  res.json({ since, branch: br?.name || null, clients: rows, parcels: rows.reduce((s, x) => s + x.n, 0) });
+}));
+
 // OCR: точка подключения сервиса распознавания фото (следующий этап)
 r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   const ocr = require('./ocr');

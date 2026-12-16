@@ -246,7 +246,33 @@ VIEWS.receive = async (el) => {
     <label class="f">Трек-код<input id="tr" class="mono" autocomplete="off" autofocus style="font-size:20px"></label>
     <label class="f">Личный код клиента (цифры после EXPO)<input id="cc" inputmode="numeric" autocomplete="off" style="font-size:20px"></label>
     <button class="btn" id="go">Подтвердить приёмку</button><div id="rm"></div></div></div>
-    <div class="card"><h3>Лента приёмки</h3><div class="list" id="feed"><div class="empty">Пока пусто</div></div></div></div>`;
+    <div><div class="card"><h3>Лента приёмки</h3><div class="list" id="feed"><div class="empty">Пока пусто</div></div></div>
+    <div class="card" style="margin-top:16px"><h3>Сообщить в группу WhatsApp</h3><div class="list">
+      <label class="f">Какие посылки включить<select id="wp"><option value="today">Принятые сегодня</option><option value="last">Принятые после прошлого сообщения</option></select></label>
+      <label class="f">Текст сообщения (можно поправить)<textarea id="wt" rows="8" style="font:inherit;padding:10px;border-radius:10px;border:1px solid #c4cde0"></textarea></label>
+      <button class="btn" id="wa" style="background:#1fa855;border-color:#1fa855">Открыть WhatsApp с этим текстом</button>
+      <small style="color:var(--mut)">Откроется WhatsApp: выберите группу и нажмите «Отправить».</small></div></div></div></div>`;
+  const WA_KEY = () => 'wa_last_' + (brVal() || 'my');
+  const waSince = () => {
+    if ($('#wp').value === 'last' && localStorage.getItem(WA_KEY())) return new Date(localStorage.getItem(WA_KEY()));
+    const d = new Date(); d.setHours(0, 0, 0, 0); return d;
+  };
+  const waText = async () => {
+    const since = waSince();
+    const s = await api('GET', `/receive/summary?since=${encodeURIComponent(since.toISOString())}${brVal() ? '&branch_id=' + brVal() : ''}`);
+    const lastAt = localStorage.getItem(WA_KEY());
+    $('#wp').options[1].textContent = 'Принятые после прошлого сообщения' + (lastAt ? ` (${new Date(lastAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})` : ' (ещё не было, берём сегодня)');
+    if (!s.clients.length) { $('#wt').value = ''; $('#wt').placeholder = 'За этот период принятых посылок нет'; return; }
+    const lines = s.clients.map((c) => `EXPO${String(c.code).padStart(3, '0')} — ${c.n} шт.`);
+    $('#wt').value = `📦 EXPO CARGO${s.branch ? ' · ' + s.branch : ''}\nПришли товары (${new Date().toLocaleDateString('ru-RU')}) для клиентов:\n${lines.join('\n')}\n\nВсего: ${s.parcels} шт., клиентов: ${s.clients.length}.`;
+  };
+  $('#wp').onchange = act(waText);
+  if ($('#br')) $('#br').addEventListener('change', act(waText));
+  $('#wa').onclick = () => {
+    const t = $('#wt').value.trim(); if (!t) return msg($('#rm'), 'Нет текста для отправки: за выбранный период ничего не принято', 'wr');
+    window.open('https://wa.me/?text=' + encodeURIComponent(t), '_blank', 'noopener');
+    localStorage.setItem(WA_KEY(), new Date().toISOString());
+  };
   const feed = []; const sound = (ok) => { try { const a = new AudioContext(), o = a.createOscillator(); o.frequency.value = ok ? 880 : 220; o.connect(a.destination); o.start(); o.stop(a.currentTime + (ok ? 0.08 : 0.25)); } catch {} };
   const draw = () => { $('#feed').innerHTML = feed.slice(0, 15).map((f) => `<div class="li"><span class="tag ${f.ok ? 'ok' : 'er'}">${f.ok ? 'принято' : 'ошибка'}</span><span class="mono">${esc(f.track)}</span><span style="flex:1">${esc(f.text)}</span><small style="color:var(--mut)">${f.t}</small></div>`).join(''); };
   const submit = act(async () => {
@@ -256,9 +282,10 @@ VIEWS.receive = async (el) => {
       msg($('#rm'), `Принято: клиент ${r.client_code} (${r.client_name}) · ${r.branch}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
       $('#tr').value = ''; $('#cc').value = ''; msg($('#om'), ''); msg($('#pc'), ''); $('#tr').focus();
     } catch (err) { msg($('#rm'), err.message, err.error === 'DUPLICATE_SCAN' ? 'wr' : 'er'); feed.unshift({ ok: 0, track, text: err.message, t: new Date().toLocaleTimeString('ru-RU') }); sound(false); }
-    draw();
+    draw(); waText().catch(() => {});
   });
   $('#go').onclick = submit;
+  waText().catch(() => {});
   $('#tr').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#cc').focus(); } };
   $('#cc').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
   $('#ph').onchange = act(async () => {
