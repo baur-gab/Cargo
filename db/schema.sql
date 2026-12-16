@@ -150,4 +150,20 @@ CREATE TABLE IF NOT EXISTS telegram_outbox (
 CREATE INDEX IF NOT EXISTS tg_outbox_pending_idx ON telegram_outbox(status, id);
 CREATE INDEX IF NOT EXISTS tg_outbox_batch_idx ON telegram_outbox(batch_id);
 
+-- Финансы: сумма за взвешивание считается по тарифу на момент взвешивания (тариф хранится в app_settings.tariff_per_kg, тенге)
+ALTER TABLE weighings ADD COLUMN IF NOT EXISTS price_per_kg numeric(12,2);
+ALTER TABLE weighings ADD COLUMN IF NOT EXISTS amount numeric(14,2);
+CREATE TABLE IF NOT EXISTS payments (
+  id serial PRIMARY KEY,
+  client_id int NOT NULL REFERENCES clients(id),
+  branch_id int REFERENCES branches(id),
+  amount numeric(14,2) NOT NULL CHECK (amount > 0),
+  method text NOT NULL DEFAULT 'cash',
+  comment text NOT NULL DEFAULT '',
+  issue_id int REFERENCES issues(id),
+  user_id int REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS payments_client_idx ON payments(client_id);
+
 INSERT INTO counters(name,last_value) VALUES ('client_code',1000) ON CONFLICT DO NOTHING;

@@ -5,6 +5,7 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { pool, tx, audit } = require('./db');
 const { sign, staff, roles, HttpError } = require('./auth');
+const fin = require('./finance');
 
 const r = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -544,14 +545,16 @@ r.get('/weighing/client/:code', wrap(async (req, res) => {
   const parcels = await pool.query(
     `SELECT id,track,received_at,weighing_id FROM parcels WHERE client_id=$1 AND status='on_stock' AND ($2::int IS NULL OR branch_id=$2) ORDER BY received_at,id`, [cl.id, b]);
   const w = await pool.query(
-    `SELECT w.id,w.group_id,w.mode,w.items_count,w.weight_kg,w.created_at,u.full_name user_name FROM weighings w LEFT JOIN users u ON u.id=w.user_id
+    `SELECT w.id,w.group_id,w.mode,w.items_count,w.weight_kg,w.amount,w.price_per_kg,w.created_at,u.full_name user_name FROM weighings w LEFT JOIN users u ON u.id=w.user_id
       WHERE w.client_id=$1 ORDER BY w.id DESC LIMIT 200`, [cl.id]);
+  const tariff = await fin.getTariff();
   const groups = {};
   for (const x of w.rows) {
-    const g = (groups[x.group_id || x.id] ??= { group_id: x.group_id || x.id, items: 0, weighings: 0, total_kg: 0, date: x.created_at });
-    g.items += x.items_count; g.weighings++; g.total_kg = +(g.total_kg + Number(x.weight_kg)).toFixed(3);
+    x.amount = x.amount != null ? Number(x.amount) : tariff ? Math.round(Number(x.weight_kg) * tariff) : null;
+    const g = (groups[x.group_id || x.id] ??= { group_id: x.group_id || x.id, items: 0, weighings: 0, total_kg: 0, amount: 0, date: x.created_at });
+    g.items += x.items_count; g.weighings++; g.total_kg = +(g.total_kg + Number(x.weight_kg)).toFixed(3); g.amount += x.amount || 0;
   }
-  res.json({ client: cl, unweighed: parcels.rows.filter((p) => !p.weighing_id), parcels: parcels.rows, weighings: w.rows, groups: Object.values(groups) });
+  res.json({ client: cl, unweighed: parcels.rows.filter((p) => !p.weighing_id), parcels: parcels.rows, weighings: w.rows, groups: Object.values(groups), tariff, ...(await fin.clientDebt(pool, cl.id)) });
 }));
 
 async function weigh(req, mode) {
@@ -566,15 +569,17 @@ async function weigh(req, mode) {
     if (ps.some((p) => p.client_id !== clientId || p.status !== 'on_stock')) throw new HttpError(409, 'INVALID', 'Товары должны быть на складе и принадлежать одному клиенту');
     if (ps.some((p) => p.weighing_id)) throw new HttpError(409, 'ALREADY_WEIGHED', 'Часть товаров уже взвешена');
     const branch = ps[0].branch_id;
+    const tariff = await fin.getTariff(c);
     const w = (await c.query(
-      'INSERT INTO weighings(client_id,branch_id,group_id,mode,items_count,weight_kg,user_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
-      [clientId, branch, mode === 'batch' ? req.body.group_id || null : null, mode, ids.length, weight, req.user.id])).rows[0];
+      'INSERT INTO weighings(client_id,branch_id,group_id,mode,items_count,weight_kg,user_id,price_per_kg,amount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
+      [clientId, branch, mode === 'batch' ? req.body.group_id || null : null, mode, ids.length, weight, req.user.id, tariff || null, tariff ? Math.round(weight * tariff) : null])).rows[0];
     if (mode === 'batch' && !w.group_id) await c.query('UPDATE weighings SET group_id=id WHERE id=$1', [w.id]);
     await c.query('UPDATE parcels SET weighing_id=$2 WHERE id=ANY($1)', [ids, w.id]);
     for (const p of ps) await audit(c, req.user.id, 'parcel.weigh', 'parcel', p.track, { weighing_id: w.id, weight_kg: weight, mode });
     const gid = w.group_id || w.id;
-    const tot = (await c.query('SELECT count(*)::int n, sum(items_count)::int items, sum(weight_kg) kg FROM weighings WHERE COALESCE(group_id,id)=$1', [mode === 'batch' ? (w.group_id || w.id) : w.id])).rows[0];
-    return { weighing_id: w.id, group_id: mode === 'batch' ? (w.group_id || w.id) : w.id, weighings: tot.n, items: tot.items, total_kg: Number(tot.kg) };
+    const tot = (await c.query('SELECT count(*)::int n, sum(items_count)::int items, sum(weight_kg) kg, sum(COALESCE(amount,round(weight_kg*$2))) amt FROM weighings WHERE COALESCE(group_id,id)=$1', [mode === 'batch' ? (w.group_id || w.id) : w.id, tariff])).rows[0];
+    return { weighing_id: w.id, group_id: mode === 'batch' ? (w.group_id || w.id) : w.id, weighings: tot.n, items: tot.items, total_kg: Number(tot.kg),
+      amount: Number(w.amount || 0), total_amount: Math.round(Number(tot.amt || 0)), tariff, ...(await fin.clientDebt(c, clientId)) };
   });
 }
 r.post('/weighing/single', roles(OWNER, BA, WH), wrap(async (req, res) => res.json(await weigh(req, 'single'))));
@@ -588,7 +593,8 @@ r.patch('/weighing/:id', roles(OWNER, BA, WH), wrap(async (req, res) => {
     const w = (await c.query('SELECT * FROM weighings WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
     if (!w) throw new HttpError(404, 'NOT_FOUND', 'Взвешивание не найдено');
     await c.query('INSERT INTO weighing_history(weighing_id,old_weight,new_weight,reason,user_id) VALUES ($1,$2,$3,$4,$5)', [w.id, w.weight_kg, weight, req.body.reason || '', req.user.id]);
-    await c.query('UPDATE weighings SET weight_kg=$2 WHERE id=$1', [w.id, weight]);
+    const rate = Number(w.price_per_kg) || await fin.getTariff(c);
+    await c.query('UPDATE weighings SET weight_kg=$2, amount=$3 WHERE id=$1', [w.id, weight, rate ? Math.round(weight * rate) : null]);
     await audit(c, req.user.id, 'weighing.correct', 'weighing', w.id, { old: Number(w.weight_kg), new: weight });
     return { id: w.id, weight_kg: weight };
   });
@@ -608,7 +614,7 @@ r.get('/issue/client', wrap(async (req, res) => {
   const b = branchOf(req, req.query.branch_id);
   const parcels = await pool.query(
     `SELECT id,track,received_at FROM parcels WHERE client_id=$1 AND status='on_stock' AND ($2::int IS NULL OR branch_id=$2) ORDER BY received_at,id`, [cl.id, b]);
-  res.json({ client: cl, parcels: parcels.rows, expected: parcels.rows.length });
+  res.json({ client: cl, parcels: parcels.rows, expected: parcels.rows.length, ...(await fin.clientDebt(pool, cl.id)), methods: fin.METHODS });
 }));
 
 // владелец определяется по сохранённой привязке, личный код вводить не нужно
@@ -652,8 +658,10 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
       [clientId, branch, req.user.id, ps.length, issuedPs.length, overrideBy])).rows[0];
     await c.query(`UPDATE parcels SET status='issued',issue_id=$2,issued_at=now(),issued_by=$3 WHERE id=ANY($1)`, [issuedPs.map((p) => p.id), iss.id, req.user.id]);
     for (const p of issuedPs) await audit(c, req.user.id, 'parcel.issue', 'parcel', p.track, { issue_id: iss.id });
+    // оплата при выдаче (необязательно): уменьшает долг клиента
+    if (Number(req.body.payment?.amount) > 0) await fin.addPayment(c, req, { client_id: clientId, amount: req.body.payment.amount, method: req.body.payment.method, issue_id: iss.id, branch_id: branch });
     await audit(c, req.user.id, 'issue.complete', 'client', clientId, { issue_id: iss.id, expected: ps.length, scanned: issuedPs.length, override_by: overrideBy });
-    return { issue_id: iss.id, issued: issuedPs.length, left: missing.length };
+    return { issue_id: iss.id, issued: issuedPs.length, left: missing.length, ...(await fin.clientDebt(c, clientId)) };
   });
   res.json(out);
 }));

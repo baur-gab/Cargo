@@ -31,7 +31,7 @@ const I = {
   box: '<path d="M12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z M3.5 7.5L12 12l8.5-4.5M12 12v9"/>', search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.5-4.5"/>',
   scale: '<path d="M5 21h14M12 3v18M5 7h14M5 7l-3 7a3 3 0 006 0zM19 7l-3 7a3 3 0 006 0z"/>', store: '<path d="M3 9l2-5h14l2 5M4 9v11h16V9M9 20v-6h6v6"/>',
   check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>', hist: '<path d="M3 12a9 9 0 109-9 9 9 0 00-7 3.5M3 4v4h4M12 7v5l3 2"/>',
-  tg: '<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/>', chart: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+  tg: '<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/>', money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.8"/><path d="M6 9.5v5M18 9.5v5"/>', chart: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
 };
 const ico = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 
@@ -51,6 +51,7 @@ const NAV = [
   ['-'],
   ['telegram', 'Telegram', 'tg', ['owner', 'branch_admin']],
   ['reports', 'Отчёты', 'chart', ['owner', 'branch_admin']],
+  ['finance', 'Финансы', 'money', ['owner', 'branch_admin']],
   ['settings', 'Настройки', 'gear', ['owner']],
 ];
 const route = () => (location.hash.replace(/^#\/?/, '') || '').split('?')[0];
@@ -489,26 +490,37 @@ VIEWS.stock = async (el) => {
   if ($('#fb')) $('#fb').onchange = list; await list();
 };
 
+const tg = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU') + ' ₸';
+const debtBox = (d) => `<div class="kpi"><div class="l">Всего к оплате клиентом</div><div class="big" style="color:${d.debt > 0 ? 'var(--er)' : 'var(--ok)'}">${tg(Math.max(0, d.debt))}</div><small style="color:var(--mut)">начислено ${tg(d.charged)} · оплачено ${tg(d.paid)}${d.debt < 0 ? ` · переплата ${tg(-d.debt)}` : ''}</small></div>`;
+
 VIEWS.weighing = async (el) => {
   head('Взвешивание', 'Индивидуально по каждой посылке или общим весом партиями');
   let mode = 'batch', data = null, group = null;
   el.innerHTML = `<div class="card"><form class="row" id="sf"><input id="cc" inputmode="numeric" placeholder="Личный код клиента" style="min-width:220px" autofocus><button class="btn">Найти</button></form><div id="sm" style="margin-top:12px"></div></div><div id="body"></div>`;
+  const cost = (v) => { const w = Number(String(v).replace(',', '.')); return data.tariff && w > 0 ? `= ${tg(w * data.tariff)}` : ''; };
   const paint = () => {
     if (!data) return;
     const un = data.unweighed;
     $('#body').innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h3>Клиент ${data.client.code} · ${esc(data.client.first_name)} ${esc(data.client.last_name)}</h3>
       <div class="seg" role="group"><button data-m="single" class="${mode === 'single' ? 'on' : ''}">Индивидуально</button><button data-m="batch" class="${mode === 'batch' ? 'on' : ''}">Общий вес</button></div></div>
+      ${data.tariff ? `<p class="hint" style="margin:0">Тариф: <b>${tg(data.tariff)} за 1 кг</b></p>` : `<div class="msg wr">Тариф за кг не задан: сумма к оплате не считается. ${S.user.role === 'owner' ? 'Задайте его в разделе <a href="#/finance">Финансы</a>.' : 'Попросите главного администратора задать его в разделе «Финансы».'}</div>`}
       <p>Не взвешено: <b>${un.length}</b> из ${data.parcels.length}</p><div id="wm"></div>
-      ${mode === 'single' ? `<div class="list">${un.map((p) => `<div class="li"><span class="mono" style="flex:1">${esc(p.track)}</span><input data-w="${p.id}" inputmode="decimal" placeholder="кг" style="width:110px"><button class="btn" data-s="${p.id}">Сохранить</button></div>`).join('') || '<div class="empty">Всё взвешено</div>'}</div>`
+      ${mode === 'single' ? `<div class="list">${un.map((p) => `<div class="li"><span class="mono" style="flex:1">${esc(p.track)}</span><input data-w="${p.id}" inputmode="decimal" placeholder="кг" style="width:110px"><b data-wc="${p.id}" class="nw" style="min-width:90px"></b><button class="btn" data-s="${p.id}">Сохранить</button></div>`).join('') || '<div class="empty">Всё взвешено</div>'}</div>`
       : `<div class="list">${un.map((p) => `<label class="li"><input type="checkbox" data-c="${p.id}" checked style="min-height:auto;width:20px;height:20px"><span class="mono">${esc(p.track)}</span></label>`).join('') || '<div class="empty">Всё взвешено</div>'}</div>
-         ${un.length ? `<div class="row" style="margin-top:12px"><input id="bw" inputmode="decimal" placeholder="Вес партии, кг" style="width:180px"><button class="btn" id="ba">Добавить взвешивание</button><button class="btn sec" id="bn">Новая партия</button></div>` : ''}
-         ${group ? `<div class="kpis" style="margin-top:12px"><div class="kpi"><div class="l">Товаров</div><div class="big">${group.items}</div></div><div class="kpi"><div class="l">Взвешиваний</div><div class="big">${group.weighings}</div></div><div class="kpi"><div class="l">Общий вес</div><div class="big">${kg(group.total_kg)}</div></div></div>` : ''}`}
+         ${un.length ? `<div class="row" style="margin-top:12px"><input id="bw" inputmode="decimal" placeholder="Вес партии, кг" style="width:180px"><b id="bwc" class="nw"></b><button class="btn" id="ba">Добавить взвешивание</button><button class="btn sec" id="bn">Новая партия</button></div>` : ''}
+         ${group ? `<div class="kpis" style="margin-top:12px"><div class="kpi"><div class="l">Товаров</div><div class="big">${group.items}</div></div><div class="kpi"><div class="l">Взвешиваний</div><div class="big">${group.weighings}</div></div><div class="kpi"><div class="l">Общий вес</div><div class="big">${kg(group.total_kg)}</div></div>${group.tariff ? `<div class="kpi"><div class="l">К оплате за партию</div><div class="big" style="color:var(--blue)">${tg(group.total_amount)}</div></div>` : ''}</div>` : ''}`}
+      <div class="kpis" style="margin-top:12px">${debtBox(data)}</div>
     </div>
-    <div class="card tbl"><h3>История взвешиваний</h3><table><thead><tr><th>Дата</th><th>Тип</th><th>Товаров</th><th>Вес</th><th>Кто</th><th></th></tr></thead><tbody>${data.weighings.map((w) => `<tr><td>${dt(w.created_at)}</td><td>${w.mode === 'single' ? 'Индивид.' : 'Партия'}</td><td>${w.items_count}</td><td>${kg(w.weight_kg)}</td><td>${esc(w.user_name || '')}</td><td><button class="btn sec" data-f="${w.id}" data-v="${w.weight_kg}" style="min-height:36px">Исправить</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Взвешиваний ещё не было</td></tr>'}</tbody></table>
-    <h3 style="margin-top:16px">Итоги по партиям</h3><table><tbody>${data.groups.map((g) => `<tr><td>${dd(g.date)}</td><td>${g.items} тов.</td><td>${g.weighings} взвеш.</td><td><b>${kg(g.total_kg)}</b></td></tr>`).join('')}</tbody></table></div>`;
+    <div class="card tbl"><h3>История взвешиваний</h3><table><thead><tr><th>Дата</th><th>Тип</th><th>Товаров</th><th>Вес</th><th>Сумма</th><th>Кто</th><th></th></tr></thead><tbody>${data.weighings.map((w) => `<tr><td>${dt(w.created_at)}</td><td>${w.mode === 'single' ? 'Индивид.' : 'Партия'}</td><td>${w.items_count}</td><td>${kg(w.weight_kg)}</td><td class="nw">${w.amount != null ? tg(w.amount) : '—'}</td><td>${esc(w.user_name || '')}</td><td><button class="btn sec" data-f="${w.id}" data-v="${w.weight_kg}" style="min-height:36px">Исправить</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">Взвешиваний ещё не было</td></tr>'}</tbody></table>
+    <h3 style="margin-top:16px">Итоги по партиям</h3><table><tbody>${data.groups.map((g) => `<tr><td>${dd(g.date)}</td><td>${g.items} тов.</td><td>${g.weighings} взвеш.</td><td><b>${kg(g.total_kg)}</b></td><td class="nw">${data.tariff || g.amount ? `<b>${tg(g.amount)}</b>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
     document.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { mode = b.dataset.m; paint(); }));
+    document.querySelectorAll('[data-w]').forEach((i) => (i.oninput = () => { $(`[data-wc="${i.dataset.w}"]`).textContent = cost(i.value); }));
+    if ($('#bw')) $('#bw').oninput = () => { $('#bwc').textContent = cost($('#bw').value); };
     document.querySelectorAll('[data-s]').forEach((b) => (b.onclick = act(async () => {
-      try { await api('POST', '/weighing/single', { parcel_id: b.dataset.s, weight: $(`[data-w="${b.dataset.s}"]`).value }); await load(); } catch (e) { msg($('#wm'), e.message); }
+      try {
+        const r = await api('POST', '/weighing/single', { parcel_id: b.dataset.s, weight: $(`[data-w="${b.dataset.s}"]`).value }); await load();
+        if (r.tariff) msg($('#wm'), `Сохранено. К оплате за эту посылку: ${tg(r.amount)}. Всего клиент должен: ${tg(Math.max(0, r.debt))}`, 'ok');
+      } catch (e) { msg($('#wm'), e.message); }
     })));
     if ($('#ba')) $('#ba').onclick = act(async () => {
       const ids = [...document.querySelectorAll('[data-c]:checked')].map((c) => +c.dataset.c);
@@ -523,7 +535,7 @@ VIEWS.weighing = async (el) => {
   const load = async (keep) => { data = await api('GET', '/weighing/client/' + data.client.code); if (!keep) group = null; paint(); };
   $('#sf').onsubmit = act(async (e) => {
     e.preventDefault();
-    try { data = await api('GET', '/weighing/client/' + $('#cc').value.trim()); group = null; msg($('#sm'), ''); paint(); } catch (err) { data = null; $('#body').innerHTML = ''; msg($('#sm'), err.message); }
+    try { data = await api('GET', '/weighing/client/' + $('#cc').value.trim().toUpperCase().replace(/^EXP[OО0]?\s*/, '')); group = null; msg($('#sm'), ''); paint(); } catch (err) { data = null; $('#body').innerHTML = ''; msg($('#sm'), err.message); }
   });
 };
 
@@ -536,11 +548,15 @@ VIEWS.issue = async (el) => {
     const left = st.parcels.filter((p) => !st.done.has(p.track));
     const ok = left.length === 0 && st.parcels.length > 0;
     $('#body').innerHTML = `<div class="card"><h3>Клиент ${st.client.code} · ${esc(st.client.first_name)} ${esc(st.client.last_name)}</h3>
-      <div class="kpis"><div class="kpi"><div class="l">Всего к выдаче</div><div class="big">${st.parcels.length}</div></div><div class="kpi"><div class="l">Отсканировано</div><div class="big" style="color:var(--ok)">${st.done.size}</div></div><div class="kpi"><div class="l">Осталось найти</div><div class="big" style="color:${left.length ? 'var(--er)' : 'var(--ok)'}">${left.length}</div></div></div>
+      <div class="kpis"><div class="kpi"><div class="l">Всего к выдаче</div><div class="big">${st.parcels.length}</div></div><div class="kpi"><div class="l">Отсканировано</div><div class="big" style="color:var(--ok)">${st.done.size}</div></div><div class="kpi"><div class="l">Осталось найти</div><div class="big" style="color:${left.length ? 'var(--er)' : 'var(--ok)'}">${left.length}</div></div>${debtBox(st)}</div>
       <div class="bar" style="margin:14px 0" role="progressbar" aria-valuenow="${st.done.size}" aria-valuemax="${st.parcels.length}"><i style="width:${st.parcels.length ? (st.done.size / st.parcels.length) * 100 : 0}%"></i></div>
       <div class="scanbox"><input id="sc" placeholder="Сканируйте или введите трек-код" autocomplete="off" aria-label="Трек-код"></div><div id="scm" style="margin:10px 0"></div>
       <div class="list">${st.parcels.map((p) => `<div class="li ${st.done.has(p.track) ? 'done' : 'miss'}"><span class="mono" style="flex:1">${esc(p.track)}</span>${st.done.has(p.track) ? '<span class="tag ok">проверен</span>' : '<span class="tag wr">не найден</span>'}</div>`).join('') || '<div class="empty">На складе нет товаров этого клиента</div>'}</div>
+      <div class="form" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))"><label class="f">Оплата при выдаче, ₸<input id="pa" inputmode="decimal" value="${esc(st.pay.amount)}" placeholder="0 — без оплаты"></label>
+        <label class="f">Способ<select id="pm">${Object.entries(st.methods).map(([k, v]) => `<option value="${k}" ${st.pay.method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
       <div class="row" style="margin-top:14px"><button class="btn" id="fin" ${ok ? '' : 'disabled'}>Завершить выдачу</button>${!ok && st.done.size ? '<button class="btn sec" id="ovr">Завершить с разрешением главного администратора</button>' : ''}</div><div id="fm" style="margin-top:10px"></div></div>`;
+    $('#pa').oninput = () => { st.pay.amount = $('#pa').value; };
+    $('#pm').onchange = () => { st.pay.method = $('#pm').value; };
     $('#sc').focus();
     $('#sc').onkeydown = act(async (e) => {
       if (e.key !== 'Enter') return; e.preventDefault(); const t = $('#sc').value.trim(); if (!t) return;
@@ -551,8 +567,12 @@ VIEWS.issue = async (el) => {
       $('#sc').value = ''; $('#sc').focus();
     });
     const finish = async (override) => {
-      try { const r = await api('POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], override }); $('#body').innerHTML = `<div class="msg ok">Выдача завершена: выдано ${r.issued}${r.left ? `, оставлено ${r.left}` : ''}. Статус «Выдано» сохранён.</div>`; st = null; }
-      catch (err) { msg($('#fm'), err.message + (err.missing ? ': ' + err.missing.join(', ') : '')); }
+      const paid = Number(String(st.pay.amount || '').replace(',', '.').replace(/\s/g, '')) || 0;
+      if (st.debt > 0 && paid < st.debt && !confirm(`Клиент должен ${tg(st.debt)}, а оплата ${tg(paid)}. Остаток ${tg(st.debt - paid)} останется долгом. Выдать?`)) return;
+      try {
+        const r = await api('POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], override, payment: paid > 0 ? { amount: paid, method: st.pay.method } : undefined });
+        $('#body').innerHTML = `<div class="msg ok">Выдача завершена: выдано ${r.issued}${r.left ? `, оставлено ${r.left}` : ''}. Статус «Выдано» сохранён.${paid > 0 ? ` Оплата ${tg(paid)} записана.` : ''} ${r.debt > 0 ? `<br><b>Долг клиента: ${tg(r.debt)}</b>` : 'Долга нет.'}</div>`; st = null;
+      } catch (err) { msg($('#fm'), err.message + (err.missing ? ': ' + err.missing.join(', ') : '')); }
     };
     $('#fin').onclick = act(() => finish());
     if ($('#ovr')) $('#ovr').onclick = () => {
@@ -562,9 +582,58 @@ VIEWS.issue = async (el) => {
   };
   $('#sf').onsubmit = act(async (e) => {
     e.preventDefault();
-    try { const r = await api('GET', '/issue/client?q=' + encodeURIComponent($('#q').value.trim())); st = { ...r, done: new Set() }; msg($('#sm'), ''); paint(); }
+    try { const r = await api('GET', '/issue/client?q=' + encodeURIComponent($('#q').value.trim())); st = { ...r, done: new Set(), pay: { amount: r.debt > 0 ? String(r.debt) : '', method: 'cash' } }; msg($('#sm'), ''); paint(); }
     catch (err) { st = null; $('#body').innerHTML = ''; msg($('#sm'), err.message); }
   });
+};
+
+VIEWS.finance = async (el) => {
+  head('Финансы', 'Тариф, долги клиентов и оплаты (в тенге)');
+  const owner = S.user.role === 'owner';
+  el.innerHTML = `<div id="fin"><div class="empty">Загрузка…</div></div>`;
+  const load = async () => {
+    const d = await api('GET', '/finance/summary' + (brVal('ffb') ? '?branch_id=' + brVal('ffb') : ''));
+    const medal = ['🥇', '🥈', '🥉'];
+    $('#fin').innerHTML = `
+    <div class="cards">
+      ${tile('s1', '#e5484d', 'chart', 'Должны все клиенты сейчас', tg(d.debt_total), `должников: <b>${fmt(d.debtors_count)}</b>`)}
+      ${tile('s2', '#12a37a', 'check', 'Оплачено сегодня', tg(d.today.paid), 'принято денег за сегодня')}
+      ${tile('s3', '#2f6bff', 'scale', 'Начислено сегодня', tg(d.today.charged), `взвешено сегодня: <b>${kgs(d.today.kg)}</b>`)}
+      ${tile('s4', '#7a5af8', 'gear', 'Тариф за 1 кг', d.tariff ? tg(d.tariff) : 'не задан', owner ? '<a href="#" id="trf">изменить</a>' : 'меняет главный администратор')}
+    </div>
+    <div class="grid2b">
+      <div class="card"><h3>Топ-3 должника на сегодня</h3><div class="list">${d.top.map((c, i) => `<div class="li"><span style="font-size:26px">${medal[i]}</span><div style="flex:1"><b class="mono">EXPO${c.code}</b> ${esc(c.first_name)} ${esc(c.last_name)}<br><small style="color:var(--mut)">${esc(c.phone)} · на складе ${fmt(c.on_stock)} шт.</small></div><b class="nw" style="font-size:20px;color:var(--er)">${tg(c.debt)}</b></div>`).join('') || '<div class="empty">Должников нет 🎉</div>'}</div></div>
+      <div class="card"><h3>Принять оплату</h3><form class="list" id="pf"><label class="f">Код клиента<input id="pc" placeholder="208 или EXPO208" required></label><div id="pci"></div>
+        <div class="form" style="grid-template-columns:1fr 1fr"><label class="f">Сумма, ₸<input id="ps" inputmode="decimal" required></label><label class="f">Способ<select id="pmt">${Object.entries(d.methods).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label></div>
+        <label class="f">Комментарий<input id="pcm" placeholder="необязательно"></label><button class="btn">Записать оплату</button><div id="pm2"></div></form></div>
+    </div>
+    <div class="card"><h3>Все должники</h3><div class="tbl"><table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>На складе</th><th>Начислено</th><th>Оплачено</th><th>Долг</th><th></th></tr></thead><tbody>
+      ${d.debtors.map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td class="nw">${esc(c.phone)}</td><td>${fmt(c.on_stock)}</td><td class="nw">${tg(c.charged)}</td><td class="nw">${tg(c.paid)}</td><td class="nw"><b style="color:var(--er)">${tg(c.debt)}</b></td><td><button class="btn sec" data-pay="${c.code}" data-sum="${c.debt}" style="min-height:36px">Оплата</button></td></tr>`).join('') || '<tr><td colspan="8" class="empty">Должников нет</td></tr>'}</tbody></table></div>
+      ${d.overpaid.length ? `<p class="hint">Переплата: ${d.overpaid.map((x) => `EXPO${x.code} ${esc(x.name)} — ${tg(x.amount)}`).join('; ')}</p>` : ''}</div>
+    <div class="card"><h3>Последние оплаты</h3><div class="tbl"><table><thead><tr><th>Время</th><th>Клиент</th><th>Сумма</th><th>Способ</th><th>Кто принял</th><th>Комментарий</th>${owner ? '<th></th>' : ''}</tr></thead><tbody>
+      ${d.payments.map((p) => `<tr><td>${dt(p.created_at)}</td><td><b class="mono">EXPO${p.code}</b> ${esc(p.first_name)} ${esc(p.last_name)}</td><td class="nw"><b>${tg(p.amount)}</b></td><td>${esc(d.methods[p.method] || p.method)}</td><td>${esc(p.user_name || '')}</td><td>${p.issue_id ? 'при выдаче ' : ''}${esc(p.comment)}</td>${owner ? `<td><button class="btn sec" data-del="${p.id}" style="min-height:36px">Отменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="empty">Оплат ещё не было</td></tr>'}</tbody></table></div></div>`;
+    if ($('#trf')) $('#trf').onclick = act(async (e) => {
+      e.preventDefault(); const v = prompt('Тариф за 1 кг, тенге. Новый тариф применяется к следующим взвешиваниям, уже взвешенное не пересчитывается.', d.tariff || ''); if (!v) return;
+      try { await api('PUT', '/finance/tariff', { tariff: v }); load(); } catch (err) { alert(err.message); }
+    });
+    let cl = null;
+    const findClient = async () => {
+      cl = null; const v = $('#pc').value.trim(); if (!v) { $('#pci').innerHTML = ''; return; }
+      try { const r = await api('GET', '/finance/client/' + encodeURIComponent(v)); cl = r.client; $('#pci').innerHTML = `<div class="msg ${r.debt > 0 ? 'wr' : 'ok'}">${esc(r.client.first_name)} ${esc(r.client.last_name)} · долг: <b>${tg(Math.max(0, r.debt))}</b></div>`; if (!$('#ps').value && r.debt > 0) $('#ps').value = r.debt; }
+      catch (err) { $('#pci').innerHTML = `<div class="msg er">${esc(err.message)}</div>`; }
+    };
+    let ft; $('#pc').oninput = () => { clearTimeout(ft); ft = setTimeout(findClient, 400); };
+    $('#pf').onsubmit = act(async (e) => {
+      e.preventDefault(); if (!cl) await findClient(); if (!cl) return;
+      try { const r = await api('POST', '/finance/payments', { client_id: cl.id, amount: $('#ps').value, method: $('#pmt').value, comment: $('#pcm').value }); await load(); msg($('#pm2'), `Оплата записана. Остаток долга: ${tg(Math.max(0, r.debt))}`, 'ok'); }
+      catch (err) { msg($('#pm2'), err.message); }
+    });
+    document.querySelectorAll('[data-pay]').forEach((b) => (b.onclick = () => { $('#pc').value = b.dataset.pay; $('#ps').value = b.dataset.sum; findClient(); $('#pf').scrollIntoView({ block: 'center' }); $('#ps').focus(); }));
+    document.querySelectorAll('[data-del]').forEach((b) => (b.onclick = act(async () => { if (!confirm('Отменить эту оплату? Долг клиента снова увеличится.')) return; await api('DELETE', '/finance/payments/' + b.dataset.del); load(); })));
+  };
+  $('#topctl').innerHTML = branchSelect('ffb', true);
+  if ($('#ffb')) $('#ffb').onchange = act(load);
+  await load();
 };
 
 VIEWS.audit = async (el) => {
