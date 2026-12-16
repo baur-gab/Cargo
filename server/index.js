@@ -6,6 +6,7 @@ const { HttpError } = require('./auth');
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 app.use('/api/client', require('./client'));
+app.use('/api/reports', require('./reports'));
 app.use('/api', require('./staff'));
 app.use(express.static(path.join(__dirname, '../public')));
 

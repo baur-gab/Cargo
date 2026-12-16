@@ -421,7 +421,164 @@ VIEWS.audit = async (el) => {
 
 const soon = (t, s) => async (el) => { head(t, s); el.innerHTML = `<div class="card"><div class="empty">Раздел в разработке: ${esc(s)}</div></div>`; };
 VIEWS.telegram = soon('Telegram', 'бот для клиентов и бот приёмщика с распознаванием фото подключаются следующим этапом');
-VIEWS.reports = soon('Отчёты', 'расширенные отчёты и выгрузки');
+
+// ---------- отчёты ----------
+const C_IN = '#2f6bff', C_OUT = '#12a37a';
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dshort = (s) => { const [y, m, d] = s.split('-'); return `${d}.${m}.${y}`; };
+const days1 = (n) => (n == null ? '—' : Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' дн.');
+const kgs = (n) => Number(n || 0).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' кг';
+const cname = (c) => `${esc(c.first_name)} ${esc(c.last_name)}`;
+const PRESETS = [
+  ['today', 'Сегодня', () => { const t = new Date(); return [t, t]; }],
+  ['yday', 'Вчера', () => { const t = new Date(); t.setDate(t.getDate() - 1); return [t, t]; }],
+  ['7', '7 дней', () => { const t = new Date(), f = new Date(); f.setDate(t.getDate() - 6); return [f, t]; }],
+  ['30', '30 дней', () => { const t = new Date(), f = new Date(); f.setDate(t.getDate() - 29); return [f, t]; }],
+  ['month', 'Этот месяц', () => { const t = new Date(); return [new Date(t.getFullYear(), t.getMonth(), 1), t]; }],
+  ['pmonth', 'Прошлый месяц', () => { const t = new Date(); return [new Date(t.getFullYear(), t.getMonth() - 1, 1), new Date(t.getFullYear(), t.getMonth(), 0)]; }],
+  ['year', 'Этот год', () => { const t = new Date(); return [new Date(t.getFullYear(), 0, 1), t]; }],
+];
+S.rep = { preset: '30', stale: 7, top: 'parcels' };
+{ const [f, t] = PRESETS[3][2](); S.rep.from = ymd(f); S.rep.to = ymd(t); }
+
+// всплывающая подсказка для всех графиков: любой элемент с data-tip
+document.addEventListener('mouseover', (e) => {
+  const t = e.target.closest?.('[data-tip]'); let tip = $('#tip');
+  if (!t) { if (tip) tip.hidden = true; return; }
+  if (!tip) { tip = document.createElement('div'); tip.id = 'tip'; tip.className = 'tip'; document.body.appendChild(tip); }
+  tip.innerHTML = t.dataset.tip; tip.hidden = false;
+  const r = t.getBoundingClientRect();
+  tip.style.left = Math.min(window.innerWidth - tip.offsetWidth - 8, Math.max(8, r.left + r.width / 2 - tip.offsetWidth / 2)) + 'px';
+  tip.style.top = Math.max(8, r.top + window.scrollY - tip.offsetHeight - 8) + 'px';
+});
+
+// динамика: сгруппированные столбики «принято / выдано»
+function flowChart(series, unit) {
+  const W = 760, H = 250, p = { l: 36, r: 8, t: 12, b: 28 };
+  const max = Math.max(4, ...series.flatMap((s) => [s.received, s.issued]));
+  const top = Math.ceil(max / 4) * 4;
+  const n = series.length, slot = (W - p.l - p.r) / n, bw = Math.max(2, Math.min(18, (slot - 4) / 2 - 1));
+  const y = (v) => H - p.b - (v / top) * (H - p.t - p.b);
+  const lbl = (s) => unit === 'month' ? new Date(s.day).toLocaleDateString('ru-RU', { month: 'short', year: '2-digit' }) : dshort(s.day).slice(0, 5);
+  const when = (s) => unit === 'day' ? dshort(s.day) : unit === 'week' ? 'Неделя с ' + dshort(s.day) : new Date(s.day).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
+  const grid = [0, 1, 2, 3, 4].map((i) => { const v = (top / 4) * i; return `<line x1="${p.l}" x2="${W - p.r}" y1="${y(v)}" y2="${y(v)}" stroke="#e3e8f2"/><text x="${p.l - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#5a6579">${fmt(v)}</text>`; }).join('');
+  const bar = (x, v, c) => { const h = H - p.b - y(v); return h <= 0 ? '' : `<path d="M${x},${H - p.b} v${-(h - Math.min(4, h, bw / 2))} q0,${-Math.min(4, h, bw / 2)} ${bw / 2},${-Math.min(4, h, bw / 2)} q${bw / 2},0 ${bw / 2},${Math.min(4, h, bw / 2)} V${H - p.b}z" fill="${c}"/>`; };
+  const step = Math.ceil(n / 10);
+  const cols = series.map((s, i) => {
+    const cx = p.l + slot * i + slot / 2;
+    return `<g>${bar(cx - bw - 1, s.received, C_IN)}${bar(cx + 1, s.issued, C_OUT)}
+      ${i % step === 0 ? `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="11" fill="#5a6579">${lbl(s)}</text>` : ''}
+      <rect x="${p.l + slot * i}" y="${p.t}" width="${slot}" height="${H - p.t - p.b}" fill="transparent" class="hit" data-tip="<b>${when(s)}</b><br><i style='background:${C_IN}'></i>Принято: <b>${fmt(s.received)}</b><br><i style='background:${C_OUT}'></i>Выдано: <b>${fmt(s.issued)}</b>"/></g>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Принято и выдано по периодам">${grid}${cols}</svg>`;
+}
+
+// столбики одной серии (сроки, возраст склада)
+function colChart(rows, color, unitWord) {
+  const W = 380, H = 200, p = { l: 8, r: 8, t: 22, b: 34 };
+  const max = Math.max(1, ...rows.map((x) => x.n)), tot = rows.reduce((a, x) => a + x.n, 0) || 1;
+  const slot = (W - p.l - p.r) / rows.length, bw = Math.min(40, slot - 12);
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Распределение по срокам">${rows.map((x, i) => {
+    const cx = p.l + slot * i + slot / 2, h = (x.n / max) * (H - p.t - p.b), yy = H - p.b - h;
+    const rr = Math.min(4, h);
+    return `<g>${h > 0 ? `<path d="M${cx - bw / 2},${H - p.b} V${yy + rr} q0,${-rr} ${rr},${-rr} H${cx + bw / 2 - rr} q${rr},0 ${rr},${rr} V${H - p.b}z" fill="${color}"/>` : ''}
+      <text x="${cx}" y="${yy - 6}" text-anchor="middle" font-size="12" font-weight="700" fill="#14181f">${x.n ? fmt(x.n) : ''}</text>
+      <text x="${cx}" y="${H - 14}" text-anchor="middle" font-size="11" fill="#5a6579">${x.label.replace(' дн.', '')}</text>
+      <rect x="${p.l + slot * i}" y="0" width="${slot}" height="${H}" fill="transparent" data-tip="<b>${x.label}</b><br>${fmt(x.n)} ${unitWord} · ${Math.round((x.n / tot) * 100)}%"/></g>`;
+  }).join('')}<line x1="${p.l}" x2="${W - p.r}" y1="${H - p.b}" y2="${H - p.b}" stroke="#c4cde0"/><text x="${W / 2}" y="${H - 1}" text-anchor="middle" font-size="11" fill="#5a6579">дней</text></svg>`;
+}
+
+// тепловая карта: день недели × час приёмки
+function heatmap(cells) {
+  const DOW = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  const hs = cells.map((c) => c.h);
+  const h0 = Math.min(8, ...hs), h1 = Math.max(20, ...hs);
+  const max = Math.max(1, ...cells.map((c) => c.n));
+  const at = (d, h) => cells.find((c) => c.dow === d && c.h === h)?.n || 0;
+  const hours = Array.from({ length: h1 - h0 + 1 }, (_, i) => h0 + i);
+  return `<div class="heat" style="grid-template-columns:28px repeat(${hours.length},1fr)"><span></span>${hours.map((h) => `<span class="hh">${h % 2 === 0 ? h : ''}</span>`).join('')}
+    ${DOW.map((dn, di) => `<span class="hd">${dn}</span>${hours.map((h) => { const v = at(di + 1, h); return `<span class="hc" style="background:${v ? `color-mix(in srgb, ${C_IN} ${Math.round(15 + (v / max) * 85)}%, #fff)` : '#f1f4fa'}" data-tip="<b>${dn}, ${h}:00–${h + 1}:00</b><br>Принято: <b>${fmt(v)}</b>"></span>`; }).join('')}`).join('')}</div>
+    <div class="row" style="justify-content:flex-end;gap:6px;margin-top:8px;font-size:12px;color:var(--mut)">меньше<span class="hc" style="width:16px;height:12px;background:color-mix(in srgb, ${C_IN} 15%, #fff)"></span><span class="hc" style="width:16px;height:12px;background:color-mix(in srgb, ${C_IN} 55%, #fff)"></span><span class="hc" style="width:16px;height:12px;background:${C_IN}"></span>больше</div>`;
+}
+
+const delta = (v, lowerIsBetter) => v == null ? '<span style="color:var(--mut)">нет данных за прошлый период</span>'
+  : `<span class="${(v >= 0) !== !!lowerIsBetter ? 'up' : 'down'}">${v >= 0 ? '↑ +' : '↓ '}${v}%</span> к прошлому периоду`;
+const tile = (cls, color, icon, title, value, sub) => `<div class="stat ${cls}"><div class="t"><span class="ico" style="background:${color}">${ico(icon).replace('<svg', '<svg width="20" height="20" stroke="#fff" fill="none" stroke-width="2"')}</span>${title}</div><div class="n">${value}</div><div class="d">${sub}</div></div>`;
+
+VIEWS.reports = async (el) => {
+  head('Отчёты', 'Аналитика за выбранный период');
+  const R = S.rep;
+  el.innerHTML = `<div class="card filt"><div class="seg wrap" role="group" aria-label="Период">${PRESETS.map(([k, t]) => `<button data-p="${k}" class="${R.preset === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div class="row"><label class="f">С<input type="date" id="rf" value="${R.from}"></label><label class="f">По<input type="date" id="rt" value="${R.to}"></label>
+    ${branchSelect('rbr', true)}<button class="btn sec" id="xls" style="align-self:flex-end">⬇ Скачать Excel</button></div></div><div id="rep"><div class="empty">Загрузка…</div></div>`;
+  if ($('#rbr')) $('#rbr').value = R.branch || '';
+  const qs = () => `from=${R.from}&to=${R.to}&stale=${R.stale}${R.branch ? '&branch_id=' + R.branch : ''}`;
+  const load = async () => {
+    let d;
+    try { d = await api('GET', '/reports?' + qs()); } catch (err) { $('#rep').innerHTML = `<div class="msg er">${esc(err.message)}</div>`; return; }
+    const k = d.kpis, x = d.deltas, per = d.period;
+    const topRows = d.top[R.top], topMax = Math.max(1, ...topRows.map((c) => (R.top === 'kg' ? c.kg : c.parcels)));
+    const cmpTxt = `Сравнение с ${dshort(per.prevFrom)} — ${dshort(per.prevTo)}`;
+    $('#rep').innerHTML = `
+    <div class="sub" style="color:var(--mut);margin:-4px 0 0">${dshort(per.from)} — ${dshort(per.to)} · ${per.days} дн. · ${esc(d.branch || 'все филиалы')} · <span title="${cmpTxt}">${cmpTxt}</span></div>
+    <div class="cards c6">
+      ${tile('s1', C_IN, 'box', 'Принято', fmt(k.received), delta(x.received))}
+      ${tile('s2', C_OUT, 'check', 'Выдано', fmt(k.issued), delta(x.issued))}
+      ${tile('s3', '#7a5af8', 'scale', 'Взвешено', kgs(k.kg), delta(x.kg))}
+      ${tile('s1', C_IN, 'users', 'Клиентов с посылками', fmt(k.active_clients), `новых за период: <b>${fmt(k.new_clients)}</b>`)}
+      ${tile('s5', '#e08a00', 'hist', 'Среднее время до выдачи', days1(k.avg_pickup), delta(x.avg_pickup, true))}
+      ${tile('s5', '#e08a00', 'store', 'На складе сейчас', fmt(d.now.on_stock), `дольше ${d.stale} дн.: <b style="color:${d.now.stale ? 'var(--er)' : 'inherit'}">${fmt(d.now.stale)}</b>`)}
+    </div>
+    <div class="card"><div class="row" style="justify-content:space-between"><h3>Динамика приёмки и выдачи${per.unit === 'week' ? ' (по неделям)' : per.unit === 'month' ? ' (по месяцам)' : ''}</h3>
+      <span class="legend"><i style="background:${C_IN}"></i>Принято <i style="background:${C_OUT}"></i>Выдано</span></div>
+      ${flowChart(d.series, per.unit)}
+      <details><summary>Показать таблицей</summary><div class="tbl"><table><thead><tr><th>Дата</th><th>Принято</th><th>Выдано</th></tr></thead><tbody>${d.series.map((s) => `<tr><td>${dshort(s.day)}</td><td>${fmt(s.received)}</td><td>${fmt(s.issued)}</td></tr>`).join('')}</tbody></table></div></details></div>
+    <div class="grid2b">
+      <div class="card"><div class="row" style="justify-content:space-between"><h3>Топ-10 клиентов</h3>
+        <div class="seg" role="group" aria-label="Сортировка"><button data-top="parcels" class="${R.top === 'parcels' ? 'on' : ''}">По количеству</button><button data-top="kg" class="${R.top === 'kg' ? 'on' : ''}">По весу</button></div></div>
+        <div class="list">${topRows.map((c, i) => { const v = R.top === 'kg' ? c.kg : c.parcels; return `<div class="hb" data-tip="${esc(`<b>EXPO${c.code}</b> ${cname(c)}<br>Принято: <b>${fmt(c.parcels)}</b>, выдано: <b>${fmt(c.issued)}</b><br>Вес: <b>${kgs(c.kg)}</b><br>Тел.: ${esc(c.phone)}`)}">
+          <span class="rk">${i + 1}</span><div style="flex:1;min-width:0"><div class="row" style="justify-content:space-between;gap:6px"><span><b class="mono">EXPO${c.code}</b> ${cname(c)}</span><b>${R.top === 'kg' ? kgs(c.kg) : fmt(c.parcels) + ' шт.'}</b></div>
+          <div class="bar"><i style="width:${(v / topMax) * 100}%;background:${C_IN}"></i></div></div></div>`; }).join('') || '<div class="empty">За период никто не получал посылок</div>'}</div></div>
+      <div class="card"><h3>За сколько дней забирают товар</h3><p class="hint">Выданные за период: сколько дней товар пролежал на складе</p>${colChart(d.pickup, C_OUT, 'товаров')}</div>
+    </div>
+    <div class="grid2b g11">
+      <div class="card"><h3>Дольше всех забирают</h3><p class="hint">Клиенты, получившие товар за период, по среднему сроку от приёмки до выдачи</p>
+        <div class="tbl"><table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>Выдано</th><th>В среднем</th><th>Максимум</th></tr></thead><tbody>
+        ${d.slow.map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${cname(c)}</td><td>${esc(c.phone)}</td><td>${fmt(c.parcels)}</td><td class="nw"><b>${days1(c.avg_days)}</b></td><td class="nw">${days1(c.max_days)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">За период выдач не было</td></tr>'}</tbody></table></div></div>
+      <div class="card"><div class="row" style="justify-content:space-between"><h3>Сейчас ждут на складе</h3>
+        <label class="row" style="gap:6px;font-size:13px;color:var(--mut)">Долго — это больше<select id="stale" style="min-height:36px">${[3, 7, 14, 30].map((n) => `<option value="${n}" ${n === d.stale ? 'selected' : ''}>${n} дн.</option>`).join('')}</select></label></div>
+        <p class="hint">Кому стоит позвонить: у кого товар лежит дольше всех (не зависит от периода)${d.waiting.length > 10 ? '. Полный список (до 20 клиентов) в Excel' : ''}</p>
+        <div class="tbl"><table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>Товаров</th><th>Лежит</th></tr></thead><tbody>
+        ${d.waiting.slice(0, 10).map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${cname(c)}${S.user.role === 'owner' && !d.branch && c.branch ? `<br><small style="color:var(--mut)">${esc(c.branch)}</small>` : ''}</td><td>${esc(c.phone)}</td><td class="nw">${fmt(c.parcels)}${c.stale ? `<br><span class="tag er">${c.stale} долго</span>` : ''}</td><td class="nw"><b>${days1(c.oldest_days)}</b></td></tr>`).join('') || '<tr><td colspan="5" class="empty">На складе пусто</td></tr>'}</tbody></table></div></div>
+    </div>
+    <div class="grid2b">
+      <div class="card"><h3>Когда больше всего приёмки</h3><p class="hint">По дням недели и часам за период: помогает планировать смены</p>${heatmap(d.heat)}</div>
+      <div class="card"><h3>Сколько лежит товар на складе сейчас</h3><p class="hint">Все товары на складе по сроку хранения</p>${colChart(d.stock_age, '#7a5af8', 'товаров')}</div>
+    </div>
+    <div class="grid2b">
+      <div class="card"><h3>Сотрудники за период</h3><div class="tbl"><table><thead><tr><th>Сотрудник</th><th>Принял</th><th>Взвешиваний</th><th>Взвесил</th><th>Выдал</th></tr></thead><tbody>
+        ${d.staff.map((u) => `<tr><td><b>${esc(u.full_name)}</b>${u.branch ? `<br><small style="color:var(--mut)">${esc(u.branch)}</small>` : ''}</td><td>${fmt(u.received)}</td><td>${fmt(u.weighings)}</td><td>${kgs(u.kg)}</td><td>${fmt(u.issued)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">За период операций не было</td></tr>'}</tbody></table></div></div>
+      <div class="card"><h3>Филиалы за период</h3><div class="tbl"><table><thead><tr><th>Филиал</th><th>Принято</th><th>Выдано</th><th>Вес</th><th>Ср. срок</th><th>На складе</th></tr></thead><tbody>
+        ${d.branches.map((b) => `<tr><td><b>${esc(b.name)}</b></td><td>${fmt(b.received)}</td><td>${fmt(b.issued)}</td><td>${kgs(b.kg)}</td><td>${days1(b.avg_pickup)}</td><td>${fmt(b.on_stock)}</td></tr>`).join('')}</tbody></table></div></div>
+    </div>
+    <div class="card"><h3>Контроль</h3><p class="hint">Операции, на которые стоит обратить внимание</p><div class="ctl">
+      ${[['Неполные выдачи', d.control.partial_issues, 'выдано не всё, с разрешением главного администратора'], ['Правки веса', d.control.weight_edits, 'вес меняли после взвешивания'], ['Ручные исправления', d.control.corrections, 'статус или привязку трека исправляли вручную'], ['Не приняты больше 30 дней', d.control.lost, 'загружены из Китая, но так и не пришли на склад (сейчас)']]
+        .map(([t, n, s]) => `<div class="kpi"><div class="l">${t}</div><div class="big" style="color:${n ? 'var(--er)' : 'var(--ok)'}">${fmt(n)}</div><small style="color:var(--mut)">${s}</small></div>`).join('')}</div></div>`;
+    document.querySelectorAll('[data-top]').forEach((b) => (b.onclick = () => { R.top = b.dataset.top; load(); }));
+    $('#stale').onchange = () => { R.stale = +$('#stale').value; load(); };
+  };
+  const setPreset = (k) => { R.preset = k; const [f, t] = PRESETS.find((p) => p[0] === k)[2](); R.from = ymd(f); R.to = ymd(t); $('#rf').value = R.from; $('#rt').value = R.to; document.querySelectorAll('[data-p]').forEach((b) => b.classList.toggle('on', b.dataset.p === k)); load(); };
+  document.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => setPreset(b.dataset.p)));
+  const onDate = () => { if (!$('#rf').value || !$('#rt').value) return; R.from = $('#rf').value; R.to = $('#rt').value; R.preset = ''; document.querySelectorAll('[data-p]').forEach((b) => b.classList.remove('on')); load(); };
+  $('#rf').onchange = onDate; $('#rt').onchange = onDate;
+  if ($('#rbr')) $('#rbr').onchange = () => { R.branch = $('#rbr').value; load(); };
+  $('#xls').onclick = act(async () => {
+    const r = await fetch('/api/reports/export.xlsx?' + qs(), { headers: { Authorization: 'Bearer ' + S.token } });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.message || 'Не удалось выгрузить'); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = `EXPO-CARGO-отчёт-${R.from}_${R.to}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+  await load();
+};
 VIEWS.settings = soon('Настройки', 'смена пароля, параметры системы');
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
