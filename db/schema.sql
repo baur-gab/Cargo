@@ -121,4 +121,33 @@ CREATE TABLE IF NOT EXISTS staff_telegram (
   linked_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Telegram клиентов: одноразовая ссылка для привязки и отметка «уже сообщили о посылке»
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS telegram_link_token text;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS telegram_username text;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS telegram_linked_at timestamptz;
+ALTER TABLE parcels ADD COLUMN IF NOT EXISTS tg_notified_at timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS clients_tg_token_idx ON clients(telegram_link_token);
+
+-- общие настройки (например, имя Telegram-бота, которое бот записывает при запуске)
+CREATE TABLE IF NOT EXISTS app_settings (
+  key text PRIMARY KEY,
+  value text NOT NULL
+);
+
+-- очередь сообщений клиентам в Telegram: сайт кладёт, бот отправляет
+CREATE TABLE IF NOT EXISTS telegram_outbox (
+  id bigserial PRIMARY KEY,
+  batch_id text NOT NULL,
+  client_id int REFERENCES clients(id) ON DELETE CASCADE,
+  chat_id bigint NOT NULL,
+  text text NOT NULL,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','failed')),
+  error text,
+  user_id int REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  sent_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS tg_outbox_pending_idx ON telegram_outbox(status, id);
+CREATE INDEX IF NOT EXISTS tg_outbox_batch_idx ON telegram_outbox(batch_id);
+
 INSERT INTO counters(name,last_value) VALUES ('client_code',1000) ON CONFLICT DO NOTHING;

@@ -23,6 +23,11 @@ const API = (process.env.TELEGRAM_API || 'https://api.telegram.org').replace(/\/
 const TG = `${API}/bot${TOKEN}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const STAFF_CMDS = [
+  { command: 'start', description: 'Помощь' },
+  { command: 'branch', description: 'Сменить филиал (главный администратор)' },
+  { command: 'logout', description: 'Выйти из бота' },
+];
 const ROLE = { owner: 'главный администратор', branch_admin: 'администратор филиала', warehouse: 'кладовщик' };
 
 // ---------- Telegram ----------
@@ -31,7 +36,7 @@ async function tg(method, body = {}) {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(70000),
   });
   const j = await res.json().catch(() => ({}));
-  if (!j.ok) { const e = new Error(j.description || `Telegram ${method}: ${res.status}`); e.code = j.error_code; throw e; }
+  if (!j.ok) { const e = new Error(j.description || `Telegram ${method}: ${res.status}`); e.code = j.error_code; e.retry = j.parameters?.retry_after; throw e; }
   return j.result;
 }
 const send = (chat, text, extra = {}) => tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
@@ -106,7 +111,8 @@ async function handleLogin(msg, st) {
   await pool.query('INSERT INTO audit_log(user_id,action,entity,entity_id,details) VALUES ($1,$2,$3,$4,$5)',
     [j.user.id, 'telegram.login', 'user', String(j.user.id), { chat_id: chat, username: msg.from?.username || '' }]);
   const link = await getLink(chat);
-  await send(chat, `Готово, ${esc(link.full_name)} (${ROLE[link.role] || link.role}).`);
+  await tg('setMyCommands', { commands: STAFF_CMDS, scope: { type: 'chat', chat_id: chat } }).catch(() => {});
+  await send(chat, `Готово, ${esc(link.full_name)} (${ROLE[link.role] || link.role}).`, { reply_markup: { remove_keyboard: true } });
   if (!link.branch_id) return askBranch(chat);
   return help(chat, link);
 }
@@ -177,9 +183,96 @@ async function handleManual(msg, link, track, codeRaw) {
     kb([[{ text: `✅ Принять: ${track} → EXPO${code}`, callback_data: `r:${offer(chat, track, code)}` }]]));
 }
 
+// ---------- клиенты ----------
+// Клиент привязывает Telegram одним из двух способов (оба безопасны — чужой код так не «присвоить»):
+//  1) кнопка «Поделиться номером»: Telegram сам передаёт номер, привязанный к аккаунту, ищем клиента с этим номером;
+//  2) персональная ссылка t.me/<бот>?start=c<токен>, которую сотрудник делает на сайте в карточке клиента.
+const normPhone = (s) => { let d = String(s ?? '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '7') d = '8' + d.slice(1); if (d.length === 10) d = '8' + d; return d; };
+const CONTACT_KB = { reply_markup: { keyboard: [[{ text: '📱 Поделиться номером', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true } };
+const CLIENT_KB = { reply_markup: { keyboard: [[{ text: '📦 Мои посылки' }]], resize_keyboard: true } };
+
+async function clientsOf(chat) {
+  return (await pool.query('SELECT id,code,first_name,last_name FROM clients WHERE telegram_chat_id=$1 AND active ORDER BY code', [chat])).rows;
+}
+async function linkClients(msg, ids, how) {
+  const chat = msg.chat.id;
+  const { rows } = await pool.query(
+    `UPDATE clients SET telegram_chat_id=$2, telegram_username=$3, telegram_linked_at=now(), telegram_link_token=NULL
+      WHERE id=ANY($1) RETURNING id,code,first_name`, [ids, chat, msg.from?.username || null]);
+  for (const c of rows) {
+    await pool.query('INSERT INTO audit_log(user_id,action,entity,entity_id,details) VALUES (NULL,$1,$2,$3,$4)',
+      ['client.telegram_linked', 'client', String(c.id), { code: c.code, how, chat_id: chat, username: msg.from?.username || '' }]);
+  }
+  const codes = rows.map((c) => `<b>EXPO${c.code}</b>`).join(', ');
+  await send(chat, `✅ Готово, ${esc(rows[0].first_name)}! Telegram подключён к коду ${codes}.\n\nКогда ваши товары придут на склад, я пришлю сюда сообщение.`, CLIENT_KB);
+}
+async function clientWelcome(chat) {
+  await send(chat, 'Здравствуйте! Это бот <b>EXPO CARGO</b>.\n\nЧтобы получать уведомления о прибытии ваших товаров, нажмите кнопку <b>«📱 Поделиться номером»</b> внизу. Номер должен совпадать с тем, что вы дали при регистрации в EXPO CARGO.', CONTACT_KB);
+  await send(chat, 'Если вы сотрудник склада, нажмите сюда:', kb([[{ text: '👷 Я сотрудник', callback_data: 'staff' }]]));
+}
+async function handleClient(msg) {
+  const chat = msg.chat.id, text = (msg.text || '').trim();
+  const start = text.match(/^\/start\s+c([A-Za-z0-9_-]{6,})$/);
+  if (start) {
+    const c = (await pool.query('SELECT id FROM clients WHERE telegram_link_token=$1 AND active', [start[1]])).rows[0];
+    if (!c) return send(chat, 'Ссылка устарела или уже использована. Попросите у менеджера новую или нажмите «📱 Поделиться номером».', CONTACT_KB);
+    return linkClients(msg, [c.id], 'link');
+  }
+  if (msg.contact) {
+    if (msg.contact.user_id && msg.contact.user_id !== msg.from?.id) return send(chat, 'Нужно отправить свой номер: нажмите кнопку «📱 Поделиться номером».', CONTACT_KB);
+    const ph = normPhone(msg.contact.phone_number);
+    const { rows } = await pool.query(`SELECT id,phone FROM clients WHERE active AND right(regexp_replace(phone,'\\D','','g'),10)=$1`, [ph.slice(-10)]);
+    if (!rows.length) {
+      return send(chat, `Номер ${esc(ph)} не найден среди клиентов EXPO CARGO.\n\nВозможно, при регистрации вы указали другой номер. Сообщите менеджеру ваш код EXPO, он пришлёт вам персональную ссылку для подключения.`, { reply_markup: { remove_keyboard: true } });
+    }
+    return linkClients(msg, rows.map((x) => x.id), 'phone');
+  }
+  const mine = await clientsOf(chat);
+  if (!mine.length) return clientWelcome(chat);
+  if (/посылк|товар|\/my/i.test(text)) {
+    const { rows } = await pool.query(
+      `SELECT c.code,p.track,p.received_at,b.name branch FROM parcels p JOIN clients c ON c.id=p.client_id LEFT JOIN branches b ON b.id=p.branch_id
+        WHERE c.telegram_chat_id=$1 AND p.status='on_stock' ORDER BY p.received_at`, [chat]);
+    if (!rows.length) return send(chat, 'Сейчас на складе ваших товаров нет. Как только придут, я напишу.', CLIENT_KB);
+    const lines = rows.slice(0, 50).map((p) => `<code>${esc(p.track)}</code> · ${new Date(p.received_at).toLocaleDateString('ru-RU')}${p.branch ? ' · ' + esc(p.branch) : ''}`);
+    return send(chat, `📦 Ждут вас на складе: <b>${rows.length} шт.</b>\n\n${lines.join('\n')}${rows.length > 50 ? `\n…и ещё ${rows.length - 50}` : ''}`, CLIENT_KB);
+  }
+  return send(chat, `Ваш код: ${mine.map((c) => `<b>EXPO${c.code}</b>`).join(', ')}. Уведомления о товарах приходят сюда автоматически.\n\nНажмите «📦 Мои посылки», чтобы посмотреть, что ждёт вас на складе.`, CLIENT_KB);
+}
+
+// ---------- рассылка клиентам: сайт кладёт сообщения в очередь, бот отправляет ----------
+async function setSetting(key, value) {
+  await pool.query('INSERT INTO app_settings(key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2', [key, value]);
+}
+async function outboxLoop() {
+  for (;;) {
+    try {
+      await setSetting('telegram_bot_seen', new Date().toISOString());
+      const { rows } = await pool.query("SELECT id,chat_id,text,client_id FROM telegram_outbox WHERE status='pending' ORDER BY id LIMIT 25");
+      for (const m of rows) {
+        try {
+          await tg('sendMessage', { chat_id: m.chat_id, text: m.text, disable_web_page_preview: true });
+          await pool.query("UPDATE telegram_outbox SET status='sent', sent_at=now() WHERE id=$1", [m.id]);
+        } catch (e) {
+          if (e.code === 429) { await sleep((e.retry || 5) * 1000); break; } // слишком часто: подождём и продолжим
+          const blocked = e.code === 403 || /chat not found|user is deactivated/i.test(e.message);
+          const why = e.code === 403 ? 'Клиент остановил или заблокировал бота' : /chat not found/i.test(e.message) ? 'Чат не найден' : e.message;
+          await pool.query("UPDATE telegram_outbox SET status='failed', error=$2 WHERE id=$1", [m.id, why]);
+          // клиент ушёл из бота — снимаем привязку, на сайте он станет «не привязан»
+          if (blocked && m.client_id) await pool.query('UPDATE clients SET telegram_chat_id=NULL, telegram_linked_at=NULL WHERE id=$1 AND telegram_chat_id=$2', [m.client_id, m.chat_id]);
+        }
+        await sleep(60); // не больше ~15 сообщений в секунду
+      }
+      if (rows.length) continue;
+    } catch (e) { console.error('Рассылка:', e.message); }
+    await sleep(3000);
+  }
+}
+
 async function handleCallback(q) {
   const chat = q.message?.chat?.id, data = q.data || '';
   const answer = (text) => tg('answerCallbackQuery', { callback_query_id: q.id, text }).catch(() => {});
+  if (data === 'staff') { await answer(''); return askLogin(chat); }
   const link = chat && await getLink(chat);
   if (!link) { await answer('Нужно войти'); return askLogin(chat); }
 
@@ -221,11 +314,13 @@ async function handleMessage(msg) {
   const chat = msg.chat.id, text = (msg.text || '').trim();
   const st = loginState.get(chat);
   if (st && !/^\/(start|cancel)/.test(text)) return handleLogin(msg, st);
+  if (st) loginState.delete(chat);
 
   const link = await getLink(chat);
-  if (!link) return askLogin(chat);
+  if (!link) return handleClient(msg); // не сотрудник — значит клиент
   if (text === '/logout') {
     await pool.query('DELETE FROM staff_telegram WHERE chat_id=$1', [chat]);
+    await tg('deleteMyCommands', { scope: { type: 'chat', chat_id: chat } }).catch(() => {});
     return send(chat, 'Вы вышли. Чтобы войти снова, нажмите /start.');
   }
   if (text === '/branch') return link.role === 'owner' ? askBranch(chat) : send(chat, `Ваш филиал: ${esc(link.branch || '—')}. Он задаётся на сайте.`);
@@ -257,12 +352,17 @@ async function main() {
   await pool.query(`CREATE TABLE IF NOT EXISTS staff_telegram (chat_id bigint PRIMARY KEY,
     user_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE, branch_id int REFERENCES branches(id), linked_at timestamptz NOT NULL DEFAULT now())`);
   const me = await tg('getMe');
+  await setSetting('telegram_bot_username', me.username);
+  // команды для всех (клиенты) и отдельно для сотрудников — в их чатах
   await tg('setMyCommands', { commands: [
-    { command: 'start', description: 'Войти / помощь' },
-    { command: 'branch', description: 'Сменить филиал (главный администратор)' },
-    { command: 'logout', description: 'Выйти из бота' },
+    { command: 'start', description: 'Подключить уведомления / помощь' },
+    { command: 'my', description: 'Мои посылки на складе' },
   ] }).catch(() => {});
+  for (const s of (await pool.query('SELECT chat_id FROM staff_telegram')).rows) {
+    await tg('setMyCommands', { commands: STAFF_CMDS, scope: { type: 'chat', chat_id: Number(s.chat_id) } }).catch(() => {});
+  }
   console.log(`Telegram-бот @${me.username} запущен. Сайт: ${SITE}`);
+  outboxLoop();
 
   let offset = 0;
   const queues = new Map();

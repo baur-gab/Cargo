@@ -98,10 +98,17 @@ r.patch('/users/:id', roles(OWNER), wrap(async (req, res) => {
 
 // ---------- clients ----------
 const clientSelect = `c.id,c.code,c.first_name,c.last_name,c.phone,c.active,c.created_at,c.branch_id,
-  (c.telegram_chat_id IS NOT NULL) telegram`;
+  (c.telegram_chat_id IS NOT NULL) telegram, c.telegram_username, c.telegram_linked_at`;
 
+// поиск: «EXPO208», «208», телефон в любом виде (8 775…, +7 775…), имя или фамилия
 r.get('/clients', wrap(async (req, res) => {
   const q = String(req.query.q || '').trim();
+  const codeQ = q.toUpperCase().replace(/^EXP[OО0]?\s*/, '');
+  const code = /^\d{1,6}$/.test(codeQ) ? Number(codeQ) : null;
+  let digits = q.replace(/\D/g, '');
+  if (digits.length === 11 && digits[0] === '7') digits = '8' + digits.slice(1);
+  if (digits.startsWith('7') && digits.length >= 4 && q.trim().startsWith('+')) digits = '8' + digits.slice(1);
+  const phoneQ = digits.length >= 4 ? digits.replace(/^8/, '') : '';
   const b = req.user.role === BA ? req.user.branch_id : null;
   const limit = Math.min(Number(req.query.limit) || 50, 200), offset = Number(req.query.offset) || 0;
   const { rows } = await pool.query(
@@ -110,9 +117,10 @@ r.get('/clients', wrap(async (req, res) => {
         (SELECT count(*)::int FROM parcels p WHERE p.client_id=c.id AND p.status='on_stock') on_stock,
         (SELECT count(*)::int FROM parcels p WHERE p.client_id=c.id AND p.status='issued') issued
        FROM clients c
-      WHERE ($1='' OR c.code::text=$1 OR c.phone ILIKE '%'||$1||'%' OR (c.first_name||' '||c.last_name) ILIKE '%'||$1||'%')
+      WHERE ($1='' OR c.code=$5 OR ($6<>'' AND regexp_replace(c.phone,'\\D','','g') LIKE '%'||$6||'%')
+             OR (c.first_name||' '||c.last_name) ILIKE '%'||$1||'%' OR (c.last_name||' '||c.first_name) ILIKE '%'||$1||'%')
         AND ($2::int IS NULL OR c.branch_id=$2)
-      ORDER BY c.code DESC LIMIT $3 OFFSET $4`, [q, b, limit, offset]);
+      ORDER BY (c.code=$5) DESC NULLS LAST, c.code DESC LIMIT $3 OFFSET $4`, [q, b, limit, offset, code, phoneQ]);
   res.json(rows);
 }));
 
@@ -167,14 +175,140 @@ r.post('/clients', wrap(async (req, res) => {
 }));
 
 r.patch('/clients/:id', roles(OWNER, BA), wrap(async (req, res) => {
-  const { first_name, last_name, phone, active, reset_password } = req.body;
+  const { first_name, last_name, phone, active, reset_password, telegram_unlink } = req.body;
+  const t = (s) => (s == null ? null : String(s).trim() || null);
+  if (phone != null && normPhone(phone).length < 10) throw new HttpError(400, 'VALIDATION', 'Проверьте номер телефона');
   const pw = reset_password ? genPassword() : null;
+  const before = (await pool.query('SELECT first_name,last_name,phone,active,telegram_chat_id FROM clients WHERE id=$1', [req.params.id])).rows[0];
+  if (!before) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
   const { rows } = await pool.query(
     `UPDATE clients SET first_name=COALESCE($2,first_name), last_name=COALESCE($3,last_name), phone=COALESCE($4,phone),
-       active=COALESCE($5,active), password_hash=COALESCE($6,password_hash) WHERE id=$1 RETURNING id,code,first_name,last_name,phone,active`,
-    [req.params.id, first_name, last_name, phone, active, pw ? bcrypt.hashSync(pw, 10) : null]);
-  await audit(pool, req.user.id, 'client.update', 'client', req.params.id, { ...req.body });
+       active=COALESCE($5,active), password_hash=COALESCE($6,password_hash),
+       telegram_chat_id=CASE WHEN $7 THEN NULL ELSE telegram_chat_id END,
+       telegram_username=CASE WHEN $7 THEN NULL ELSE telegram_username END,
+       telegram_linked_at=CASE WHEN $7 THEN NULL ELSE telegram_linked_at END
+     WHERE id=$1 RETURNING id,code,first_name,last_name,phone,active`,
+    [req.params.id, t(first_name), t(last_name), t(phone), active ?? null, pw ? bcrypt.hashSync(pw, 10) : null, !!telegram_unlink]);
+  const changes = {};
+  for (const k of ['first_name', 'last_name', 'phone', 'active']) if (rows[0][k] !== before[k]) changes[k] = { old: before[k], new: rows[0][k] };
+  if (telegram_unlink && before.telegram_chat_id) changes.telegram = 'отвязан';
+  if (pw) changes.password = 'сброшен';
+  await audit(pool, req.user.id, 'client.update', 'client', req.params.id, { code: rows[0].code, ...changes });
   res.json({ ...rows[0], password: pw || undefined });
+}));
+
+// персональная ссылка на бота: клиент открывает её, нажимает «Старт» — и его Telegram привязан к коду
+r.post('/clients/:id/telegram-link', roles(OWNER, BA), wrap(async (req, res) => {
+  const token = crypto.randomBytes(9).toString('base64url');
+  const { rows } = await pool.query('UPDATE clients SET telegram_link_token=$2 WHERE id=$1 RETURNING code', [req.params.id, token]);
+  if (!rows[0]) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
+  const bot = (await pool.query("SELECT value FROM app_settings WHERE key='telegram_bot_username'")).rows[0]?.value;
+  if (!bot) throw new HttpError(409, 'BOT_OFF', 'Telegram-бот ещё ни разу не запускался: ссылку сделать нельзя');
+  await audit(pool, req.user.id, 'client.telegram_link', 'client', req.params.id, { code: rows[0].code });
+  res.json({ url: `https://t.me/${bot}?start=c${token}`, bot });
+}));
+
+// ---------- загрузка базы клиентов (боевой старт) ----------
+// Столбцы: Код | Имя | Фамилия | Телефон. Можно «ФИО» одним столбцом. Заголовки ищем по названию, без заголовков — по порядку.
+const HEAD = {
+  code: /^(код|личный ?код|код ?клиента|code|expo)/i, first: /^(имя|first)/i, last: /^(фамилия|last)/i,
+  fio: /^(фио|клиент|ф\.?и\.?о\.?|name|имя ?и ?фамилия)$/i, phone: /^(телефон|тел|номер|phone|моб)/i,
+};
+function parseCsv(text) {
+  const sep = (text.split('\n')[0].match(/;/g) || []).length >= (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === sep) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+async function readTable(file) {
+  const name = (file.originalname || '').toLowerCase();
+  if (name.endsWith('.csv') || name.endsWith('.txt')) {
+    let text = file.buffer.toString('utf8');
+    if (text.includes('�')) text = new TextDecoder('windows-1251').decode(file.buffer); // CSV из старого Excel
+    return parseCsv(text.replace(/^﻿/, ''));
+  }
+  const wb = new ExcelJS.Workbook();
+  try { await wb.xlsx.load(file.buffer); } catch { throw new HttpError(400, 'BAD_FILE', 'Не удалось прочитать файл. Нужен Excel (.xlsx) или CSV'); }
+  const ws = wb.worksheets[0]; const out = [];
+  ws.eachRow({ includeEmpty: false }, (row) => {
+    const vals = [];
+    for (let i = 1; i <= Math.max(row.cellCount, 6); i++) {
+      const v = row.getCell(i).value;
+      vals.push(v == null ? '' : typeof v === 'object' ? String(v.text ?? v.result ?? (v.richText ? v.richText.map((x) => x.text).join('') : '')) : String(v));
+    }
+    out.push(vals);
+  });
+  return out;
+}
+const fmtPhone = (s) => { const d = normPhone(s); return d.length === 11 ? d : String(s ?? '').trim(); };
+
+r.post('/clients/import', roles(OWNER), upload.single('file'), wrap(async (req, res) => {
+  if (!req.file) throw new HttpError(400, 'VALIDATION', 'Прикрепите файл');
+  const dry = req.body.dry === '1';
+  const branch = branchOf(req, req.body.branch_id) || null;
+  const table = (await readTable(req.file)).map((r2) => r2.map((x) => String(x ?? '').trim())).filter((r2) => r2.some(Boolean));
+  if (!table.length) throw new HttpError(400, 'VALIDATION', 'Файл пустой');
+  // где какие столбцы
+  const col = {}; const h = table[0];
+  h.forEach((x, i) => { for (const [k, re] of Object.entries(HEAD)) if (col[k] == null && re.test(x)) { col[k] = i; break; } });
+  let start = 1;
+  if (col.code == null || col.phone == null || (col.first == null && col.fio == null)) {
+    if (/\d/.test(h[0] || '') && h.length >= 3) { // без заголовков: Код, Имя, Фамилия, Телефон (или Код, ФИО, Телефон)
+      start = 0;
+      if (h.length >= 4) Object.assign(col, { code: 0, first: 1, last: 2, phone: 3, fio: undefined });
+      else Object.assign(col, { code: 0, fio: 1, phone: 2 });
+    } else throw new HttpError(400, 'BAD_HEADERS', 'Не нашёл столбцы. Нужны: Код, Имя, Фамилия, Телефон (первая строка — названия столбцов)');
+  }
+  const seenCode = new Set(), good = [], errors = [];
+  for (let i = start; i < table.length; i++) {
+    const row = table[i], line = i + 1;
+    const codeRaw = (row[col.code] || '').toUpperCase().replace(/^EXP[OО0]?\s*/, '').replace(/\s/g, '');
+    let first = col.first != null ? row[col.first] || '' : '', last = col.last != null ? row[col.last] || '' : '';
+    if (col.fio != null && !first) { const p = (row[col.fio] || '').split(/\s+/).filter(Boolean); last = p[0] || ''; first = p.slice(1).join(' ') || p[0] || ''; if (p.length < 2) last = ''; }
+    const phone = fmtPhone(row[col.phone]);
+    const err = (reason) => errors.push({ row: line, code: row[col.code] || '', name: `${first} ${last}`.trim(), phone: row[col.phone] || '', reason });
+    if (!/^\d{1,5}$/.test(codeRaw) || Number(codeRaw) < 1) { err('Неверный код (нужны цифры, например 208 или EXPO208)'); continue; }
+    if (!first && !last) { err('Нет имени'); continue; }
+    if (normPhone(phone).length !== 11) { err('Неверный телефон'); continue; }
+    const code = Number(codeRaw);
+    if (seenCode.has(code)) { err('Код повторяется в файле'); continue; }
+    seenCode.add(code);
+    good.push({ row: line, code, first: first || '—', last: last || '', phone });
+  }
+  const taken = new Set((await pool.query('SELECT code FROM clients WHERE code=ANY($1)', [good.map((g) => g.code)])).rows.map((x) => x.code));
+  const fresh = good.filter((g) => { if (taken.has(g.code)) { errors.push({ row: g.row, code: g.code, name: `${g.first} ${g.last}`.trim(), phone: g.phone, reason: 'Такой код уже есть в базе (пропущен)' }); return false; } return true; });
+  errors.sort((a, b2) => a.row - b2.row);
+  const summary = { total: table.length - start, ok: fresh.length, skipped: errors.length, errors: errors.slice(0, 300), preview: fresh.slice(0, 10) };
+  if (dry) return res.json({ ...summary, dry: true });
+  await tx(async (c) => {
+    for (const g of fresh) {
+      await c.query('INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,$2,$3,$4,$5,$6)',
+        [g.code, g.first, g.last, g.phone, bcrypt.hashSync(genPassword(), 4), branch]);
+    }
+    // новые коды продолжаются после самого большого загруженного, старые номера не переиспользуются
+    await c.query(`UPDATE counters SET last_value=GREATEST(last_value,(SELECT COALESCE(max(code),0) FROM clients)) WHERE name='client_code'`);
+    await audit(c, req.user.id, 'client.import', 'client', '', { file: req.file.originalname, ok: fresh.length, skipped: errors.length });
+  });
+  res.json(summary);
+}));
+
+// пример файла для загрузки клиентов
+r.get('/clients-import-template.xlsx', roles(OWNER), wrap(async (req, res) => {
+  const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Клиенты');
+  ws.columns = [{ header: 'Код', width: 10 }, { header: 'Имя', width: 18 }, { header: 'Фамилия', width: 20 }, { header: 'Телефон', width: 18 }];
+  ws.addRow([208, 'Айгерим', 'Сапарова', '87751234567']); ws.addRow(['EXPO1435', 'Ерлан', 'Ахметов', '+7 701 765 43 21']);
+  ws.getRow(1).font = { bold: true };
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent('Шаблон-клиенты.xlsx'));
+  await wb.xlsx.write(res); res.end();
 }));
 
 // ---------- импорт ----------
@@ -312,6 +446,66 @@ r.get('/receive/summary', wrap(async (req, res) => {
       WHERE p.received_at >= $1 AND ($2::int IS NULL OR p.branch_id=$2) GROUP BY c.code ORDER BY c.code`, [since, branch]);
   const br = branch ? (await pool.query('SELECT name FROM branches WHERE id=$1', [branch])).rows[0] : null;
   res.json({ since, branch: br?.name || null, clients: rows, parcels: rows.reduce((s, x) => s + x.n, 0) });
+}));
+
+// ---------- персональная рассылка в Telegram ----------
+// mode=new: товары на складе, о которых клиенту ещё не писали; mode=since: принятые после даты (и ещё лежащие на складе)
+async function notifyRows(req) {
+  const src = { ...req.query, ...req.body };
+  const branch = branchOf(req, src.branch_id);
+  const since = src.mode === 'since' ? new Date(src.since || Date.now() - 24 * 3600e3) : null;
+  if (since && Number.isNaN(since.getTime())) throw new HttpError(400, 'VALIDATION', 'Неверная дата');
+  const { rows } = await pool.query(
+    `SELECT c.id,c.code,c.first_name,c.last_name,c.phone,c.telegram_chat_id,c.telegram_username,
+            array_agg(p.track ORDER BY p.received_at) tracks, array_agg(p.id) ids, min(br.name) branch
+       FROM parcels p JOIN clients c ON c.id=p.client_id LEFT JOIN branches br ON br.id=p.branch_id
+      WHERE p.status='on_stock' AND c.active AND ($1::int IS NULL OR p.branch_id=$1)
+        AND (CASE WHEN $2::timestamptz IS NULL THEN p.tg_notified_at IS NULL ELSE p.received_at >= $2 END)
+      GROUP BY c.id ORDER BY c.code`, [branch, since]);
+  const br = branch ? (await pool.query('SELECT name FROM branches WHERE id=$1', [branch])).rows[0] : null;
+  return { rows, branch: br?.name || null };
+}
+const DEFAULT_TG = 'Здравствуйте, {имя}!\n📦 На склад EXPO CARGO{филиал} пришли ваши товары: {кол} шт.\nВаш код: {код}\n\nТрек-коды:\n{треки}\n\nЖдём вас за получением!';
+function fillTemplate(tpl, c, branch) {
+  const tr = c.tracks.length > 40 ? [...c.tracks.slice(0, 40), `…и ещё ${c.tracks.length - 40}`] : c.tracks;
+  const map = { '{имя}': c.first_name, '{фамилия}': c.last_name, '{код}': 'EXPO' + c.code, '{кол}': String(c.tracks.length),
+    '{треки}': tr.join('\n'), '{филиал}': branch || c.branch ? ' · ' + (branch || c.branch) : '' };
+  return String(tpl || DEFAULT_TG).replace(/\{(имя|фамилия|код|кол|треки|филиал)\}/g, (m) => map[m]).slice(0, 4000);
+}
+async function botAlive() {
+  const { rows } = await pool.query("SELECT key,value FROM app_settings WHERE key IN ('telegram_bot_username','telegram_bot_seen')");
+  const s = Object.fromEntries(rows.map((x) => [x.key, x.value]));
+  return { bot: s.telegram_bot_username || null, alive: !!s.telegram_bot_seen && Date.now() - new Date(s.telegram_bot_seen) < 3 * 60e3 };
+}
+
+r.get('/notify/telegram/preview', roles(OWNER, BA, WH), wrap(async (req, res) => {
+  const { rows, branch } = await notifyRows(req);
+  const clients = rows.map((c) => ({ code: c.code, name: `${c.first_name} ${c.last_name}`.trim(), phone: c.phone, n: c.tracks.length, telegram: !!c.telegram_chat_id, username: c.telegram_username }));
+  res.json({ branch, clients, template: DEFAULT_TG, sample: rows[0] ? fillTemplate(req.query.template, rows[0], branch) : '', ...(await botAlive()) });
+}));
+
+r.post('/notify/telegram', roles(OWNER, BA, WH), wrap(async (req, res) => {
+  const { rows, branch } = await notifyRows(req);
+  const withTg = rows.filter((c) => c.telegram_chat_id);
+  if (!withTg.length) throw new HttpError(409, 'NOBODY', 'Некому отправить: у этих клиентов не привязан Telegram');
+  const batch = crypto.randomBytes(6).toString('hex');
+  await tx(async (c) => {
+    for (const cl of withTg) {
+      await c.query('INSERT INTO telegram_outbox(batch_id,client_id,chat_id,text,user_id) VALUES ($1,$2,$3,$4,$5)',
+        [batch, cl.id, cl.telegram_chat_id, fillTemplate(req.body.template, cl, branch), req.user.id]);
+      await c.query('UPDATE parcels SET tg_notified_at=now() WHERE id=ANY($1)', [cl.ids]);
+    }
+    await audit(c, req.user.id, 'telegram.mailing', 'batch', batch, { clients: withTg.length, without_tg: rows.length - withTg.length });
+  });
+  res.json({ batch, queued: withTg.length, without_tg: rows.length - withTg.length, ...(await botAlive()) });
+}));
+
+r.get('/notify/telegram/batch/:id', roles(OWNER, BA, WH), wrap(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT o.status,o.error,c.code,c.first_name,c.last_name FROM telegram_outbox o LEFT JOIN clients c ON c.id=o.client_id WHERE o.batch_id=$1 ORDER BY o.id`, [req.params.id]);
+  const n = (s) => rows.filter((x) => x.status === s).length;
+  res.json({ total: rows.length, sent: n('sent'), failed: n('failed'), pending: n('pending'),
+    errors: rows.filter((x) => x.status === 'failed').map((x) => ({ code: x.code, name: `${x.first_name} ${x.last_name}`.trim(), error: x.error })) });
 }));
 
 // OCR: точка подключения сервиса распознавания фото (следующий этап)

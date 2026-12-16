@@ -63,7 +63,7 @@ function render() {
   app.innerHTML = `<div class="layout">
     <aside class="side" id="side"><div class="brand"><img src="/icon.svg" alt="">EXPO<br>CARGO AST</div>
       <nav class="nav" aria-label="Разделы">${items.map((n) => n[0] === '-' ? '<hr>' : `<a href="#/${n[0]}" class="${cur === n[0] ? 'on' : ''}">${ico(n[2])}${n[1]}</a>`).join('')}</nav>
-      <div class="sidefoot"><b>Техподдержка</b><br>[ТЕЛЕФОН]</div></aside>
+      <div class="sidefoot"><b>Техподдержка</b><br><a href="tel:+77756879197" style="color:inherit">8 775 687 91 97</a></div></aside>
     <div class="main"><header class="top"><button class="menu-btn" id="menu" aria-label="Меню">☰</button><div><h1 id="h1"></h1><div class="sub" id="sub"></div></div><div class="sp"></div>
       <div id="topctl" class="row"></div>
       <div class="chip user"><span class="avatar">${esc(S.user.name[0])}</span><span><b>${esc(S.user.name)}</b><br><small style="color:var(--mut)">${{ owner: 'Главный администратор', branch_admin: 'Администратор филиала', warehouse: 'Сотрудник склада' }[S.user.role]}</small></span>
@@ -101,18 +101,43 @@ const branchSelect = (id = 'br', all = false) => {
 const brVal = (id = 'br') => ($('#' + id) ? $('#' + id).value : '');
 
 // ---------- графики (SVG без библиотек) ----------
+// плавная линия без «выбросов» ниже нуля: монотонная кубическая кривая (Fritsch–Carlson)
+function smoothPath(pts) {
+  const n = pts.length;
+  if (n < 2) return pts.length ? `M${pts[0][0]},${pts[0][1]}` : '';
+  const dx = [], s = [], m = [];
+  for (let i = 0; i < n - 1; i++) { dx[i] = pts[i + 1][0] - pts[i][0]; s[i] = (pts[i + 1][1] - pts[i][1]) / dx[i]; }
+  m[0] = s[0]; m[n - 1] = s[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = s[i - 1] * s[i] <= 0 ? 0 : (3 * (dx[i - 1] + dx[i])) / ((2 * dx[i] + dx[i - 1]) / s[i - 1] + (dx[i] + 2 * dx[i - 1]) / s[i]);
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    d += ` C${(pts[i][0] + h).toFixed(1)},${(pts[i][1] + m[i] * h).toFixed(1)} ${(pts[i + 1][0] - h).toFixed(1)},${(pts[i + 1][1] - m[i + 1] * h).toFixed(1)} ${pts[i + 1][0].toFixed(1)},${pts[i + 1][1].toFixed(1)}`;
+  }
+  return d;
+}
 function areaChart(series) {
-  const W = 760, H = 240, p = { l: 40, r: 12, t: 14, b: 26 };
-  const max = Math.max(5, ...series.flatMap((s) => [s.received, s.issued]));
-  const top = Math.ceil(max / 5) * 5;
+  const W = 760, H = 260, p = { l: 36, r: 14, t: 16, b: 28 };
+  const max = Math.max(4, ...series.flatMap((s) => [s.received, s.issued]));
+  const top = Math.ceil((max * 1.1) / 4) * 4;
   const x = (i) => p.l + (i * (W - p.l - p.r)) / Math.max(1, series.length - 1);
   const y = (v) => H - p.b - (v / top) * (H - p.t - p.b);
-  const path = (k) => series.map((s, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(s[k]).toFixed(1)}`).join(' ');
-  const area = (k, c) => `<path d="${path(k)} L${x(series.length - 1)},${H - p.b} L${x(0)},${H - p.b}Z" fill="${c}" opacity=".12"/><path d="${path(k)}" fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round"/>`;
-  const grid = [0, 1, 2, 3, 4].map((i) => { const v = (top / 4) * i; return `<line x1="${p.l}" x2="${W - p.r}" y1="${y(v)}" y2="${y(v)}" stroke="#e3e8f2"/><text x="${p.l - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#5a6579">${Math.round(v)}</text>`; }).join('');
+  const base = H - p.b, last = series.length - 1;
+  const line = (k) => smoothPath(series.map((s, i) => [x(i), y(s[k])]));
+  const area = (k, c, id) => `<path d="${line(k)} L${x(last)},${base} L${x(0)},${base}Z" fill="url(#${id})" class="ch-area"/>
+    <path d="${line(k)}" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" pathLength="1" class="ch-line"/>
+    <circle cx="${x(last)}" cy="${y(series[last][k])}" r="4.5" fill="#fff" stroke="${c}" stroke-width="2.5"/>`;
+  const grad = (id, c) => `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".28"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient>`;
+  const grid = [0, 1, 2, 3, 4].map((i) => { const v = (top / 4) * i; return `<line x1="${p.l}" x2="${W - p.r}" y1="${y(v)}" y2="${y(v)}" stroke="#e8ecf4" ${i ? 'stroke-dasharray="3 5"' : ''}/><text x="${p.l - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#8a94a6">${fmt(Math.round(v))}</text>`; }).join('');
   const step = Math.ceil(series.length / 8);
-  const lab = series.map((s, i) => (i % step === 0 ? `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#5a6579">${new Date(s.day).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}</text>` : '')).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Движение отправлений: поступило и выдано по дням">${grid}${lab}${area('received', '#2f6bff')}${area('issued', '#12a37a')}</svg>`;
+  const dm = (s) => new Date(s.day).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+  const lab = series.map((s, i) => (i % step === 0 || i === last ? `<text x="${x(i)}" y="${H - 7}" text-anchor="middle" font-size="11" fill="#8a94a6">${dm(s)}</text>` : '')).join('');
+  const half = (W - p.l - p.r) / Math.max(1, last) / 2;
+  const hits = series.map((s, i) => `<g class="ch-pt"><line x1="${x(i)}" x2="${x(i)}" y1="${p.t}" y2="${base}" stroke="#c4cde0" stroke-dasharray="3 3"/>
+    <circle cx="${x(i)}" cy="${y(s.received)}" r="4" fill="#2f6bff"/><circle cx="${x(i)}" cy="${y(s.issued)}" r="4" fill="#12a37a"/>
+    <rect x="${x(i) - half}" y="${p.t}" width="${half * 2}" height="${base - p.t}" fill="transparent" data-tip="<b>${new Date(s.day).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}</b><br><i style='background:#2f6bff'></i>Поступило: <b>${fmt(s.received)}</b><br><i style='background:#12a37a'></i>Выдано: <b>${fmt(s.issued)}</b>"/></g>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Движение отправлений: поступило и выдано по дням" class="ch">
+    <defs>${grad('gIn', '#2f6bff')}${grad('gOut', '#12a37a')}</defs>${grid}${lab}${area('received', '#2f6bff', 'gIn')}${area('issued', '#12a37a', 'gOut')}${hits}</svg>`;
 }
 function donut(c) {
   const parts = [['В пути', c.in_transit, '#2f6bff'], ['На складе', c.on_stock, '#f5b44a'], ['Выдано', c.issued, '#12a37a']];
@@ -147,11 +172,7 @@ VIEWS[''] = async (el) => {
         <div class="seg" role="group" aria-label="Период">${[7, 30, 90].map((d) => `<button data-d="${d}" class="${S.days === d ? 'on' : ''}">${d} дн.</button>`).join('')}</div></div></div>${areaChart(o.series)}</div>
       <div class="card"><h3>Статусы отправлений</h3>${donut(o)}</div>
     </div>
-    <div class="grid2b">
-      <div class="card"><h3>Статистика филиалов</h3><div class="tbl"><table><thead><tr><th>Филиал</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Всего</th></tr></thead><tbody>
-        ${o.branches.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td>${fmt(x.in_transit)}</td><td>${fmt(x.on_stock)}</td><td>${fmt(x.issued)}</td><td>${fmt(x.total)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Нет филиалов</td></tr>'}</tbody></table></div></div>
-      <div class="card"><h3>Последние операции</h3><div class="list">${o.recent.map((a) => `<div class="li"><div style="flex:1"><b>${OP[a.action]}</b><br><small style="color:var(--mut)">${esc(opText(a))}</small></div><small style="color:var(--mut);text-align:right">${dt(a.created_at)}<br>${esc(a.user_name || '')}</small></div>`).join('') || '<div class="empty">Операций пока нет</div>'}</div></div>
-    </div>
+    <div class="card"><h3>Последние операции</h3><div class="list">${o.recent.map((a) => `<div class="li"><div style="flex:1"><b>${OP[a.action]}</b><br><small style="color:var(--mut)">${esc(opText(a))}</small></div><small style="color:var(--mut);text-align:right">${dt(a.created_at)}<br>${esc(a.user_name || '')}</small></div>`).join('') || '<div class="empty">Операций пока нет</div>'}</div></div>
     <div class="foot"><div><span>Последний код клиента</span><b>${o.last_code}</b></div><div><span>Следующий код</span><b style="color:var(--blue)">${o.next_code}</b></div><div><span>Всего трек-кодов в сети</span><b>${fmt(o.total)}</b></div></div>`;
     document.querySelectorAll('[data-d]').forEach((b2) => (b2.onclick = () => { S.days = +b2.dataset.d; load(); }));
   };
@@ -160,17 +181,106 @@ VIEWS[''] = async (el) => {
   await load();
 };
 
+const tgTag = (c) => c.telegram ? `<span class="tag ok" title="Подключён ${c.telegram_linked_at ? dd(c.telegram_linked_at) : ''}">${c.telegram_username ? '@' + esc(c.telegram_username) : 'подключён'}</span>` : '<span style="color:var(--mut)">—</span>';
+const waPhone = (p) => { let d = String(p || '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '8') d = '7' + d.slice(1); if (d.length === 10) d = '7' + d; return d; };
+
+// карточка клиента: правка данных, Telegram, сброс пароля
+async function editClient(c, onDone) {
+  let dlg = $('#cdlg'); if (dlg) dlg.remove();
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="cdlg" class="dlg"><form class="list" id="cf">
+    <div class="row" style="justify-content:space-between"><h3 style="margin:0">Клиент <span class="mono">EXPO${c.code}</span></h3><button class="btn sec" type="button" id="ex" style="min-height:36px" aria-label="Закрыть">✕</button></div>
+    <div class="form" style="grid-template-columns:1fr 1fr"><label class="f">Имя<input id="ef" value="${esc(c.first_name)}" required></label><label class="f">Фамилия<input id="el" value="${esc(c.last_name)}"></label></div>
+    <label class="f">Телефон<input id="ep" type="tel" value="${esc(c.phone)}" required></label>
+    <label class="row" style="gap:8px"><input type="checkbox" id="ea" ${c.active ? 'checked' : ''} style="width:20px;height:20px;min-height:auto"> Клиент активен (отключённому нельзя принять товар)</label>
+    <div class="row"><button class="btn" id="es">Сохранить</button><button class="btn sec" id="erp" type="button">Сбросить пароль кабинета</button></div>
+    <div id="em"></div>
+    <hr style="border:0;border-top:1px solid #e3e8f2;width:100%">
+    <h3 style="margin:0">Telegram</h3>
+    <div id="etg"></div><div id="elk"></div></form></dialog>`);
+  dlg = $('#cdlg');
+  const paintTg = () => {
+    $('#etg').innerHTML = c.telegram
+      ? `<div class="msg ok">Подключён: ${c.telegram_username ? '<b>@' + esc(c.telegram_username) + '</b>' : 'аккаунт без имени пользователя'}${c.telegram_linked_at ? ' · с ' + dd(c.telegram_linked_at) : ''}</div>
+         <div class="row" style="margin-top:8px"><button class="btn sec" type="button" id="eun">Отвязать Telegram</button><button class="btn sec" type="button" id="enl">Подключить другой аккаунт</button></div>`
+      : `<p class="hint" style="margin:0">Не подключён. Клиент может сам открыть бота, нажать «Старт» и «Поделиться номером» (номер должен совпасть с номером выше). Или отправьте ему персональную ссылку:</p>
+         <div class="row" style="margin-top:8px"><button class="btn sec" type="button" id="enl">Сделать ссылку для подключения</button></div>`;
+    if ($('#eun')) $('#eun').onclick = act(async () => {
+      if (!confirm('Отвязать Telegram от этого клиента? Уведомления перестанут приходить, пока он не подключится снова.')) return;
+      await api('PATCH', '/clients/' + c.id, { telegram_unlink: true }); Object.assign(c, { telegram: false, telegram_username: null }); paintTg(); onDone();
+    });
+    $('#enl').onclick = act(async () => {
+      try {
+        const r = await api('POST', `/clients/${c.id}/telegram-link`);
+        const text = `Здравствуйте! Подключите уведомления EXPO CARGO о прибытии ваших товаров: откройте ссылку и нажмите «Старт».\n${r.url}`;
+        $('#elk').innerHTML = `<div class="msg ok" style="margin-top:8px">Ссылка для клиента (действует один раз, старая ссылка больше не работает):<br><b class="mono" style="word-break:break-all">${esc(r.url)}</b>
+          <div class="row" style="margin-top:8px"><button class="btn sec" type="button" id="ecp">Скопировать</button>
+          <a class="btn" style="background:#1fa855;border-color:#1fa855" target="_blank" rel="noopener" href="https://wa.me/${waPhone($('#ep').value)}?text=${encodeURIComponent(text)}">Отправить клиенту в WhatsApp</a></div>
+          <small>Когда клиент нажмёт «Старт», прежний Telegram (если был) заменится новым.</small></div>`;
+        $('#ecp').onclick = () => { navigator.clipboard?.writeText(r.url); $('#ecp').textContent = 'Скопировано ✓'; };
+      } catch (err) { msg($('#elk'), err.message); }
+    });
+  };
+  paintTg();
+  $('#ex').onclick = () => dlg.close();
+  $('#cf').onsubmit = act(async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('PATCH', '/clients/' + c.id, { first_name: $('#ef').value, last_name: $('#el').value, phone: $('#ep').value, active: $('#ea').checked });
+      Object.assign(c, r); msg($('#em'), 'Сохранено', 'ok'); onDone();
+    } catch (err) { msg($('#em'), err.message); }
+  });
+  $('#erp').onclick = act(async () => {
+    if (!confirm('Сделать новый пароль для личного кабинета клиента? Старый перестанет работать.')) return;
+    const r = await api('PATCH', '/clients/' + c.id, { reset_password: true });
+    $('#em').innerHTML = `<div class="msg ok">Новый пароль кабинета (показывается один раз): <b class="mono">${esc(r.password)}</b></div>`;
+  });
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.showModal();
+}
+
 VIEWS.clients = async (el) => {
-  head('Клиенты', 'Личные коды выдаются автоматически и не повторяются');
-  const canAdd = true;
-  el.innerHTML = `<div class="card"><h3>Новый клиент</h3><form class="form" id="nf">
-    <label class="f">Имя<input id="fn" required></label><label class="f">Фамилия<input id="ln" required></label><label class="f">Телефон<input id="ph" type="tel" required></label>${S.user.role === 'owner' ? '<label class="f">Личный код вручную (необязательно)<input id="mc" inputmode="numeric" maxlength="8" placeholder="пусто = выдать автоматически"></label>' : ''}${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
-    <div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Поиск: имя, телефон или личный код" style="flex:1;min-width:220px"></div><div class="tbl" id="tb"></div></div>`;
+  head('Клиенты', 'Поиск по коду или телефону, правка данных и Telegram');
+  const canEdit = ['owner', 'branch_admin'].includes(S.user.role), owner = S.user.role === 'owner';
+  el.innerHTML = `<div class="card"><h3>Найти клиента</h3><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Код (208 или EXPO208), телефон (8 775… или +7 775…) или имя" style="flex:1;min-width:220px;font-size:17px" autofocus></div><div class="tbl" id="tb"></div></div>
+    <div class="card"><h3>Новый клиент</h3><form class="form" id="nf">
+    <label class="f">Имя<input id="fn" required></label><label class="f">Фамилия<input id="ln" required></label><label class="f">Телефон<input id="ph" type="tel" required></label>${owner ? '<label class="f">Личный код вручную (необязательно)<input id="mc" inputmode="numeric" maxlength="8" placeholder="пусто = выдать автоматически"></label>' : ''}${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
+    ${owner ? `<div class="card"><h3>Загрузить базу клиентов из файла</h3>
+      <p class="hint" style="margin-top:0">Для запуска системы с уже существующими клиентами. Файл Excel (.xlsx) или CSV, первая строка — названия столбцов:</p>
+      <div class="tbl" style="max-width:640px"><table><thead><tr><th>Код</th><th>Имя</th><th>Фамилия</th><th>Телефон</th></tr></thead><tbody><tr><td>208</td><td>Айгерим</td><td>Сапарова</td><td>87751234567</td></tr><tr><td>EXPO1435</td><td>Ерлан</td><td>Ахметов</td><td>+7 701 765 43 21</td></tr></tbody></table></div>
+      <p class="hint">Код можно писать «208» или «EXPO208». Телефон — в любом виде. Вместо «Имя» и «Фамилия» можно один столбец «ФИО». Клиенты с кодом, который уже есть в базе, пропускаются (ничего не перезаписывается). Новые коды после загрузки продолжатся после самого большого из файла.</p>
+      <form class="form" id="cif">${branchSelect('cib')}<label class="f">Файл .xlsx или .csv<input type="file" id="cifl" accept=".xlsx,.csv" required></label><button class="btn sec">Проверить файл</button><button class="btn sec" type="button" id="ctpl">⬇ Скачать шаблон</button></form><div id="cim" style="margin-top:12px"></div></div>` : ''}`;
+  let rows = [];
   const list = async () => {
-    const rows = await api('GET', '/clients?q=' + encodeURIComponent($('#q').value));
-    $('#tb').innerHTML = `<table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Telegram</th><th>Регистрация</th></tr></thead><tbody>${rows.map((c) => `<tr><td><b class="mono">${c.code}</b></td><td>${esc(c.first_name)} ${esc(c.last_name)} ${c.active ? '' : '<span class="tag er">отключён</span>'}</td><td>${esc(c.phone)}</td><td>${c.in_transit}</td><td>${c.on_stock}</td><td>${c.issued}</td><td>${c.telegram ? '<span class="tag ok">привязан</span>' : '—'}</td><td>${dd(c.created_at)}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
+    rows = await api('GET', '/clients?q=' + encodeURIComponent($('#q').value));
+    $('#tb').innerHTML = `<table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Telegram</th><th>Регистрация</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((c, i) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name)} ${esc(c.last_name)} ${c.active ? '' : '<span class="tag er">отключён</span>'}</td><td class="nw">${esc(c.phone)}</td><td>${c.in_transit}</td><td>${c.on_stock}</td><td>${c.issued}</td><td>${tgTag(c)}</td><td>${dd(c.created_at)}</td>${canEdit ? `<td><button class="btn sec" data-ed="${i}" style="min-height:36px">Изменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="9" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
+    document.querySelectorAll('[data-ed]').forEach((b) => (b.onclick = () => editClient({ ...rows[b.dataset.ed] }, () => list())));
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); };
+  if (owner) {
+    const send = async (dry) => {
+      const fd = new FormData(); fd.append('file', $('#cifl').files[0]); fd.append('dry', dry ? '1' : '0'); if (brVal('cib')) fd.append('branch_id', brVal('cib'));
+      return api('POST', '/clients/import', fd, true);
+    };
+    const errTable = (r) => r.errors.length ? `<details ${r.ok ? '' : 'open'}><summary>Строки с замечаниями: ${r.skipped}</summary><div class="tbl"><table><thead><tr><th>Строка</th><th>Код</th><th>Клиент</th><th>Телефон</th><th>Что не так</th></tr></thead><tbody>${r.errors.map((x) => `<tr><td>${x.row}</td><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${esc(x.phone)}</td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table></div></details>` : '';
+    $('#cif').onsubmit = act(async (e) => {
+      e.preventDefault();
+      try {
+        const r = await send(true);
+        $('#cim').innerHTML = `<div class="msg ${r.ok ? 'ok' : 'wr'}">В файле строк: <b>${r.total}</b>. Готово к загрузке: <b>${r.ok}</b>. Будет пропущено: <b>${r.skipped}</b>.</div>
+          ${r.preview.length ? `<div class="tbl"><table><thead><tr><th>Код</th><th>Имя</th><th>Фамилия</th><th>Телефон</th></tr></thead><tbody>${r.preview.map((x) => `<tr><td class="mono">EXPO${x.code}</td><td>${esc(x.first)}</td><td>${esc(x.last)}</td><td>${esc(x.phone)}</td></tr>`).join('')}</tbody></table>${r.ok > r.preview.length ? `<small style="color:var(--mut)">…и ещё ${r.ok - r.preview.length}</small>` : ''}</div>` : ''}
+          ${errTable(r)}${r.ok ? `<button class="btn" id="cgo" style="margin-top:10px">Загрузить ${r.ok} клиентов</button>` : ''}`;
+        if ($('#cgo')) $('#cgo').onclick = act(async () => {
+          $('#cgo').disabled = true;
+          try { const r2 = await send(false); $('#cim').innerHTML = `<div class="msg ok">Загружено клиентов: <b>${r2.ok}</b>. Пропущено: ${r2.skipped}.</div>${errTable(r2)}`; $('#cif').reset(); list(); }
+          catch (err) { msg($('#cim'), err.message); }
+        });
+      } catch (err) { msg($('#cim'), err.message); }
+    });
+    $('#ctpl').onclick = act(async () => {
+      const r = await fetch('/api/clients-import-template.xlsx', { headers: { Authorization: 'Bearer ' + S.token } });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'Шаблон-клиенты.xlsx'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    });
+  }
   $('#nf').onsubmit = act(async (e) => {
     e.preventDefault();
     try {
@@ -251,7 +361,16 @@ VIEWS.receive = async (el) => {
       <label class="f">Какие посылки включить<select id="wp"><option value="today">Принятые сегодня</option><option value="last">Принятые после прошлого сообщения</option></select></label>
       <label class="f">Текст сообщения (можно поправить)<textarea id="wt" rows="8" style="font:inherit;padding:10px;border-radius:10px;border:1px solid #c4cde0"></textarea></label>
       <button class="btn" id="wa" style="background:#1fa855;border-color:#1fa855">Открыть WhatsApp с этим текстом</button>
-      <small style="color:var(--mut)">Откроется WhatsApp: выберите группу и нажмите «Отправить».</small></div></div></div></div>`;
+      <small style="color:var(--mut)">Откроется WhatsApp: выберите группу и нажмите «Отправить».</small></div></div>
+    <div class="card" style="margin-top:16px"><h3>Сообщить клиентам в Telegram (каждому лично)</h3><div class="list">
+      <div id="tgbot"></div>
+      <label class="f">Кому писать<select id="tp"><option value="new">О товарах, о которых ещё не сообщали</option><option value="since">Обо всех принятых сегодня</option></select></label>
+      <div id="tgl"></div>
+      <details><summary>Текст сообщения (можно поправить)</summary>
+        <label class="f" style="margin-top:8px"><textarea id="tt" rows="8" style="font:inherit;padding:10px;border-radius:10px;border:1px solid #c4cde0"></textarea></label>
+        <small style="color:var(--mut)">Подставится каждому своё: {имя}, {фамилия}, {код}, {кол} — сколько товаров, {треки} — список трек-кодов, {филиал}.</small>
+        <div id="tgs"></div></details>
+      <button class="btn" id="tgo" style="background:#229ed9;border-color:#229ed9">Отправить в Telegram</button><div id="tgm"></div></div></div></div></div>`;
   const WA_KEY = () => 'wa_last_' + (brVal() || 'my');
   const waSince = () => {
     if ($('#wp').value === 'last' && localStorage.getItem(WA_KEY())) return new Date(localStorage.getItem(WA_KEY()));
@@ -268,6 +387,45 @@ VIEWS.receive = async (el) => {
   };
   $('#wp').onchange = act(waText);
   if ($('#br')) $('#br').addEventListener('change', act(waText));
+  // ---- Telegram: каждому клиенту его товары ----
+  const TPL_KEY = 'tg_tpl';
+  const tgParams = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return { mode: $('#tp').value, since: d.toISOString(), branch_id: brVal() || undefined }; };
+  let tgPreview = null;
+  const tgLoad = async () => {
+    const p = tgParams();
+    const r = await api('GET', `/notify/telegram/preview?mode=${p.mode}&since=${encodeURIComponent(p.since)}${p.branch_id ? '&branch_id=' + p.branch_id : ''}&template=${encodeURIComponent($('#tt').value || '')}`);
+    tgPreview = r;
+    if (!$('#tt').value) $('#tt').value = localStorage.getItem(TPL_KEY) || r.template;
+    $('#tgbot').innerHTML = !r.bot ? '<div class="msg wr">Telegram-бот ещё не запускался: сообщения не уйдут.</div>' : r.alive ? '' : '<div class="msg wr">Telegram-бот сейчас не работает. Сообщения встанут в очередь и уйдут, когда бот запустится.</div>';
+    const yes = r.clients.filter((c) => c.telegram), no = r.clients.filter((c) => !c.telegram);
+    $('#tgl').innerHTML = !r.clients.length ? '<div class="empty" style="padding:8px">Сообщать некому: новых товаров нет</div>'
+      : `<div class="msg ${yes.length ? 'ok' : 'wr'}">Получат сообщение: <b>${yes.length}</b> из ${r.clients.length} клиентов${no.length ? `. Без Telegram: <b>${no.length}</b>` : ''}</div>
+        <details><summary>Список клиентов</summary><div class="list" style="margin-top:6px">${r.clients.map((c) => `<div class="li"><b class="mono">EXPO${c.code}</b><span style="flex:1">${esc(c.name)} · ${c.n} шт.</span>${c.telegram ? '<span class="tag ok">Telegram</span>' : `<span class="tag wr">нет Telegram</span><small class="nw" style="color:var(--mut)">${esc(c.phone)}</small>`}</div>`).join('')}</div></details>
+        ${no.length ? '<small style="color:var(--mut)">Клиентам без Telegram сообщите через WhatsApp-группу. Подключить Telegram можно в разделе «Клиенты» → «Изменить».</small>' : ''}`;
+    $('#tgs').innerHTML = r.sample ? `<div class="hint" style="margin-top:8px">Так увидит первый клиент:</div><pre style="white-space:pre-wrap;background:#f1f4fa;border-radius:10px;padding:10px;font:inherit;margin:4px 0 0">${esc(r.sample)}</pre>` : '';
+    $('#tgo').disabled = !yes.length; $('#tgo').textContent = yes.length ? `Отправить в Telegram (${yes.length})` : 'Отправить в Telegram';
+  };
+  $('#tp').onchange = act(tgLoad);
+  if ($('#br')) $('#br').addEventListener('change', act(tgLoad));
+  let tt; $('#tt').oninput = () => { localStorage.setItem(TPL_KEY, $('#tt').value); clearTimeout(tt); tt = setTimeout(() => tgLoad().catch(() => {}), 500); };
+  $('#tgo').onclick = act(async () => {
+    const n = tgPreview?.clients.filter((c) => c.telegram).length || 0;
+    if (!confirm(`Отправить личное сообщение в Telegram ${n} клиентам?`)) return;
+    $('#tgo').disabled = true;
+    try {
+      const r = await api('POST', '/notify/telegram', { ...tgParams(), template: $('#tt').value });
+      msg($('#tgm'), `Отправляю: ${r.queued} сообщений…`, 'wr');
+      const poll = async (k = 0) => {
+        const s = await api('GET', '/notify/telegram/batch/' + r.batch);
+        if (s.pending && k < 40) { msg($('#tgm'), `Отправлено ${s.sent} из ${s.total}…`, 'wr'); return setTimeout(() => poll(k + 1).catch(() => {}), 1500); }
+        $('#tgm').innerHTML = `<div class="msg ${s.failed || s.pending ? 'wr' : 'ok'}">Доставлено: <b>${s.sent}</b> из ${s.total}.${s.pending ? ` В очереди: ${s.pending} (уйдут, когда бот будет на связи).` : ''}${s.failed ? ` Не доставлено: ${s.failed}.` : ''}</div>
+          ${s.errors.length ? `<div class="list">${s.errors.map((x) => `<div class="li"><b class="mono">EXPO${x.code}</b><span style="flex:1">${esc(x.name)}</span><small style="color:var(--er)">${esc(x.error)}</small></div>`).join('')}</div>` : ''}`;
+        tgLoad().catch(() => {});
+      };
+      await poll();
+    } catch (err) { msg($('#tgm'), err.message); $('#tgo').disabled = false; }
+  });
+  tgLoad().catch((e) => msg($('#tgl'), e.message));
   $('#wa').onclick = () => {
     const t = $('#wt').value.trim(); if (!t) return msg($('#rm'), 'Нет текста для отправки: за выбранный период ничего не принято', 'wr');
     window.open('https://wa.me/?text=' + encodeURIComponent(t), '_blank', 'noopener');
@@ -282,7 +440,7 @@ VIEWS.receive = async (el) => {
       msg($('#rm'), `Принято: клиент ${r.client_code} (${r.client_name}) · ${r.branch}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
       $('#tr').value = ''; $('#cc').value = ''; msg($('#om'), ''); msg($('#pc'), ''); $('#tr').focus();
     } catch (err) { msg($('#rm'), err.message, err.error === 'DUPLICATE_SCAN' ? 'wr' : 'er'); feed.unshift({ ok: 0, track, text: err.message, t: new Date().toLocaleTimeString('ru-RU') }); sound(false); }
-    draw(); waText().catch(() => {});
+    draw(); waText().catch(() => {}); tgLoad().catch(() => {});
   });
   $('#go').onclick = submit;
   waText().catch(() => {});
