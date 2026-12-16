@@ -133,16 +133,34 @@ r.get('/clients/:id', wrap(async (req, res) => {
 r.post('/clients', wrap(async (req, res) => {
   const { first_name, last_name, phone, branch_id } = req.body;
   if (!first_name || !last_name || !phone) throw new HttpError(400, 'VALIDATION', 'Заполните имя, фамилию и телефон');
+  // код вручную (временно, для тестов): только главный администратор, 3–4 цифры как в EXPO-коде
+  const manualRaw = String(req.body.code ?? '').trim().toUpperCase().replace(/^EXP[OО0]?\s*/, '');
+  let manual = null;
+  if (manualRaw) {
+    if (req.user.role !== OWNER) throw new HttpError(403, 'FORBIDDEN', 'Задавать код вручную может только главный администратор');
+    if (!/^\d{1,4}$/.test(manualRaw) || Number(manualRaw) < 1) throw new HttpError(400, 'VALIDATION', 'Личный код: от 1 до 4 цифр (например 208 или 1435)');
+    manual = Number(manualRaw);
+  }
   const b = branchOf(req, branch_id) || null;
   const password = genPassword();
   const client = await tx(async (c) => {
-    // UPDATE блокирует строку счётчика до конца транзакции — два администратора не получат один код
-    const n = await c.query("UPDATE counters SET last_value=last_value+1 WHERE name='client_code' RETURNING last_value");
-    const code = Number(n.rows[0].last_value);
+    let code;
+    if (manual) {
+      if ((await c.query('SELECT 1 FROM clients WHERE code=$1', [manual])).rows[0]) throw new HttpError(409, 'CODE_TAKEN', `Личный код ${manual} уже занят другим клиентом`);
+      code = manual;
+    } else {
+      // UPDATE блокирует строку счётчика до конца транзакции — два администратора не получат один код.
+      // Коды, занятые вручную, пропускаем.
+      for (;;) {
+        const n = await c.query("UPDATE counters SET last_value=last_value+1 WHERE name='client_code' RETURNING last_value");
+        code = Number(n.rows[0].last_value);
+        if (!(await c.query('SELECT 1 FROM clients WHERE code=$1', [code])).rows[0]) break;
+      }
+    }
     const { rows } = await c.query(
       'INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,code,first_name,last_name,phone',
       [code, first_name.trim(), last_name.trim(), phone.trim(), bcrypt.hashSync(password, 10), b]);
-    await audit(c, req.user.id, 'client.create', 'client', rows[0].id, { code });
+    await audit(c, req.user.id, 'client.create', 'client', rows[0].id, { code, manual_code: !!manual });
     return rows[0];
   });
   res.json({ ...client, password });

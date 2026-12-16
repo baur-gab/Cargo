@@ -164,7 +164,7 @@ VIEWS.clients = async (el) => {
   head('Клиенты', 'Личные коды выдаются автоматически и не повторяются');
   const canAdd = true;
   el.innerHTML = `<div class="card"><h3>Новый клиент</h3><form class="form" id="nf">
-    <label class="f">Имя<input id="fn" required></label><label class="f">Фамилия<input id="ln" required></label><label class="f">Телефон<input id="ph" type="tel" required></label>${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
+    <label class="f">Имя<input id="fn" required></label><label class="f">Фамилия<input id="ln" required></label><label class="f">Телефон<input id="ph" type="tel" required></label>${S.user.role === 'owner' ? '<label class="f">Личный код вручную (необязательно)<input id="mc" inputmode="numeric" maxlength="8" placeholder="пусто = выдать автоматически"></label>' : ''}${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
     <div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Поиск: имя, телефон или личный код" style="flex:1;min-width:220px"></div><div class="tbl" id="tb"></div></div>`;
   const list = async () => {
     const rows = await api('GET', '/clients?q=' + encodeURIComponent($('#q').value));
@@ -174,7 +174,7 @@ VIEWS.clients = async (el) => {
   $('#nf').onsubmit = act(async (e) => {
     e.preventDefault();
     try {
-      const c = await api('POST', '/clients', { first_name: $('#fn').value, last_name: $('#ln').value, phone: $('#ph').value, branch_id: brVal() || undefined });
+      const c = await api('POST', '/clients', { first_name: $('#fn').value, last_name: $('#ln').value, phone: $('#ph').value, code: $('#mc')?.value || undefined, branch_id: brVal() || undefined });
       $('#nm').innerHTML = `<div class="msg ok">Клиент зарегистрирован. Личный код: <b class="big">${c.code}</b><br>Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b> · вход на странице /cabinet.html</div>`;
       $('#nf').reset(); list();
     } catch (err) { msg($('#nm'), err.message); }
