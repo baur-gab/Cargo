@@ -1,0 +1,279 @@
+"""Распознавание накладной: цифры под штрих-кодом + код EXPO (личный код клиента).
+
+Логика:
+1. Декодируем штрих-коды (zxing-cpp, любой угол поворота).
+2. Определяем углы наклона накладных по штрих-кодам, поворачиваем фото
+   и прогоняем OCR (RapidOCR) для каждого угла.
+3. Из OCR берём (a) длинные числа - для сверки/запасного варианта,
+   (b) коды вида EXPO208 / EXPO1435 (3 или 4 цифры после EXPO).
+4. Каждому номеру подбираем ближайший EXPO (по расстоянию на фото).
+"""
+import re
+import math
+import difflib
+from dataclasses import dataclass, asdict, field
+from typing import Optional
+
+import cv2
+import numpy as np
+import zxingcpp
+from PIL import Image, ImageOps
+from rapidocr_onnxruntime import RapidOCR
+
+MAX_SIDE = 1800
+_ocr = None
+
+
+def get_ocr() -> RapidOCR:
+    global _ocr
+    if _ocr is None:
+        _ocr = RapidOCR()
+    return _ocr
+
+
+# EXPO + 3 или 4 цифры. Примеры: EXPO208 -> 208, EXPO1435 -> 1435.
+# Последнюю букву O распознавание часто путает с нулём (EXP0208), поэтому
+# принимаем O/0 (и терпим, если O не прочиталась совсем). Цифры, похожие
+# на буквы (O, I, L, Б), исправляем ниже. Текст перед поиском переводится
+# в верхний регистр. Ровно 3-4 цифры: если подряд идёт 5-я, это не код EXPO.
+# (?>...) - если после EXP стоит O/0, она всегда считается частью префикса
+# (иначе из «EXPO20» получилось бы «020»). Нужен Python 3.11+.
+EXPO_RE = re.compile(r"E\s*X\s*P\s*(?>[OО0]?)\s*([0-9OОILБ]{3,4})(?![0-9OОILБ])")
+CODE_DIGITS = (3, 4)
+DIGIT_FIX = str.maketrans({"O": "0", "О": "0", "I": "1", "L": "1", "Б": "6"})
+
+
+@dataclass
+class Row:
+    barcode: str = ""          # поле 1: номер под штрих-кодом
+    expo_raw: str = ""         # как прочитано, например EXPO1435
+    expo_code: str = ""        # поле 2: 3-4 цифры после EXPO (личный код клиента)
+    source: str = ""           # откуда номер: barcode+ocr / barcode / ocr
+    status: str = ""           # ok / check
+    note: str = ""
+
+
+def load_image(data: bytes) -> np.ndarray:
+    import io
+    img = Image.open(io.BytesIO(data))
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    w, h = img.size
+    scale = MAX_SIDE / max(w, h)
+    if scale < 1:
+        img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+    return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+
+
+def _barcodes(img):
+    out = []
+    for r in zxingcpp.read_barcodes(img, try_rotate=True, try_downscale=True, try_invert=False):
+        p = r.position
+        pts = [(p.top_left.x, p.top_left.y), (p.top_right.x, p.top_right.y),
+               (p.bottom_right.x, p.bottom_right.y), (p.bottom_left.x, p.bottom_left.y)]
+        cx = sum(x for x, _ in pts) / 4
+        cy = sum(y for _, y in pts) / 4
+        ang = math.degrees(math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]))
+        out.append({"text": r.text, "format": str(r.format), "center": (cx, cy), "angle": ang})
+    return out
+
+
+def _norm_angle(a: float) -> float:
+    """Привести угол к (-90, 90] с шагом 5 градусов."""
+    a = ((a + 90) % 180) - 90
+    return round(a / 5) * 5
+
+
+def _rotate(img, angle):
+    """Повернуть так, чтобы линия под углом `angle` стала горизонтальной.
+    Возвращает (img_rot, M_inv) - матрицу обратного преобразования точек."""
+    h, w = img.shape[:2]
+    c = (w / 2, h / 2)
+    M = cv2.getRotationMatrix2D(c, angle, 1.0)
+    cos, sin = abs(M[0, 0]), abs(M[0, 1])
+    nw, nh = int(h * sin + w * cos), int(h * cos + w * sin)
+    M[0, 2] += nw / 2 - c[0]
+    M[1, 2] += nh / 2 - c[1]
+    rot = cv2.warpAffine(img, M, (nw, nh), flags=cv2.INTER_CUBIC,
+                         borderMode=cv2.BORDER_REPLICATE)
+    Minv = cv2.invertAffineTransform(M)
+    return rot, Minv
+
+
+def _ocr_raw(img):
+    res, _ = get_ocr()(img)
+    return res or []
+
+
+def _map_back(pt, Minv):
+    if Minv is None:
+        return pt
+    x, y = (Minv @ np.array([pt[0], pt[1], 1.0])).tolist()
+    return (x, y)
+
+
+def _dominant_angles(res, max_n=2):
+    """Углы текстовых строк (по рамкам детектора), сгруппированные по 10 градусов."""
+    bins = {}
+    total = 0.0
+    for box, text, conf in res:
+        p = np.array(box, dtype=float)
+        e1, e2 = p[1] - p[0], p[3] - p[0]
+        e = e1 if np.linalg.norm(e1) >= np.linalg.norm(e2) else e2
+        length = float(np.linalg.norm(e))
+        if length < 25:
+            continue
+        a = math.degrees(math.atan2(e[1], e[0]))
+        a = ((a + 90) % 180) - 90
+        k = round(a / 10) * 10
+        bins[k] = bins.get(k, 0) + length
+        total += length
+    cands = sorted(bins.items(), key=lambda kv: -kv[1])
+    out = []
+    for k, w in cands:
+        if abs(k) >= 80:      # вертикальные подписи по краям игнорируем
+            continue
+        if w >= 0.25 * total or not out:
+            out.append(k)
+        if len(out) >= max_n:
+            break
+    return out or [0]
+
+
+def _digits(s: str) -> str:
+    return re.sub(r"\D", "", s)
+
+
+def _dist(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def _similar(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 2:
+        return False
+    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.82
+
+
+NUM_LINE_RE = re.compile(r"^[0-9\s\-]+$")
+
+
+def process(data: bytes) -> dict:
+    img = load_image(data)
+
+    # 1) первый проход OCR без поворота -> определяем наклон накладных
+    res0 = _ocr_raw(img)
+    angles = [0]
+    for a in _dominant_angles(res0):
+        if a not in angles:
+            angles.append(a)
+    if len(angles) > 1 and 0 in angles and sum(1 for _ in res0) and angles[1:] and abs(angles[1]) < 10:
+        angles = [0]
+
+    bcs, lines = [], []
+    for a in angles:
+        rot, Minv = _rotate(img, a) if a else (img, None)
+        res = res0 if a == 0 else _ocr_raw(rot)
+        passes = [(res, 1.0)]
+        if max(rot.shape[:2]) < 2400:
+            up = cv2.resize(rot, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            passes.append((_ocr_raw(up), 2.0))
+        for pres, k in passes:
+            for box, text, conf in pres:
+                c = (sum(p[0] for p in box) / 4 / k, sum(p[1] for p in box) / 4 / k)
+                lines.append({"text": text, "conf": float(conf), "center": _map_back(c, Minv)})
+        # штрих-коды: на повёрнутом (выпрямленном) изображении читаются лучше
+        variants = [rot, cv2.resize(rot, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)]
+        for vi, v in enumerate(variants):
+            k = 1.0 if vi == 0 else 1.5
+            for b in _barcodes(v):
+                cx, cy = b["center"]
+                b["center"] = _map_back((cx / k, cy / k), Minv)
+                bcs.append(b)
+
+    # --- EXPO-коды ---
+    exps = []
+    for ln in lines:
+        txt = ln["text"].upper().replace(" ", "")
+        for m in EXPO_RE.finditer(txt):
+            digits = m.group(1).translate(DIGIT_FIX)
+            if not digits.isdigit() or len(digits) not in CODE_DIGITS:
+                continue
+            raw = "EXPO" + digits
+            exps.append({"raw": raw, "code": digits, "center": ln["center"], "conf": ln["conf"]})
+    uniq = []
+    for e in exps:
+        if not any(e["raw"] == u["raw"] and _dist(e["center"], u["center"]) < 150 for u in uniq):
+            uniq.append(e)
+    exps = uniq
+
+    # --- кандидаты номеров из OCR: строка только из цифр/пробелов ---
+    cands = []
+    for ln in lines:
+        t = ln["text"].strip()
+        if NUM_LINE_RE.match(t):
+            d = _digits(t)
+            if 12 <= len(d) <= 20:
+                cands.append({"value": d, "center": ln["center"], "src": "ocr"})
+    # штрих-коды как кандидаты (приоритетные)
+    for b in bcs:
+        v = b["text"].strip()
+        if len(_digits(v)) >= 10:
+            cands.append({"value": v, "center": b["center"], "src": "barcode"})
+
+    # --- группировка похожих значений (один номер напечатан несколько раз) ---
+    groups = []
+    for c in cands:
+        for g in groups:
+            if _similar(_digits(c["value"]), _digits(g[0]["value"])) or \
+               any(_similar(_digits(c["value"]), _digits(x["value"])) for x in g):
+                g.append(c)
+                break
+        else:
+            groups.append([c])
+
+    numbers = []
+    for g in groups:
+        bar = [x for x in g if x["src"] == "barcode"]
+        cnt = {}
+        for x in g:
+            cnt[x["value"]] = cnt.get(x["value"], 0) + 1
+        if bar:
+            value = max((x["value"] for x in bar), key=lambda v: cnt[v])
+            src = "barcode"
+        else:
+            value = max(cnt, key=lambda v: (cnt[v], len(v)))
+            src = "ocr"
+        n_ocr = sum(1 for x in g if x["src"] == "ocr")
+        cx = sum(x["center"][0] for x in g) / len(g)
+        cy = sum(x["center"][1] for x in g) / len(g)
+        consistent = cnt[value] >= 2
+        numbers.append({"value": value, "center": (cx, cy), "source": src,
+                        "reads": n_ocr, "consistent": consistent})
+
+    # --- сопоставление номер -> ближайший EXPO ---
+    rows = []
+    for n in numbers:
+        best = min(exps, key=lambda e: _dist(e["center"], n["center"]), default=None)
+        r = Row(barcode=n["value"], source=n["source"])
+        if best:
+            r.expo_raw, r.expo_code = best["raw"], best["code"]
+        notes = []
+        if n["source"] == "ocr":
+            notes.append(f"номер из OCR (прочитан {n['reads']}x"
+                         + ("" if n["consistent"] else ", не подтверждён повтором") + ")")
+        if not best:
+            notes.append("код EXPO не найден")
+        ok = (n["source"] == "barcode" or (n["reads"] >= 2 and n["consistent"])) and best
+        r.status = "ok" if ok else "check"
+        r.note = "; ".join(notes)
+        rows.append(r)
+
+    if not rows:
+        for e in exps:
+            rows.append(Row(expo_raw=e["raw"], expo_code=e["code"], status="check",
+                            note="номер не найден"))
+
+    return {"rows": [asdict(r) for r in rows],
+            "debug": {"angles": angles, "barcodes": len(bcs), "ocr_lines": len(lines),
+                      "candidates": [(c["value"], c["src"]) for c in cands]}}

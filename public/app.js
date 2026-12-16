@@ -244,7 +244,7 @@ VIEWS.receive = async (el) => {
     <label class="f">Фото накладной (распознавание)<input type="file" id="ph" accept="image/*" capture="environment"></label>
     <div id="om"></div>
     <label class="f">Трек-код<input id="tr" class="mono" autocomplete="off" autofocus style="font-size:20px"></label>
-    <label class="f">Личный код клиента<input id="cc" inputmode="numeric" autocomplete="off" style="font-size:20px"></label>
+    <label class="f">Личный код клиента (цифры после EXPO)<input id="cc" inputmode="numeric" autocomplete="off" style="font-size:20px"></label>
     <button class="btn" id="go">Подтвердить приёмку</button><div id="rm"></div></div></div>
     <div class="card"><h3>Лента приёмки</h3><div class="list" id="feed"><div class="empty">Пока пусто</div></div></div></div>`;
   const feed = []; const sound = (ok) => { try { const a = new AudioContext(), o = a.createOscillator(); o.frequency.value = ok ? 880 : 220; o.connect(a.destination); o.start(); o.stop(a.currentTime + (ok ? 0.08 : 0.25)); } catch {} };
@@ -263,9 +263,17 @@ VIEWS.receive = async (el) => {
   $('#cc').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
   $('#ph').onchange = act(async () => {
     const fd = new FormData(); fd.append('image', $('#ph').files[0]);
-    const r = await api('POST', '/ocr/recognize', fd, true);
-    if (r.ok) { $('#tr').value = r.track; $('#cc').value = r.client_code; msg($('#om'), 'Распознано. Проверьте коды и подтвердите.', 'ok'); }
-    else msg($('#om'), r.message, 'wr');
+    msg($('#om'), 'Распознаю фото…', 'wr');
+    const r = await api('POST', '/ocr/recognize', fd, true); $('#ph').value = '';
+    if (!r.ok) return msg($('#om'), r.message, 'wr');
+    const pick = (x) => { $('#tr').value = x.track; $('#cc').value = x.client_code; $('#cc').focus(); };
+    pick(r);
+    const line = (x) => `${x.track || 'трек не найден'} · ${x.expo || 'EXPO не найден'}${x.status === 'ok' ? '' : ' · проверьте'}`;
+    if (r.rows.length > 1) {
+      msg($('#om'), `На фото несколько накладных (${r.rows.length}). Подставлена первая, нажмите нужную:`, 'ok');
+      $('#om').insertAdjacentHTML('beforeend', `<div class="list" style="margin-top:6px">${r.rows.map((x, i) => `<button class="btn sec mono" data-ocr="${i}" style="text-align:left">${esc(line(x))}</button>`).join('')}</div>`);
+      $('#om').querySelectorAll('[data-ocr]').forEach((b) => (b.onclick = () => pick(r.rows[b.dataset.ocr])));
+    } else msg($('#om'), `Распознано: ${line(r.rows[0])}. Проверьте коды и подтвердите.`, r.status === 'ok' ? 'ok' : 'wr');
   });
 };
 

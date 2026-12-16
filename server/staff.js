@@ -260,7 +260,8 @@ r.post('/parcels/:track/correct', roles(OWNER), wrap(async (req, res) => {
 // ---------- приёмка ----------
 r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
   const track = normTrack(req.body.track);
-  const code = Number(req.body.client_code);
+  // принимаем и «208», и «EXPO208» / «EXP0208» (как напечатано на упаковке)
+  const code = Number(String(req.body.client_code ?? '').trim().toUpperCase().replace(/^EXP[OО0]?\s*/, ''));
   const branch = needBranch(req, req.body.branch_id);
   if (!track) throw new HttpError(400, 'VALIDATION', 'Введите трек-код');
   const out = await tx(async (c) => {
