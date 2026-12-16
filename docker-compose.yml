@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_USER: cargo, POSTGRES_PASSWORD: "${DB_PASSWORD:-cargo}", POSTGRES_DB: cargo }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+  app:
+    build: .
+    depends_on: [db]
+    environment:
+      DATABASE_URL: postgres://cargo:${DB_PASSWORD:-cargo}@db:5432/cargo
+      JWT_SECRET: "${JWT_SECRET:?задайте JWT_SECRET}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?задайте ADMIN_PASSWORD}"
+    ports: ["3000:3000"]
+    restart: unless-stopped
+volumes: { pgdata: {} }

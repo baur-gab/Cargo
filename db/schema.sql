@@ -1,0 +1,116 @@
+CREATE TABLE IF NOT EXISTS branches (
+  id serial PRIMARY KEY,
+  name text NOT NULL,
+  address text NOT NULL DEFAULT '',
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id serial PRIMARY KEY,
+  login text NOT NULL UNIQUE,
+  password_hash text NOT NULL,
+  full_name text NOT NULL,
+  role text NOT NULL CHECK (role IN ('owner','branch_admin','warehouse')),
+  branch_id int REFERENCES branches(id),
+  permissions jsonb NOT NULL DEFAULT '{}',
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS counters (
+  name text PRIMARY KEY,
+  last_value bigint NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+  id serial PRIMARY KEY,
+  code int NOT NULL UNIQUE,
+  first_name text NOT NULL,
+  last_name text NOT NULL,
+  phone text NOT NULL,
+  password_hash text NOT NULL,
+  branch_id int REFERENCES branches(id),
+  telegram_chat_id bigint,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS clients_phone_idx ON clients(phone);
+
+CREATE TABLE IF NOT EXISTS imports (
+  id serial PRIMARY KEY,
+  filename text NOT NULL,
+  user_id int REFERENCES users(id),
+  branch_id int REFERENCES branches(id),
+  total int NOT NULL DEFAULT 0,
+  ok int NOT NULL DEFAULT 0,
+  duplicates int NOT NULL DEFAULT 0,
+  errors int NOT NULL DEFAULT 0,
+  error_rows jsonb NOT NULL DEFAULT '[]',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS weighings (
+  id serial PRIMARY KEY,
+  client_id int NOT NULL REFERENCES clients(id),
+  branch_id int NOT NULL REFERENCES branches(id),
+  group_id int,
+  mode text NOT NULL CHECK (mode IN ('single','batch')),
+  items_count int NOT NULL,
+  weight_kg numeric(10,3) NOT NULL CHECK (weight_kg > 0),
+  user_id int REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS weighing_history (
+  id serial PRIMARY KEY,
+  weighing_id int NOT NULL REFERENCES weighings(id),
+  old_weight numeric(10,3) NOT NULL,
+  new_weight numeric(10,3) NOT NULL,
+  reason text NOT NULL DEFAULT '',
+  user_id int REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS issues (
+  id serial PRIMARY KEY,
+  client_id int NOT NULL REFERENCES clients(id),
+  branch_id int NOT NULL REFERENCES branches(id),
+  user_id int REFERENCES users(id),
+  expected int NOT NULL,
+  scanned int NOT NULL,
+  override_by int REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS parcels (
+  id serial PRIMARY KEY,
+  track text NOT NULL UNIQUE,
+  status text NOT NULL DEFAULT 'in_transit' CHECK (status IN ('in_transit','on_stock','issued')),
+  import_id int REFERENCES imports(id),
+  branch_id int REFERENCES branches(id),
+  client_id int REFERENCES clients(id),
+  shipped_at timestamptz NOT NULL DEFAULT now(),
+  received_at timestamptz,
+  received_by int REFERENCES users(id),
+  weighing_id int REFERENCES weighings(id),
+  issue_id int REFERENCES issues(id),
+  issued_at timestamptz,
+  issued_by int REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS parcels_client_idx ON parcels(client_id);
+CREATE INDEX IF NOT EXISTS parcels_status_idx ON parcels(status, branch_id);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id bigserial PRIMARY KEY,
+  user_id int REFERENCES users(id),
+  action text NOT NULL,
+  entity text NOT NULL,
+  entity_id text,
+  details jsonb NOT NULL DEFAULT '{}',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS audit_entity_idx ON audit_log(entity, entity_id);
+CREATE INDEX IF NOT EXISTS audit_created_idx ON audit_log(created_at DESC);
+
+INSERT INTO counters(name,last_value) VALUES ('client_code',1000) ON CONFLICT DO NOTHING;

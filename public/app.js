@@ -1,0 +1,390 @@
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => Number(n ?? 0).toLocaleString('ru-RU');
+const dt = (d) => (d ? new Date(d).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+const dd = (d) => (d ? new Date(d).toLocaleDateString('ru-RU') : '—');
+const kg = (n) => Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 3 }) + ' кг';
+const ST = { in_transit: ['В пути', 'in'], on_stock: ['На складе', 'wr'], issued: ['Выдано', 'ok'] };
+const stTag = (s, branch) => `<span class="tag ${ST[s][1]}">${s === 'on_stock' && branch ? 'На складе ' + esc(branch) : ST[s][0]}</span>`;
+
+const S = { token: localStorage.getItem('tok'), user: JSON.parse(localStorage.getItem('usr') || 'null'), branches: [], days: 30 };
+
+async function api(method, path, body, isForm) {
+  const r = await fetch('/api' + path, {
+    method, headers: { ...(isForm ? {} : { 'Content-Type': 'application/json' }), ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) },
+    body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && S.token) { logout(); throw Object.assign(new Error('Требуется вход'), j); }
+  if (!r.ok) throw Object.assign(new Error(j.message || 'Ошибка'), j);
+  return j;
+}
+function logout() { localStorage.removeItem('tok'); localStorage.removeItem('usr'); S.token = null; S.user = null; render(); }
+const msg = (el, text, kind = 'er') => { el.innerHTML = text ? `<div class="msg ${kind}" role="alert">${esc(text)}</div>` : ''; };
+const act = (fn) => async (e) => { try { await fn(e); } catch (err) { console.error(err); } };
+
+// ---------- иконки ----------
+const I = {
+  home: '<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/>', users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.5a3.5 3.5 0 010 7M18 14c2.2.6 3.5 2.6 3.5 5"/>',
+  pin: '<path d="M12 21s7-6.2 7-11.5A7 7 0 005 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', up: '<path d="M7 18a4.5 4.5 0 01-.5-9A6 6 0 0118 10a4 4 0 010 8h-2M12 20v-8m-3 3l3-3 3 3"/>',
+  box: '<path d="M12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z M3.5 7.5L12 12l8.5-4.5M12 12v9"/>', search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.5-4.5"/>',
+  scale: '<path d="M5 21h14M12 3v18M5 7h14M5 7l-3 7a3 3 0 006 0zM19 7l-3 7a3 3 0 006 0z"/>', store: '<path d="M3 9l2-5h14l2 5M4 9v11h16V9M9 20v-6h6v6"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>', hist: '<path d="M3 12a9 9 0 109-9 9 9 0 00-7 3.5M3 4v4h4M12 7v5l3 2"/>',
+  tg: '<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/>', chart: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+};
+const ico = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
+
+// ---------- навигация ----------
+const NAV = [
+  ['', 'Обзор', 'home', ['owner', 'branch_admin', 'warehouse']],
+  ['clients', 'Клиенты', 'users', ['owner', 'branch_admin', 'warehouse']],
+  ['staff', 'Сотрудники', 'users', ['owner', 'branch_admin']],
+  ['branches', 'Филиалы', 'pin', ['owner', 'branch_admin']],
+  ['imports', 'Импорт отправлений', 'up', ['owner', 'branch_admin']],
+  ['receive', 'Приёмка', 'box', ['owner', 'branch_admin', 'warehouse']],
+  ['parcels', 'Все трек-коды', 'search', ['owner', 'branch_admin', 'warehouse']],
+  ['weighing', 'Взвешивание', 'scale', ['owner', 'branch_admin', 'warehouse']],
+  ['stock', 'Склад', 'store', ['owner', 'branch_admin', 'warehouse']],
+  ['issue', 'Выдача товаров', 'check', ['owner', 'branch_admin', 'warehouse']],
+  ['audit', 'История операций', 'hist', ['owner', 'branch_admin']],
+  ['-'],
+  ['telegram', 'Telegram', 'tg', ['owner', 'branch_admin']],
+  ['reports', 'Отчёты', 'chart', ['owner', 'branch_admin']],
+  ['settings', 'Настройки', 'gear', ['owner']],
+];
+const route = () => (location.hash.replace(/^#\/?/, '') || '').split('?')[0];
+
+function render() {
+  const app = $('#app');
+  if (!S.token) return loginView(app);
+  const cur = route();
+  const items = NAV.filter((n) => n[0] === '-' || n[3].includes(S.user.role));
+  app.innerHTML = `<div class="layout">
+    <aside class="side" id="side"><div class="brand"><img src="/icon.svg" alt="">EXPO<br>CARGO AST</div>
+      <nav class="nav" aria-label="Разделы">${items.map((n) => n[0] === '-' ? '<hr>' : `<a href="#/${n[0]}" class="${cur === n[0] ? 'on' : ''}">${ico(n[2])}${n[1]}</a>`).join('')}</nav>
+      <div class="sidefoot"><b>Техподдержка</b><br>[ТЕЛЕФОН]</div></aside>
+    <div class="main"><header class="top"><button class="menu-btn" id="menu" aria-label="Меню">☰</button><div><h1 id="h1"></h1><div class="sub" id="sub"></div></div><div class="sp"></div>
+      <div id="topctl" class="row"></div>
+      <div class="chip user"><span class="avatar">${esc(S.user.name[0])}</span><span><b>${esc(S.user.name)}</b><br><small style="color:var(--mut)">${{ owner: 'Главный администратор', branch_admin: 'Администратор филиала', warehouse: 'Сотрудник склада' }[S.user.role]}</small></span>
+      <button class="btn sec" id="out" style="min-height:36px;padding:0 10px">Выйти</button></div></header>
+      <main class="content" id="view"></main></div></div>`;
+  $('#menu').onclick = () => $('#side').classList.toggle('open');
+  $('#side').onclick = (e) => { if (e.target.closest('a') || e.target === $('#side')) $('#side').classList.remove('open'); };
+  $('#out').onclick = logout;
+  const v = VIEWS[cur] || VIEWS[''];
+  Promise.resolve(v($('#view'))).catch((e) => { $('#view').innerHTML = `<div class="msg er">${esc(e.message)}</div>`; });
+}
+const head = (t, s = '') => { $('#h1').textContent = t; $('#sub').textContent = s; document.title = t + ' · EXPO CARGO AST'; };
+window.addEventListener('hashchange', render);
+
+function loginView(app) {
+  app.innerHTML = `<div class="login"><form class="card" id="lf"><div class="brand" style="color:var(--navy);padding:0"><img src="/icon.svg" alt="">EXPO CARGO AST</div>
+    <h2 style="margin:0">Вход для сотрудников</h2>
+    <label class="f">Логин<input id="lg" autocomplete="username" required autofocus></label>
+    <label class="f">Пароль<input id="pw" type="password" autocomplete="current-password" required></label>
+    <div id="le"></div><button class="btn">Войти</button><a href="/cabinet.html" style="text-align:center;color:var(--blue)">Я клиент — личный кабинет</a></form></div>`;
+  $('#lf').onsubmit = act(async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('POST', '/auth/login', { login: $('#lg').value, password: $('#pw').value });
+      S.token = r.token; S.user = r.user; localStorage.setItem('tok', r.token); localStorage.setItem('usr', JSON.stringify(r.user));
+      await loadBranches(); location.hash = '#/'; render();
+    } catch (err) { msg($('#le'), err.message); }
+  });
+}
+async function loadBranches() { S.branches = await api('GET', '/branches'); }
+const branchSelect = (id = 'br', all = false) => {
+  if (S.user.role !== 'owner') return '';
+  return `<label class="f">Филиал<select id="${id}">${all ? '<option value="">Все филиалы</option>' : ''}${S.branches.filter((b) => b.active).map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>`;
+};
+const brVal = (id = 'br') => ($('#' + id) ? $('#' + id).value : '');
+
+// ---------- графики (SVG без библиотек) ----------
+function areaChart(series) {
+  const W = 760, H = 240, p = { l: 40, r: 12, t: 14, b: 26 };
+  const max = Math.max(5, ...series.flatMap((s) => [s.received, s.issued]));
+  const top = Math.ceil(max / 5) * 5;
+  const x = (i) => p.l + (i * (W - p.l - p.r)) / Math.max(1, series.length - 1);
+  const y = (v) => H - p.b - (v / top) * (H - p.t - p.b);
+  const path = (k) => series.map((s, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(s[k]).toFixed(1)}`).join(' ');
+  const area = (k, c) => `<path d="${path(k)} L${x(series.length - 1)},${H - p.b} L${x(0)},${H - p.b}Z" fill="${c}" opacity=".12"/><path d="${path(k)}" fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round"/>`;
+  const grid = [0, 1, 2, 3, 4].map((i) => { const v = (top / 4) * i; return `<line x1="${p.l}" x2="${W - p.r}" y1="${y(v)}" y2="${y(v)}" stroke="#e3e8f2"/><text x="${p.l - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#5a6579">${Math.round(v)}</text>`; }).join('');
+  const step = Math.ceil(series.length / 8);
+  const lab = series.map((s, i) => (i % step === 0 ? `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#5a6579">${new Date(s.day).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}</text>` : '')).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Движение отправлений: поступило и выдано по дням">${grid}${lab}${area('received', '#2f6bff')}${area('issued', '#12a37a')}</svg>`;
+}
+function donut(c) {
+  const parts = [['В пути', c.in_transit, '#2f6bff'], ['На складе', c.on_stock, '#f5b44a'], ['Выдано', c.issued, '#12a37a']];
+  const tot = parts.reduce((a, b) => a + b[1], 0) || 1; let acc = 0; const R = 70, C = 2 * Math.PI * R;
+  const arcs = parts.map(([, v, col]) => { const len = (v / tot) * C; const a = `<circle r="${R}" cx="90" cy="90" fill="none" stroke="${col}" stroke-width="26" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-acc}" transform="rotate(-90 90 90)"/>`; acc += len; return a; }).join('');
+  return `<div class="row" style="justify-content:center;gap:20px"><svg viewBox="0 0 180 180" width="170" role="img" aria-label="Статусы отправлений">${arcs}<text x="90" y="88" text-anchor="middle" font-size="26" font-weight="800" fill="#14181f">${fmt(c.total)}</text><text x="90" y="108" text-anchor="middle" font-size="12" fill="#5a6579">Всего</text></svg>
+  <div class="list" style="gap:10px">${parts.map(([n, v, col]) => `<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${col};margin-right:6px"></span>${n}<br><b>${fmt(v)}</b> <small style="color:var(--mut)">(${Math.round((v / tot) * 100)}%)</small></div>`).join('')}</div></div>`;
+}
+const spark = (c) => `<svg class="spark" width="90" height="36" viewBox="0 0 90 36" aria-hidden="true">${[8, 14, 12, 20, 26, 34].map((h, i) => `<rect x="${i * 15}" y="${36 - h}" width="9" rx="3" height="${h}" fill="${c}" opacity="${0.35 + i * 0.13}"/>`).join('')}</svg>`;
+const dl = (v) => `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '↑ +' : '↓ '}${v}%</span> к прошлому периоду`;
+const OP = { 'import.create': 'Импорт отправлений из Китая', 'parcel.receive': 'Приёмка товара', 'parcel.weigh': 'Взвешивание', 'parcel.issue': 'Выдача товара', 'client.create': 'Новый клиент' };
+const opText = (a) => { const d = a.details || {}; return { 'import.create': `Загружено: ${d.ok ?? 0} трек-кодов, ошибок: ${(d.errors ?? 0) + (d.dups ?? 0)}`, 'parcel.receive': `Трек ${a.entity_id}, клиент ${d.client_code}`, 'parcel.weigh': `Трек ${a.entity_id}, вес ${d.weight_kg} кг`, 'parcel.issue': `Трек ${a.entity_id}`, 'client.create': `Личный код ${d.code}` }[a.action] || ''; };
+
+// ---------- разделы ----------
+const VIEWS = {};
+
+VIEWS[''] = async (el) => {
+  head('Обзор', 'Панель управления сетью EXPO CARGO AST');
+  const load = async () => {
+    const b = brVal('fbr');
+    const o = await api('GET', `/stats/overview?days=${S.days}${b ? '&branch_id=' + b : ''}`);
+    $('#view').innerHTML = `
+    <div class="cards">
+      <div class="stat s1"><div class="t"><span class="ico" style="background:#2f6bff">${ico('users').replace('<svg', '<svg width="20" height="20" stroke="#fff" fill="none" stroke-width="2"')}</span>Клиенты</div><div class="n">${fmt(o.clients)}</div><div class="d">${dl(o.deltas.clients)}</div>${spark('#2f6bff')}</div>
+      <div class="stat s2"><div class="t"><span class="ico" style="background:#12a37a">${ico('box').replace('<svg', '<svg width="20" height="20" stroke="#fff" fill="none" stroke-width="2"')}</span>Товары в пути</div><div class="n">${fmt(o.in_transit)}</div><div class="d">${dl(o.deltas.in_transit)}</div>${spark('#12a37a')}</div>
+      <div class="stat s3"><div class="t"><span class="ico" style="background:#7a5af8">${ico('store').replace('<svg', '<svg width="20" height="20" stroke="#fff" fill="none" stroke-width="2"')}</span>На складах</div><div class="n">${fmt(o.on_stock)}</div><div class="d">${dl(o.deltas.on_stock)}</div>${spark('#7a5af8')}</div>
+      <div class="stat s4"><div class="t"><span class="ico" style="background:#12a37a">${ico('check').replace('<svg', '<svg width="20" height="20" stroke="#fff" fill="none" stroke-width="2"')}</span>Выдано</div><div class="n">${fmt(o.issued)}</div><div class="d">${dl(o.deltas.issued)}</div>${spark('#12a37a')}</div>
+    </div>
+    <div class="grid2">
+      <div class="card"><div class="row" style="justify-content:space-between"><h3>Движение отправлений</h3>
+        <div class="row"><span><span style="color:#2f6bff">●</span> Поступило <span style="color:#12a37a">●</span> Выдано</span>
+        <div class="seg" role="group" aria-label="Период">${[7, 30, 90].map((d) => `<button data-d="${d}" class="${S.days === d ? 'on' : ''}">${d} дн.</button>`).join('')}</div></div></div>${areaChart(o.series)}</div>
+      <div class="card"><h3>Статусы отправлений</h3>${donut(o)}</div>
+    </div>
+    <div class="grid2b">
+      <div class="card"><h3>Статистика филиалов</h3><div class="tbl"><table><thead><tr><th>Филиал</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Всего</th></tr></thead><tbody>
+        ${o.branches.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td>${fmt(x.in_transit)}</td><td>${fmt(x.on_stock)}</td><td>${fmt(x.issued)}</td><td>${fmt(x.total)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Нет филиалов</td></tr>'}</tbody></table></div></div>
+      <div class="card"><h3>Последние операции</h3><div class="list">${o.recent.map((a) => `<div class="li"><div style="flex:1"><b>${OP[a.action]}</b><br><small style="color:var(--mut)">${esc(opText(a))}</small></div><small style="color:var(--mut);text-align:right">${dt(a.created_at)}<br>${esc(a.user_name || '')}</small></div>`).join('') || '<div class="empty">Операций пока нет</div>'}</div></div>
+    </div>
+    <div class="foot"><div><span>Последний код клиента</span><b>${o.last_code}</b></div><div><span>Следующий код</span><b style="color:var(--blue)">${o.next_code}</b></div><div><span>Всего трек-кодов в сети</span><b>${fmt(o.total)}</b></div></div>`;
+    document.querySelectorAll('[data-d]').forEach((b2) => (b2.onclick = () => { S.days = +b2.dataset.d; load(); }));
+  };
+  $('#topctl').innerHTML = branchSelect('fbr', true);
+  if ($('#fbr')) $('#fbr').onchange = load;
+  await load();
+};
+
+VIEWS.clients = async (el) => {
+  head('Клиенты', 'Личные коды выдаются автоматически и не повторяются');
+  const canAdd = true;
+  el.innerHTML = `<div class="card"><h3>Новый клиент</h3><form class="form" id="nf">
+    <label class="f">Имя<input id="fn" required></label><label class="f">Фамилия<input id="ln" required></label><label class="f">Телефон<input id="ph" type="tel" required></label>${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
+    <div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Поиск: имя, телефон или личный код" style="flex:1;min-width:220px"></div><div class="tbl" id="tb"></div></div>`;
+  const list = async () => {
+    const rows = await api('GET', '/clients?q=' + encodeURIComponent($('#q').value));
+    $('#tb').innerHTML = `<table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Telegram</th><th>Регистрация</th></tr></thead><tbody>${rows.map((c) => `<tr><td><b class="mono">${c.code}</b></td><td>${esc(c.first_name)} ${esc(c.last_name)} ${c.active ? '' : '<span class="tag er">отключён</span>'}</td><td>${esc(c.phone)}</td><td>${c.in_transit}</td><td>${c.on_stock}</td><td>${c.issued}</td><td>${c.telegram ? '<span class="tag ok">привязан</span>' : '—'}</td><td>${dd(c.created_at)}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
+  };
+  let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); };
+  $('#nf').onsubmit = act(async (e) => {
+    e.preventDefault();
+    try {
+      const c = await api('POST', '/clients', { first_name: $('#fn').value, last_name: $('#ln').value, phone: $('#ph').value, branch_id: brVal() || undefined });
+      $('#nm').innerHTML = `<div class="msg ok">Клиент зарегистрирован. Личный код: <b class="big">${c.code}</b><br>Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b> · вход на странице /cabinet.html</div>`;
+      $('#nf').reset(); list();
+    } catch (err) { msg($('#nm'), err.message); }
+  });
+  await list();
+};
+
+VIEWS.staff = async (el) => {
+  head('Сотрудники', 'Три уровня доступа: главный администратор, администратор филиала, сотрудник склада');
+  const roleOpts = S.user.role === 'owner' ? '<option value="warehouse">Сотрудник склада</option><option value="branch_admin">Администратор филиала</option><option value="owner">Главный администратор</option>' : '<option value="warehouse">Сотрудник склада</option>';
+  el.innerHTML = `<div class="card"><h3>Добавить сотрудника</h3><form class="form" id="sf"><label class="f">Имя<input id="sn" required></label><label class="f">Логин<input id="sl" required></label><label class="f">Пароль<input id="sp" type="password" required minlength="6"></label>
+    <label class="f">Роль<select id="sr">${roleOpts}</select></label>${branchSelect('sb')}<button class="btn">Добавить</button></form><div id="sm" style="margin-top:12px"></div></div><div class="card tbl" id="tb"></div>`;
+  const list = async () => {
+    const rows = await api('GET', '/users');
+    $('#tb').innerHTML = `<table><thead><tr><th>Имя</th><th>Логин</th><th>Роль</th><th>Филиал</th><th>Статус</th>${S.user.role === 'owner' ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((u) => `<tr><td>${esc(u.full_name)}</td><td>${esc(u.login)}</td><td>${{ owner: 'Главный админ', branch_admin: 'Админ филиала', warehouse: 'Склад' }[u.role]}</td><td>${esc(u.branch || '—')}</td><td>${u.active ? '<span class="tag ok">активен</span>' : '<span class="tag er">отключён</span>'}</td>${S.user.role === 'owner' ? `<td><button class="btn sec" data-t="${u.id}" data-a="${u.active}" style="min-height:36px">${u.active ? 'Отключить' : 'Включить'}</button></td>` : ''}</tr>`).join('')}</tbody></table>`;
+    document.querySelectorAll('[data-t]').forEach((b) => (b.onclick = act(async () => { await api('PATCH', '/users/' + b.dataset.t, { active: b.dataset.a !== 'true' }); list(); })));
+  };
+  $('#sf').onsubmit = act(async (e) => {
+    e.preventDefault();
+    try { await api('POST', '/users', { full_name: $('#sn').value, login: $('#sl').value, password: $('#sp').value, role: $('#sr').value, branch_id: brVal('sb') || undefined }); $('#sf').reset(); msg($('#sm'), 'Сотрудник добавлен', 'ok'); list(); }
+    catch (err) { msg($('#sm'), err.message); }
+  });
+  await list();
+};
+
+VIEWS.branches = async (el) => {
+  head('Филиалы', 'Каждый филиал ведёт свой склад, приёмку, взвешивание и выдачу');
+  const o = await api('GET', '/stats/overview'); const st = Object.fromEntries(o.branches.map((b) => [b.id, b]));
+  const owner = S.user.role === 'owner';
+  el.innerHTML = `${owner ? `<div class="card"><h3>Новый филиал</h3><form class="form" id="bf"><label class="f">Название<input id="bn" required placeholder="Алматы №1"></label><label class="f">Адрес<input id="ba"></label><button class="btn">Добавить</button></form><div id="bm" style="margin-top:12px"></div></div>` : ''}
+  <div class="card tbl"><table><thead><tr><th>Филиал</th><th>Адрес</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Статус</th>${owner ? '<th></th>' : ''}</tr></thead><tbody>${S.branches.map((b) => `<tr><td><b>${esc(b.name)}</b></td><td>${esc(b.address) || '—'}</td><td>${st[b.id]?.in_transit ?? 0}</td><td>${st[b.id]?.on_stock ?? 0}</td><td>${st[b.id]?.issued ?? 0}</td><td>${b.active ? '<span class="tag ok">работает</span>' : '<span class="tag er">отключён</span>'}</td>${owner ? `<td class="row"><button class="btn sec" data-e="${b.id}" style="min-height:36px">Изменить</button><button class="btn sec" data-t="${b.id}" data-a="${b.active}" style="min-height:36px">${b.active ? 'Отключить' : 'Включить'}</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+  if (!owner) return;
+  $('#bf').onsubmit = act(async (e) => { e.preventDefault(); try { await api('POST', '/branches', { name: $('#bn').value, address: $('#ba').value }); await loadBranches(); VIEWS.branches(el); } catch (err) { msg($('#bm'), err.message); } });
+  document.querySelectorAll('[data-t]').forEach((b) => (b.onclick = act(async () => { await api('PATCH', '/branches/' + b.dataset.t, { active: b.dataset.a !== 'true' }); await loadBranches(); VIEWS.branches(el); })));
+  document.querySelectorAll('[data-e]').forEach((b) => (b.onclick = act(async () => {
+    const br = S.branches.find((x) => x.id == b.dataset.e); const name = prompt('Название филиала', br.name); if (name === null) return; const address = prompt('Адрес', br.address);
+    await api('PATCH', '/branches/' + br.id, { name, address: address ?? br.address }); await loadBranches(); VIEWS.branches(el);
+  })));
+};
+
+VIEWS.imports = async (el) => {
+  head('Импорт отправлений', 'Excel из Китая: в первом столбце трек-коды');
+  el.innerHTML = `<div class="card"><h3>Загрузить Excel</h3><form class="form" id="if">${branchSelect()}<label class="f">Файл .xlsx<input type="file" id="fl" accept=".xlsx" required></label><button class="btn">Загрузить</button></form><div id="im" style="margin-top:12px"></div></div><div class="card tbl" id="tb"></div>`;
+  const list = async () => {
+    const rows = await api('GET', '/imports');
+    $('#tb').innerHTML = `<h3>История загрузок</h3><table><thead><tr><th>Дата</th><th>Файл</th><th>Филиал</th><th>Кто</th><th>Всего</th><th>Принято</th><th>Дубли</th><th>Ошибки</th><th></th></tr></thead><tbody>${rows.map((i) => `<tr><td>${dt(i.created_at)}</td><td>${esc(i.filename)}</td><td>${esc(i.branch)}</td><td>${esc(i.user_name)}</td><td>${i.total}</td><td>${i.ok}</td><td>${i.duplicates}</td><td>${i.errors}</td><td>${i.removable ? `<button class="btn sec" data-d="${i.id}" data-n="${i.removable}" style="min-height:36px">Удалить непринятые (${i.removable})</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">Загрузок ещё не было</td></tr>'}</tbody></table>`;
+    document.querySelectorAll('[data-d]').forEach((b) => (b.onclick = act(async () => {
+      if (!confirm(`Удалить ${b.dataset.n} непринятых трек-кодов из этой загрузки? Принятые на склад товары останутся.`)) return;
+      const r = await api('DELETE', `/imports/${b.dataset.d}/parcels`); alert(`Удалено: ${r.deleted}. Сохранено принятых: ${r.protected}`); list();
+    })));
+  };
+  $('#if').onsubmit = act(async (e) => {
+    e.preventDefault(); const fd = new FormData(); fd.append('file', $('#fl').files[0]); if (brVal()) fd.append('branch_id', brVal());
+    try {
+      const r = await api('POST', '/imports', fd, true);
+      $('#im').innerHTML = `<div class="msg ${r.errors || r.duplicates ? 'wr' : 'ok'}">Загружено: <b>${r.ok}</b> из ${r.total}. Дублей: ${r.duplicates}, ошибок: ${r.errors}.</div>${r.error_rows.length ? `<div class="tbl"><table><tbody>${r.error_rows.map((x) => `<tr><td>${esc(x.value)}</td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+      list();
+    } catch (err) { msg($('#im'), err.message); }
+  });
+  await list();
+};
+
+VIEWS.receive = async (el) => {
+  head('Приёмка товаров', 'Трек-код и личный код с упаковки: сканером, с фото или вручную');
+  el.innerHTML = `<div class="grid2b"><div class="card"><h3>Приёмка</h3><div class="list">
+    ${branchSelect()}
+    <label class="f">Фото накладной (распознавание)<input type="file" id="ph" accept="image/*" capture="environment"></label>
+    <div id="om"></div>
+    <label class="f">Трек-код<input id="tr" class="mono" autocomplete="off" autofocus style="font-size:20px"></label>
+    <label class="f">Личный код клиента<input id="cc" inputmode="numeric" autocomplete="off" style="font-size:20px"></label>
+    <button class="btn" id="go">Подтвердить приёмку</button><div id="rm"></div></div></div>
+    <div class="card"><h3>Лента приёмки</h3><div class="list" id="feed"><div class="empty">Пока пусто</div></div></div></div>`;
+  const feed = []; const sound = (ok) => { try { const a = new AudioContext(), o = a.createOscillator(); o.frequency.value = ok ? 880 : 220; o.connect(a.destination); o.start(); o.stop(a.currentTime + (ok ? 0.08 : 0.25)); } catch {} };
+  const draw = () => { $('#feed').innerHTML = feed.slice(0, 15).map((f) => `<div class="li"><span class="tag ${f.ok ? 'ok' : 'er'}">${f.ok ? 'принято' : 'ошибка'}</span><span class="mono">${esc(f.track)}</span><span style="flex:1">${esc(f.text)}</span><small style="color:var(--mut)">${f.t}</small></div>`).join(''); };
+  const submit = act(async () => {
+    const track = $('#tr').value.trim(), code = $('#cc').value.trim(); if (!track || !code) return;
+    try {
+      const r = await api('POST', '/receive', { track, client_code: code, branch_id: brVal() || undefined });
+      msg($('#rm'), `Принято: клиент ${r.client_code} (${r.client_name}) · ${r.branch}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
+      $('#tr').value = ''; $('#cc').value = ''; $('#tr').focus();
+    } catch (err) { msg($('#rm'), err.message, err.error === 'DUPLICATE_SCAN' ? 'wr' : 'er'); feed.unshift({ ok: 0, track, text: err.message, t: new Date().toLocaleTimeString('ru-RU') }); sound(false); }
+    draw();
+  });
+  $('#go').onclick = submit;
+  $('#tr').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#cc').focus(); } };
+  $('#cc').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
+  $('#ph').onchange = act(async () => {
+    const fd = new FormData(); fd.append('image', $('#ph').files[0]);
+    const r = await api('POST', '/ocr/recognize', fd, true);
+    if (r.ok) { $('#tr').value = r.track; $('#cc').value = r.client_code; msg($('#om'), 'Распознано. Проверьте коды и подтвердите.', 'ok'); }
+    else msg($('#om'), r.message, 'wr');
+  });
+};
+
+VIEWS.parcels = async (el) => {
+  head('Все трек-коды', 'Поиск по трек-коду или личному коду клиента');
+  el.innerHTML = `<div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Трек-код или код клиента" style="flex:1;min-width:220px"><select id="st"><option value="">Все статусы</option><option value="in_transit">В пути</option><option value="on_stock">На складе</option><option value="issued">Выдано</option></select></div><div class="tbl" id="tb"></div></div><div id="hist"></div>`;
+  const list = async () => {
+    const rows = await api('GET', `/parcels?q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}`);
+    $('#tb').innerHTML = `<table><thead><tr><th>Трек-код</th><th>Статус</th><th>Клиент</th><th>Отправлен</th><th>Принят</th><th>Выдан</th><th>Вес</th></tr></thead><tbody>${rows.map((p) => `<tr><td><a href="#" data-h="${esc(p.track)}" class="mono">${esc(p.track)}</a></td><td>${stTag(p.status, p.branch)}</td><td>${p.client_code ?? '—'}</td><td>${dd(p.shipped_at)}</td><td>${dd(p.received_at)}</td><td>${dd(p.issued_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
+    document.querySelectorAll('[data-h]').forEach((a) => (a.onclick = act(async (e) => {
+      e.preventDefault(); const h = await api('GET', `/parcels/${encodeURIComponent(a.dataset.h)}/history`);
+      $('#hist').innerHTML = `<div class="card"><h3>История ${esc(a.dataset.h)}</h3><div class="list">${h.map((x) => `<div class="li"><b>${esc(x.action)}</b><span style="flex:1;color:var(--mut)">${esc(JSON.stringify(x.details))}</span><small>${dt(x.created_at)} · ${esc(x.user_name || '')}</small></div>`).join('') || '<div class="empty">Событий нет</div>'}</div></div>`;
+    })));
+  };
+  let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); }; $('#st').onchange = list; await list();
+};
+
+VIEWS.stock = async (el) => {
+  head('Склад', 'Товары, принятые и ожидающие выдачи');
+  el.innerHTML = `<div class="card">${S.user.role === 'owner' ? `<div class="row" style="margin-bottom:12px">${branchSelect('fb', true)}</div>` : ''}<div class="tbl" id="tb"></div></div>`;
+  const list = async () => {
+    const rows = await api('GET', `/parcels?status=on_stock&limit=200${brVal('fb') ? '&branch_id=' + brVal('fb') : ''}`);
+    $('#tb').innerHTML = `<table><thead><tr><th>Трек-код</th><th>Клиент</th><th>Склад</th><th>Принят</th><th>Вес</th></tr></thead><tbody>${rows.map((p) => `<tr><td class="mono">${esc(p.track)}</td><td>${p.client_code}</td><td>${esc(p.branch)}</td><td>${dt(p.received_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '<span class="tag wr">не взвешен</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Склад пуст</td></tr>'}</tbody></table>`;
+  };
+  if ($('#fb')) $('#fb').onchange = list; await list();
+};
+
+VIEWS.weighing = async (el) => {
+  head('Взвешивание', 'Индивидуально по каждой посылке или общим весом партиями');
+  let mode = 'batch', data = null, group = null;
+  el.innerHTML = `<div class="card"><form class="row" id="sf"><input id="cc" inputmode="numeric" placeholder="Личный код клиента" style="min-width:220px" autofocus><button class="btn">Найти</button></form><div id="sm" style="margin-top:12px"></div></div><div id="body"></div>`;
+  const paint = () => {
+    if (!data) return;
+    const un = data.unweighed;
+    $('#body').innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h3>Клиент ${data.client.code} · ${esc(data.client.first_name)} ${esc(data.client.last_name)}</h3>
+      <div class="seg" role="group"><button data-m="single" class="${mode === 'single' ? 'on' : ''}">Индивидуально</button><button data-m="batch" class="${mode === 'batch' ? 'on' : ''}">Общий вес</button></div></div>
+      <p>Не взвешено: <b>${un.length}</b> из ${data.parcels.length}</p><div id="wm"></div>
+      ${mode === 'single' ? `<div class="list">${un.map((p) => `<div class="li"><span class="mono" style="flex:1">${esc(p.track)}</span><input data-w="${p.id}" inputmode="decimal" placeholder="кг" style="width:110px"><button class="btn" data-s="${p.id}">Сохранить</button></div>`).join('') || '<div class="empty">Всё взвешено</div>'}</div>`
+      : `<div class="list">${un.map((p) => `<label class="li"><input type="checkbox" data-c="${p.id}" checked style="min-height:auto;width:20px;height:20px"><span class="mono">${esc(p.track)}</span></label>`).join('') || '<div class="empty">Всё взвешено</div>'}</div>
+         ${un.length ? `<div class="row" style="margin-top:12px"><input id="bw" inputmode="decimal" placeholder="Вес партии, кг" style="width:180px"><button class="btn" id="ba">Добавить взвешивание</button><button class="btn sec" id="bn">Новая партия</button></div>` : ''}
+         ${group ? `<div class="kpis" style="margin-top:12px"><div class="kpi"><div class="l">Товаров</div><div class="big">${group.items}</div></div><div class="kpi"><div class="l">Взвешиваний</div><div class="big">${group.weighings}</div></div><div class="kpi"><div class="l">Общий вес</div><div class="big">${kg(group.total_kg)}</div></div></div>` : ''}`}
+    </div>
+    <div class="card tbl"><h3>История взвешиваний</h3><table><thead><tr><th>Дата</th><th>Тип</th><th>Товаров</th><th>Вес</th><th>Кто</th><th></th></tr></thead><tbody>${data.weighings.map((w) => `<tr><td>${dt(w.created_at)}</td><td>${w.mode === 'single' ? 'Индивид.' : 'Партия'}</td><td>${w.items_count}</td><td>${kg(w.weight_kg)}</td><td>${esc(w.user_name || '')}</td><td><button class="btn sec" data-f="${w.id}" data-v="${w.weight_kg}" style="min-height:36px">Исправить</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Взвешиваний ещё не было</td></tr>'}</tbody></table>
+    <h3 style="margin-top:16px">Итоги по партиям</h3><table><tbody>${data.groups.map((g) => `<tr><td>${dd(g.date)}</td><td>${g.items} тов.</td><td>${g.weighings} взвеш.</td><td><b>${kg(g.total_kg)}</b></td></tr>`).join('')}</tbody></table></div>`;
+    document.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { mode = b.dataset.m; paint(); }));
+    document.querySelectorAll('[data-s]').forEach((b) => (b.onclick = act(async () => {
+      try { await api('POST', '/weighing/single', { parcel_id: b.dataset.s, weight: $(`[data-w="${b.dataset.s}"]`).value }); await load(); } catch (e) { msg($('#wm'), e.message); }
+    })));
+    if ($('#ba')) $('#ba').onclick = act(async () => {
+      const ids = [...document.querySelectorAll('[data-c]:checked')].map((c) => +c.dataset.c);
+      try { group = await api('POST', '/weighing/batch', { parcel_ids: ids, weight: $('#bw').value, group_id: group?.group_id }); await load(true); } catch (e) { msg($('#wm'), e.message); }
+    });
+    if ($('#bn')) $('#bn').onclick = () => { group = null; paint(); };
+    document.querySelectorAll('[data-f]').forEach((b) => (b.onclick = act(async () => {
+      const v = prompt('Новый вес, кг', b.dataset.v); if (!v) return; const reason = prompt('Причина исправления') || '';
+      try { await api('PATCH', '/weighing/' + b.dataset.f, { weight: v, reason }); await load(true); } catch (e) { msg($('#wm'), e.message); }
+    })));
+  };
+  const load = async (keep) => { data = await api('GET', '/weighing/client/' + data.client.code); if (!keep) group = null; paint(); };
+  $('#sf').onsubmit = act(async (e) => {
+    e.preventDefault();
+    try { data = await api('GET', '/weighing/client/' + $('#cc').value.trim()); group = null; msg($('#sm'), ''); paint(); } catch (err) { data = null; $('#body').innerHTML = ''; msg($('#sm'), err.message); }
+  });
+};
+
+VIEWS.issue = async (el) => {
+  head('Выдача товаров', 'Личный код вводить не нужно: владелец определяется по трек-коду');
+  let st = null;
+  el.innerHTML = `<div class="card"><form class="row" id="sf"><input id="q" placeholder="Личный код или телефон клиента" style="min-width:260px" autofocus><button class="btn">Открыть</button></form><div id="sm" style="margin-top:12px"></div></div><div id="body"></div>`;
+  const paint = () => {
+    if (!st) return;
+    const left = st.parcels.filter((p) => !st.done.has(p.track));
+    const ok = left.length === 0 && st.parcels.length > 0;
+    $('#body').innerHTML = `<div class="card"><h3>Клиент ${st.client.code} · ${esc(st.client.first_name)} ${esc(st.client.last_name)}</h3>
+      <div class="kpis"><div class="kpi"><div class="l">Всего к выдаче</div><div class="big">${st.parcels.length}</div></div><div class="kpi"><div class="l">Отсканировано</div><div class="big" style="color:var(--ok)">${st.done.size}</div></div><div class="kpi"><div class="l">Осталось найти</div><div class="big" style="color:${left.length ? 'var(--er)' : 'var(--ok)'}">${left.length}</div></div></div>
+      <div class="bar" style="margin:14px 0" role="progressbar" aria-valuenow="${st.done.size}" aria-valuemax="${st.parcels.length}"><i style="width:${st.parcels.length ? (st.done.size / st.parcels.length) * 100 : 0}%"></i></div>
+      <div class="scanbox"><input id="sc" placeholder="Сканируйте или введите трек-код" autocomplete="off" aria-label="Трек-код"></div><div id="scm" style="margin:10px 0"></div>
+      <div class="list">${st.parcels.map((p) => `<div class="li ${st.done.has(p.track) ? 'done' : 'miss'}"><span class="mono" style="flex:1">${esc(p.track)}</span>${st.done.has(p.track) ? '<span class="tag ok">проверен</span>' : '<span class="tag wr">не найден</span>'}</div>`).join('') || '<div class="empty">На складе нет товаров этого клиента</div>'}</div>
+      <div class="row" style="margin-top:14px"><button class="btn" id="fin" ${ok ? '' : 'disabled'}>Завершить выдачу</button>${!ok && st.done.size ? '<button class="btn sec" id="ovr">Завершить с разрешением главного администратора</button>' : ''}</div><div id="fm" style="margin-top:10px"></div></div>`;
+    $('#sc').focus();
+    $('#sc').onkeydown = act(async (e) => {
+      if (e.key !== 'Enter') return; e.preventDefault(); const t = $('#sc').value.trim(); if (!t) return;
+      try {
+        const r = await api('POST', '/issue/scan', { track: t, client_id: st.client.id }); const tr = r.track;
+        if (st.done.has(tr)) msg($('#scm'), 'Повторное сканирование: этот товар уже отмечен', 'wr'); else { st.done.add(tr); paint(); $('#scm').innerHTML = `<div class="msg ok">Личный код: <b>${r.owner_code}</b> · ${esc(tr)} проверен</div>`; return; }
+      } catch (err) { msg($('#scm'), err.message, 'er'); }
+      $('#sc').value = ''; $('#sc').focus();
+    });
+    const finish = async (override) => {
+      try { const r = await api('POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], override }); $('#body').innerHTML = `<div class="msg ok">Выдача завершена: выдано ${r.issued}${r.left ? `, оставлено ${r.left}` : ''}. Статус «Выдано» сохранён.</div>`; st = null; }
+      catch (err) { msg($('#fm'), err.message + (err.missing ? ': ' + err.missing.join(', ') : '')); }
+    };
+    $('#fin').onclick = act(() => finish());
+    if ($('#ovr')) $('#ovr').onclick = () => {
+      $('#fm').innerHTML = `<form class="form" id="of"><label class="f">Логин главного администратора<input id="ol" required></label><label class="f">Пароль<input id="op" type="password" required></label><button class="btn dng">Подтвердить</button></form>`;
+      $('#of').onsubmit = act((e) => { e.preventDefault(); return finish({ login: $('#ol').value, password: $('#op').value }); });
+    };
+  };
+  $('#sf').onsubmit = act(async (e) => {
+    e.preventDefault();
+    try { const r = await api('GET', '/issue/client?q=' + encodeURIComponent($('#q').value.trim())); st = { ...r, done: new Set() }; msg($('#sm'), ''); paint(); }
+    catch (err) { st = null; $('#body').innerHTML = ''; msg($('#sm'), err.message); }
+  });
+};
+
+VIEWS.audit = async (el) => {
+  head('История операций', 'Журнал действий сотрудников');
+  el.innerHTML = `<div class="card"><input id="q" placeholder="Поиск по действию или трек-коду" style="width:100%;max-width:420px;margin-bottom:12px"><div class="tbl" id="tb"></div></div>`;
+  const list = async () => {
+    const rows = await api('GET', '/audit?q=' + encodeURIComponent($('#q').value));
+    $('#tb').innerHTML = `<table><thead><tr><th>Время</th><th>Сотрудник</th><th>Действие</th><th>Объект</th><th>Детали</th></tr></thead><tbody>${rows.map((a) => `<tr><td>${dt(a.created_at)}</td><td>${esc(a.user_name || '—')}</td><td>${esc(a.action)}</td><td class="mono">${esc(a.entity)} ${esc(a.entity_id)}</td><td><small>${esc(JSON.stringify(a.details))}</small></td></tr>`).join('')}</tbody></table>`;
+  };
+  let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); }; await list();
+};
+
+const soon = (t, s) => async (el) => { head(t, s); el.innerHTML = `<div class="card"><div class="empty">Раздел в разработке: ${esc(s)}</div></div>`; };
+VIEWS.telegram = soon('Telegram', 'бот для клиентов и бот приёмщика с распознаванием фото подключаются следующим этапом');
+VIEWS.reports = soon('Отчёты', 'расширенные отчёты и выгрузки');
+VIEWS.settings = soon('Настройки', 'смена пароля, параметры системы');
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+(async () => { if (S.token) { try { await loadBranches(); } catch {} } render(); })();
