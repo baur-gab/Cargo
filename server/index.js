@@ -9,6 +9,7 @@ app.use('/api/client', require('./client'));
 app.use('/api/reports', require('./reports'));
 app.use('/api/finance', require('./finance').router);
 app.use('/api/settings', require('./settings'));
+app.use('/api/photos', require('./photos').router);
 app.use('/api', require('./staff'));
 app.use(express.static(path.join(__dirname, '../public')));
 
@@ -23,4 +24,5 @@ const port = process.env.PORT || 3000;
 init().then(() => {
   app.listen(port, () => console.log(`EXPO CARGO AST: http://localhost:${port}`));
   require('./backup').start(); // ежедневная резервная копия базы
+  require('./photos').start(); // автоудаление фото выданных посылок
 }).catch((e) => { console.error(e); process.exit(1); });

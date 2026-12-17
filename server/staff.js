@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { pool, tx, audit } = require('./db');
 const { sign, staff, roles, HttpError } = require('./auth');
 const fin = require('./finance');
+const photos = require('./photos');
 
 const r = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -232,7 +233,7 @@ r.delete('/clients/:id', roles(OWNER, BA), wrap(async (req, res) => {
     const cl = (await c.query('SELECT * FROM clients WHERE id=$1 FOR UPDATE', [id])).rows[0];
     if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
     const stock = await c.query(`UPDATE parcels SET client_id=NULL,status='in_transit',received_at=NULL,received_by=NULL,weighing_id=NULL,issue_id=NULL,
-        issued_at=NULL,issued_by=NULL,tg_notified_at=NULL,reminded_days=0 WHERE client_id=$1 AND status<>'issued' RETURNING track`, [id]);
+        issued_at=NULL,issued_by=NULL,tg_notified_at=NULL,reminded_days=0,photo_id=NULL WHERE client_id=$1 AND status<>'issued' RETURNING track`, [id]);
     const issued = await c.query('UPDATE parcels SET client_id=NULL,weighing_id=NULL,issue_id=NULL WHERE client_id=$1 RETURNING track', [id]);
     await c.query('DELETE FROM payments WHERE client_id=$1', [id]);
     await c.query('DELETE FROM weighing_history WHERE weighing_id IN (SELECT id FROM weighings WHERE client_id=$1)', [id]);
@@ -413,7 +414,7 @@ r.get('/parcels', wrap(async (req, res) => {
   const b = branchOf(req, req.query.branch_id);
   const limit = Math.min(Number(req.query.limit) || 50, 200), offset = Number(req.query.offset) || 0;
   const { rows } = await pool.query(
-    `SELECT p.id,p.track,p.status,p.shipped_at,p.received_at,p.issued_at,p.branch_id,br.name branch,c.code client_code,p.weighing_id,
+    `SELECT p.id,p.track,p.status,p.shipped_at,p.received_at,p.issued_at,p.branch_id,br.name branch,c.code client_code,p.weighing_id,p.photo_id,
             w.weight_kg
        FROM parcels p LEFT JOIN clients c ON c.id=p.client_id LEFT JOIN branches br ON br.id=p.branch_id
        LEFT JOIN weighings w ON w.id=p.weighing_id
@@ -439,7 +440,7 @@ r.post('/parcels/:track/correct', roles(OWNER), wrap(async (req, res) => {
   const out = await tx(async (c) => {
     const p = (await c.query('SELECT * FROM parcels WHERE track=$1 FOR UPDATE', [t])).rows[0];
     if (!p) throw new HttpError(404, 'TRACK_NOT_FOUND', 'Трек-код не найден');
-    if (unlink) await c.query(`UPDATE parcels SET client_id=NULL,status='in_transit',received_at=NULL,received_by=NULL,weighing_id=NULL,issue_id=NULL,issued_at=NULL,issued_by=NULL WHERE id=$1`, [p.id]);
+    if (unlink) await c.query(`UPDATE parcels SET client_id=NULL,status='in_transit',received_at=NULL,received_by=NULL,weighing_id=NULL,issue_id=NULL,issued_at=NULL,issued_by=NULL,photo_id=NULL WHERE id=$1`, [p.id]);
     else if (['in_transit', 'on_stock', 'issued'].includes(status)) await c.query('UPDATE parcels SET status=$2 WHERE id=$1', [p.id, status]);
     else throw new HttpError(400, 'VALIDATION', 'Нечего исправлять');
     await audit(c, req.user.id, 'parcel.correct', 'parcel', t, { before: { status: p.status, client_id: p.client_id }, unlink: !!unlink, status, reason });
@@ -468,6 +469,7 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
         { status: p.status, owner_code: owner?.code });
     }
     await c.query(`UPDATE parcels SET status='on_stock',client_id=$2,branch_id=$3,received_at=now(),received_by=$4 WHERE id=$1`, [p.id, cl.id, branch, req.user.id]);
+    await photos.link(c, Number(req.body.photo_id) || null, p.id, track);
     await audit(c, req.user.id, 'parcel.receive', 'parcel', track, { client_code: cl.code, branch_id: branch });
     const br = (await c.query('SELECT name FROM branches WHERE id=$1', [branch])).rows[0];
     return { track, client_code: cl.code, client_name: `${cl.first_name} ${cl.last_name}`, status: 'on_stock', branch: br.name };
@@ -551,6 +553,8 @@ r.get('/notify/telegram/batch/:id', roles(OWNER, BA, WH), wrap(async (req, res) 
 r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   const ocr = require('./ocr');
   const out = await ocr.recognize(req.file);
+  // фото сохраняем, чтобы привязать к посылкам при приёмке (удалится само после выдачи)
+  out.photo_id = await photos.save(req.file, req.user.id, req.body?.source === 'bot' ? 'bot' : 'site');
   // сверка телефона с накладной и телефона клиента с этим кодом EXPO
   for (const row of out.rows || []) Object.assign(row, await phoneCheck(row));
   if (out.ok) {
@@ -701,6 +705,7 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
     await audit(c, req.user.id, 'issue.complete', 'client', clientId, { issue_id: iss.id, expected: ps.length, scanned: issuedPs.length, override_by: overrideBy });
     return { issue_id: iss.id, issued: issuedPs.length, left: missing.length, ...(await fin.clientDebt(c, clientId)) };
   });
+  photos.cleanup().catch((e) => console.error('Очистка фото:', e.message)); // фото выданных посылок больше не нужны
   res.json(out);
 }));
 

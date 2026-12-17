@@ -172,3 +172,17 @@ INSERT INTO counters(name,last_value) VALUES ('client_code',1000) ON CONFLICT DO
 
 -- пока один филиал: «Expo Cargo» (переименовываем стандартный «Астана №1», если его не переименовали вручную)
 UPDATE branches SET name='Expo Cargo' WHERE name='Астана №1' AND (SELECT count(*) FROM branches)=1;
+
+-- фото накладных при приёмке: файл на диске сервера, здесь — запись о нём.
+-- Фото удаляется само, когда все посылки с него выданы клиенту; главный администратор видит галерею и может удалить любые фото.
+CREATE TABLE IF NOT EXISTS photos (
+  id serial PRIMARY KEY,
+  file text NOT NULL,
+  size int NOT NULL DEFAULT 0,
+  source text NOT NULL DEFAULT 'site',
+  tracks text[] NOT NULL DEFAULT '{}',
+  user_id int REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE parcels ADD COLUMN IF NOT EXISTS photo_id int REFERENCES photos(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS parcels_photo_idx ON parcels(photo_id);
