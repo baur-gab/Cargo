@@ -31,6 +31,7 @@ const I = {
   box: '<path d="M12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z M3.5 7.5L12 12l8.5-4.5M12 12v9"/>', search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.5-4.5"/>',
   scale: '<path d="M5 21h14M12 3v18M5 7h14M5 7l-3 7a3 3 0 006 0zM19 7l-3 7a3 3 0 006 0z"/>', store: '<path d="M3 9l2-5h14l2 5M4 9v11h16V9M9 20v-6h6v6"/>',
   check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>', hist: '<path d="M3 12a9 9 0 109-9 9 9 0 00-7 3.5M3 4v4h4M12 7v5l3 2"/>',
+  photo: '<rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="12" cy="12.5" r="3.5"/><path d="M8 5l1.5-2h5L16 5"/>',
   tg: '<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/>', money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.8"/><path d="M6 9.5v5M18 9.5v5"/>', chart: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
 };
 const ico = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -46,6 +47,7 @@ const NAV = [
   ['weighing', 'Взвешивание', 'scale', ['owner', 'branch_admin', 'warehouse']],
   ['issue', 'Выдача товаров', 'check', ['owner', 'branch_admin', 'warehouse']],
   ['audit', 'История операций', 'hist', ['owner', 'branch_admin']],
+  ['photos', 'Фото накладных', 'photo', ['owner']],
   ['-'],
   ['telegram', 'Telegram', 'tg', ['owner', 'branch_admin']],
   ['reports', 'Отчёты', 'chart', ['owner', 'branch_admin']],
@@ -460,10 +462,12 @@ VIEWS.receive = async (el) => {
   };
   const feed = []; const sound = (ok) => { try { const a = new AudioContext(), o = a.createOscillator(); o.frequency.value = ok ? 880 : 220; o.connect(a.destination); o.start(); o.stop(a.currentTime + (ok ? 0.08 : 0.25)); } catch {} };
   const draw = () => { $('#feed').innerHTML = feed.slice(0, 15).map((f) => `<div class="li"><span class="tag ${f.ok ? 'ok' : 'er'}">${f.ok ? 'принято' : 'ошибка'}</span><span class="mono">${esc(f.track)}</span><span style="flex:1">${esc(f.text)}</span><small style="color:var(--mut)">${f.t}</small></div>`).join(''); };
+  let shot = null; // последнее распознанное фото: { id, tracks } — привязываем к посылке, если трек с этого фото
   const submit = act(async () => {
     const track = $('#tr').value.trim(), code = $('#cc').value.trim(); if (!track || !code) return;
+    const photo_id = shot && shot.tracks.includes(track.replace(/\s+/g, '').toUpperCase()) ? shot.id : undefined;
     try {
-      const r = await api('POST', '/receive', { track, client_code: code, branch_id: brVal() || undefined });
+      const r = await api('POST', '/receive', { track, client_code: code, branch_id: brVal() || undefined, photo_id });
       msg($('#rm'), `Принято: клиент ${r.client_code} (${r.client_name}) · ${r.branch}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
       $('#tr').value = ''; $('#cc').value = ''; msg($('#om'), ''); msg($('#pc'), ''); $('#tr').focus();
     } catch (err) { msg($('#rm'), err.message, err.error === 'DUPLICATE_SCAN' ? 'wr' : 'er'); feed.unshift({ ok: 0, track, text: err.message, t: new Date().toLocaleTimeString('ru-RU') }); sound(false); }
@@ -477,6 +481,7 @@ VIEWS.receive = async (el) => {
     const fd = new FormData(); fd.append('image', $('#ph').files[0]);
     msg($('#om'), 'Распознаю фото…', 'wr'); msg($('#pc'), '');
     const r = await api('POST', '/ocr/recognize', fd, true); $('#ph').value = '';
+    shot = r.photo_id ? { id: r.photo_id, tracks: (r.rows || []).map((x) => x.track).filter(Boolean) } : null;
     if (!r.ok) return msg($('#om'), r.message, 'wr');
     const pick = (x) => {
       $('#tr').value = x.track; $('#cc').value = x.client_code; $('#cc').focus();
@@ -492,12 +497,71 @@ VIEWS.receive = async (el) => {
   });
 };
 
+// ---------- фото накладных ----------
+const photoUrls = new Map();
+async function photoSrc(id) {
+  if (!photoUrls.has(id)) {
+    const r = await fetch('/api/photos/' + id + '/file', { headers: { Authorization: 'Bearer ' + S.token } });
+    if (!r.ok) throw new Error('Фото не найдено (возможно, уже удалено)');
+    photoUrls.set(id, URL.createObjectURL(await r.blob()));
+  }
+  return photoUrls.get(id);
+}
+async function showPhoto(id, caption = '') {
+  let dlg = $('#pdlg'); if (dlg) dlg.remove();
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="pdlg" class="dlg" style="width:min(900px,96vw)"><div class="row" style="justify-content:space-between;margin-bottom:10px"><b>${esc(caption || 'Фото накладной')}</b><button class="btn sec" type="button" id="px" style="min-height:36px" aria-label="Закрыть">✕</button></div><div id="pb"><div class="empty">Загрузка…</div></div></dialog>`);
+  dlg = $('#pdlg'); $('#px').onclick = () => dlg.close(); dlg.addEventListener('close', () => dlg.remove()); dlg.showModal();
+  try { $('#pb').innerHTML = `<img src="${await photoSrc(id)}" alt="Фото накладной" style="width:100%;border-radius:12px">`; } catch (e) { msg($('#pb'), e.message); }
+}
+const mb = (b) => (b / 1048576).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' МБ';
+VIEWS.photos = async (el) => {
+  head('Фото накладных', 'Фото с приёмки. Удаляются сами, когда клиент забрал все посылки с фото');
+  if (S.user.role !== 'owner') { el.innerHTML = '<div class="card"><div class="empty">Галерея доступна главному администратору</div></div>'; return; }
+  const P = { q: '', offset: 0, sel: new Set() };
+  el.innerHTML = `<div class="card"><div class="row" style="gap:10px;flex-wrap:wrap"><input id="gq" placeholder="Трек-код или код клиента" style="flex:1;min-width:200px">
+    <button class="btn sec" id="gsa">Выбрать все на странице</button><button class="btn dng" id="gds" disabled>Удалить выбранные</button><button class="btn dng" id="gda">Удалить все фото</button></div>
+    <div id="gi" class="hint" style="margin:10px 0 0"></div><div id="gm"></div></div><div id="gg" class="gal"></div><div class="row" id="gp" style="justify-content:center;margin-top:12px"></div>`;
+  const ST2 = { in_transit: 'в пути', on_stock: 'на складе', issued: 'выдано' };
+  const upd = () => { $('#gds').disabled = !P.sel.size; $('#gds').textContent = P.sel.size ? `Удалить выбранные (${P.sel.size})` : 'Удалить выбранные'; };
+  const load = async () => {
+    const d = await api('GET', `/photos?q=${encodeURIComponent(P.q)}&offset=${P.offset}&limit=60`);
+    $('#gi').textContent = `Всего фото: ${fmt(d.total)} · занимают ${mb(d.bytes)}. Фото без принятых посылок удаляются через 7 дней.`;
+    $('#gg').innerHTML = d.photos.map((p) => `<div class="gcard ${P.sel.has(p.id) ? 'on' : ''}" data-id="${p.id}">
+      <div class="gimg" data-open="${p.id}"><span class="empty">…</span></div>
+      <label class="row" style="gap:6px;margin-top:6px"><input type="checkbox" data-sel="${p.id}" ${P.sel.has(p.id) ? 'checked' : ''} style="width:18px;height:18px;min-height:auto"><small>${dt(p.created_at)}</small></label>
+      <small style="color:var(--mut)">${p.source === 'bot' ? 'Telegram' : 'Сайт'} · ${esc(p.user_name || '')}</small>
+      <small class="mono">${p.parcels.length ? p.parcels.map((x) => `${esc(x.track)}${x.code ? ' → EXPO' + x.code : ''} (${ST2[x.status] || x.status})`).join('<br>') : '<span style="color:var(--mut)">не принято</span>'}</small></div>`).join('') || '<div class="card"><div class="empty">Фото пока нет</div></div>';
+    $('#gp').innerHTML = `${P.offset ? '<button class="btn sec" id="gprev">← Назад</button>' : ''}${P.offset + 60 < d.total ? '<button class="btn sec" id="gnext">Дальше →</button>' : ''}`;
+    if ($('#gprev')) $('#gprev').onclick = () => { P.offset = Math.max(0, P.offset - 60); load(); };
+    if ($('#gnext')) $('#gnext').onclick = () => { P.offset += 60; load(); };
+    document.querySelectorAll('[data-sel]').forEach((c) => (c.onchange = () => { const id = +c.dataset.sel; c.checked ? P.sel.add(id) : P.sel.delete(id); c.closest('.gcard').classList.toggle('on', c.checked); upd(); }));
+    document.querySelectorAll('[data-open]').forEach((g) => {
+      const id = +g.dataset.open; g.onclick = () => showPhoto(id);
+      photoSrc(id).then((u) => { g.innerHTML = `<img src="${u}" alt="" loading="lazy">`; }).catch(() => { g.innerHTML = '<span class="empty">нет файла</span>'; });
+    });
+    $('#gsa').onclick = () => { d.photos.forEach((p) => P.sel.add(p.id)); load(); };
+    upd();
+  };
+  let t; $('#gq').oninput = () => { clearTimeout(t); t = setTimeout(() => { P.q = $('#gq').value.trim(); P.offset = 0; load(); }, 250); };
+  $('#gds').onclick = act(async () => {
+    if (!confirm(`Удалить выбранные фото (${P.sel.size})? Восстановить их будет нельзя.`)) return;
+    try { const r = await api('DELETE', '/photos', { ids: [...P.sel] }); P.sel.clear(); msg($('#gm'), `Удалено фото: ${r.deleted}`, 'ok'); load(); } catch (e) { msg($('#gm'), e.message); }
+  });
+  $('#gda').onclick = act(async () => {
+    if (!confirm('Удалить ВСЕ фото накладных? Восстановить их будет нельзя.')) return;
+    if (prompt('Для подтверждения напишите слово: УДАЛИТЬ') !== 'УДАЛИТЬ') return msg($('#gm'), 'Не подтверждено — ничего не удалено');
+    try { const r = await api('DELETE', '/photos', { all: true }); P.sel.clear(); msg($('#gm'), `Удалено фото: ${r.deleted}`, 'ok'); load(); } catch (e) { msg($('#gm'), e.message); }
+  });
+  await load();
+};
+
 VIEWS.parcels = async (el) => {
   head('Все трек-коды', 'Поиск по трек-коду или личному коду клиента');
   el.innerHTML = `<div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Трек-код или код клиента" style="flex:1;min-width:220px"><select id="st"><option value="">Все статусы</option><option value="in_transit">В пути</option><option value="on_stock">На складе</option><option value="issued">Выдано</option></select></div><div class="tbl" id="tb"></div></div><div id="hist"></div>`;
   const list = async () => {
     const rows = await api('GET', `/parcels?q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}`);
-    $('#tb').innerHTML = `<table><thead><tr><th>Трек-код</th><th>Статус</th><th>Клиент</th><th>Отправлен</th><th>Принят</th><th>Выдан</th><th>Вес</th></tr></thead><tbody>${rows.map((p) => `<tr><td><a href="#" data-h="${esc(p.track)}" class="mono">${esc(p.track)}</a></td><td>${stTag(p.status, p.branch)}</td><td>${p.client_code ?? '—'}</td><td>${dd(p.shipped_at)}</td><td>${dd(p.received_at)}</td><td>${dd(p.issued_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
+    $('#tb').innerHTML = `<table><thead><tr><th>Трек-код</th><th>Статус</th><th>Клиент</th><th>Отправлен</th><th>Принят</th><th>Выдан</th><th>Вес</th></tr></thead><tbody>${rows.map((p) => `<tr><td><a href="#" data-h="${esc(p.track)}" class="mono">${esc(p.track)}</a></td><td>${stTag(p.status, p.branch)}</td><td>${p.client_code ?? '—'}</td><td>${dd(p.shipped_at)}</td><td>${dd(p.received_at)}</td><td>${dd(p.issued_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '—'}${p.photo_id && S.user.role !== 'warehouse' ? ` <button class="btn sec" data-ph="${p.photo_id}" style="min-height:32px;padding:0 8px" title="Фото накладной">📷</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
+    document.querySelectorAll('[data-ph]').forEach((b) => (b.onclick = () => showPhoto(b.dataset.ph)));
     document.querySelectorAll('[data-h]').forEach((a) => (a.onclick = act(async (e) => {
       e.preventDefault(); const h = await api('GET', `/parcels/${encodeURIComponent(a.dataset.h)}/history`);
       $('#hist').innerHTML = `<div class="card"><h3>История ${esc(a.dataset.h)}</h3><div class="list">${h.map((x) => `<div class="li"><b>${esc(x.action)}</b><span style="flex:1;color:var(--mut)">${esc(JSON.stringify(x.details))}</span><small>${dt(x.created_at)} · ${esc(x.user_name || '')}</small></div>`).join('') || '<div class="empty">Событий нет</div>'}</div></div>`;
