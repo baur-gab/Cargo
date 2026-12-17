@@ -588,7 +588,8 @@ r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   const ocr = require('./ocr');
   const out = await ocr.recognize(req.file);
   // фото сохраняем, чтобы привязать к посылкам при приёмке (удалится само после выдачи)
-  out.photo_id = await photos.save(req.file, req.user.id, req.body?.source === 'bot' ? 'bot' : 'site');
+  // фото с выдачи не храним — только фото приёмки
+  out.photo_id = req.body?.purpose === 'issue' ? null : await photos.save(req.file, req.user.id, req.body?.source === 'bot' ? 'bot' : 'site');
   // сверка телефона с накладной и телефона клиента с этим кодом EXPO
   for (const row of out.rows || []) Object.assign(row, await phoneCheck(row));
   if (out.ok) {
@@ -687,7 +688,11 @@ r.get('/weighing/:id/history', wrap(async (req, res) => {
 // ---------- выдача ----------
 r.get('/issue/client', wrap(async (req, res) => {
   const q = String(req.query.q || '').trim();
-  const cl = (await pool.query(`SELECT id,code,first_name,last_name,phone,active FROM clients WHERE code::text=$1 OR phone=$1 LIMIT 1`, [q])).rows[0];
+  const codeQ = q.toUpperCase().replace(/^EXP[OО0]?\s*/, '');
+  const ph = normPhone(q);
+  const cl = (await pool.query(`SELECT id,code,first_name,last_name,phone,active FROM clients
+     WHERE code::text=$1 OR phone=$2 OR ($3<>'' AND right(regexp_replace(phone,'\\D','','g'),10)=$3) ORDER BY (code::text=$1) DESC LIMIT 1`,
+    [codeQ, q, ph.length === 11 ? ph.slice(-10) : ''])).rows[0];
   if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
   const b = branchOf(req, req.query.branch_id);
   const parcels = await pool.query(

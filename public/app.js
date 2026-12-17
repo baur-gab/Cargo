@@ -648,9 +648,36 @@ VIEWS.weighing = async (el) => {
 };
 
 VIEWS.issue = async (el) => {
-  head('Выдача товаров', 'Личный код вводить не нужно: владелец определяется по трек-коду');
+  head('Выдача товаров', 'Откройте клиента или сразу сканируйте товар — владелец определится по трек-коду');
   let st = null;
-  el.innerHTML = `<div class="card"><form class="row" id="sf"><input id="q" placeholder="Личный код или телефон клиента" style="min-width:260px" autofocus><button class="btn">Открыть</button></form><div id="sm" style="margin-top:12px"></div></div><div id="body"></div>`;
+  el.innerHTML = `<div class="card"><form class="row" id="sf"><input id="q" placeholder="Код клиента, телефон или трек-код любого его товара" style="min-width:260px;flex:1" autofocus><button class="btn">Открыть</button>
+    <label class="btn sec" style="display:inline-flex;align-items:center;cursor:pointer">📷 Фото наклейки<input type="file" id="iph" accept="image/*" capture="environment" style="display:none"></label></form>
+    <p class="hint" style="margin:10px 0 0">Можно сразу сканировать товар: по трек-коду или фото наклейки откроется его владелец, а товар отметится как найденный.</p><div id="sm" style="margin-top:12px"></div></div><div id="body"></div>`;
+  // открыть клиента по коду/телефону; если не нашли, а введён трек-код — открыть владельца товара и отметить его
+  const open = async (q) => {
+    try { const r = await api('GET', '/issue/client?q=' + encodeURIComponent(q)); st = { ...r, done: new Set(), pay: { amount: r.debt > 0 ? String(r.debt) : '', method: 'cash' } }; msg($('#sm'), ''); paint(); return true; }
+    catch (err) {
+      if (err.error === 'CLIENT_NOT_FOUND' && /^[A-Za-z0-9-]{6,40}$/.test(q.replace(/\s+/g, ''))) return scanTrack(q, true);
+      st = null; $('#body').innerHTML = ''; msg($('#sm'), err.message); return false;
+    }
+  };
+  const scanTrack = async (t, quiet) => {
+    try {
+      const r = await api('POST', '/issue/scan', { track: t, client_id: st?.client.id });
+      if (!st) { if (!(await open(String(r.owner_code)))) return false; }
+      if (st.done.has(r.track)) { msg($('#scm'), `Повторное сканирование: ${r.track} уже отмечен`, 'wr'); return true; }
+      st.done.add(r.track); paint(); $('#scm').innerHTML = `<div class="msg ok">Клиент EXPO${r.owner_code} · ${esc(r.track)} проверен</div>`; return true;
+    } catch (err) { if (st) msg($('#scm'), err.message, 'er'); else msg($('#sm'), err.message); return false; }
+  };
+  $('#iph').onchange = act(async () => {
+    const f = $('#iph').files[0]; if (!f) return; $('#iph').value = '';
+    const fd = new FormData(); fd.append('image', f); fd.append('purpose', 'issue');
+    msg(st ? $('#scm') : $('#sm'), 'Распознаю фото…', 'wr');
+    let r; try { r = await api('POST', '/ocr/recognize', fd, true); } catch (err) { return msg(st ? $('#scm') : $('#sm'), err.message); }
+    if (!r.ok) return msg(st ? $('#scm') : $('#sm'), r.message, 'wr');
+    if (!st) { const c = r.rows.find((x) => x.client_code); if (c) await open(c.client_code); else msg($('#sm'), ''); }
+    for (const x of r.rows) if (x.track) await scanTrack(x.track);
+  });
   const paint = () => {
     if (!st) return;
     const left = st.parcels.filter((p) => !st.done.has(p.track));
@@ -668,11 +695,7 @@ VIEWS.issue = async (el) => {
     $('#sc').focus();
     $('#sc').onkeydown = act(async (e) => {
       if (e.key !== 'Enter') return; e.preventDefault(); const t = $('#sc').value.trim(); if (!t) return;
-      try {
-        const r = await api('POST', '/issue/scan', { track: t, client_id: st.client.id }); const tr = r.track;
-        if (st.done.has(tr)) msg($('#scm'), 'Повторное сканирование: этот товар уже отмечен', 'wr'); else { st.done.add(tr); paint(); $('#scm').innerHTML = `<div class="msg ok">Личный код: <b>${r.owner_code}</b> · ${esc(tr)} проверен</div>`; return; }
-      } catch (err) { msg($('#scm'), err.message, 'er'); }
-      $('#sc').value = ''; $('#sc').focus();
+      await scanTrack(t); if ($('#sc')) { $('#sc').value = ''; $('#sc').focus(); }
     });
     const finish = async (override) => {
       const paid = Number(String(st.pay.amount || '').replace(',', '.').replace(/\s/g, '')) || 0;
@@ -688,11 +711,7 @@ VIEWS.issue = async (el) => {
       $('#of').onsubmit = act((e) => { e.preventDefault(); return finish({ login: $('#ol').value, password: $('#op').value }); });
     };
   };
-  $('#sf').onsubmit = act(async (e) => {
-    e.preventDefault();
-    try { const r = await api('GET', '/issue/client?q=' + encodeURIComponent($('#q').value.trim())); st = { ...r, done: new Set(), pay: { amount: r.debt > 0 ? String(r.debt) : '', method: 'cash' } }; msg($('#sm'), ''); paint(); }
-    catch (err) { st = null; $('#body').innerHTML = ''; msg($('#sm'), err.message); }
-  });
+  $('#sf').onsubmit = act(async (e) => { e.preventDefault(); st = null; await open($('#q').value.trim()); });
 };
 
 VIEWS.finance = async (el) => {
