@@ -25,6 +25,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const STAFF_CMDS = [
   { command: 'start', description: 'Помощь' },
+  { command: 'receive', description: 'Режим приёмки' },
+  { command: 'issue', description: 'Режим выдачи' },
   { command: 'logout', description: 'Выйти из бота' },
 ];
 const ROLE = { owner: 'главный администратор', branch_admin: 'администратор филиала', warehouse: 'кладовщик' };
@@ -130,7 +132,8 @@ const help = (chat, link) => send(chat,
   `Филиал: <b>${esc(link.branch || '—')}</b>\n\n` +
   '📷 Пришлите <b>фото накладной</b>: я найду трек-код, код клиента EXPO и сверю телефон. Приёмку подтверждаете кнопкой.\n' +
   '⌨️ Или напишите вручную: <code>трек-код код-клиента</code>, например <code>YT1234567890 686</code>\n\n' +
-  '/logout — выйти из бота');
+  '📤 Чтобы выдать товары клиенту, нажмите кнопку <b>«📤 Выдача»</b> внизу.\n\n' +
+  '/logout — выйти из бота', STAFF_KB);
 
 // ---------- приёмка ----------
 const pending = new Map(); // id -> { chat, track, code, photo, phone, t }
@@ -185,6 +188,105 @@ async function handleManual(msg, link, track, codeRaw) {
   catch (e) { return send(chat, `🔴 ${esc(e.message)}`); }
   await send(chat, `Трек-код: <code>${esc(track)}</code>\nКлиент: <b>EXPO${esc(code)}</b> — ${esc(who)}`,
     kb([[{ text: `✅ Принять: ${track} → EXPO${code}`, callback_data: `r:${offer(chat, track, code)}` }]]));
+}
+
+
+// ---------- выдача ----------
+// Режим выдачи: сотрудник нажимает «📤 Выдача», открывает клиента (код EXPO, телефон или трек любого его товара),
+// затем сканирует товары — фото наклейки или трек-код текстом. Когда всё отмечено, нажимает «Выдать».
+const STAFF_KB = { reply_markup: { keyboard: [[{ text: '📥 Приёмка' }, { text: '📤 Выдача' }]], resize_keyboard: true, is_persistent: true } };
+const mode = new Map();   // chat -> 'receive' | 'issue'
+const issues = new Map(); // chat -> { client, parcels, done:Set, debt, methods, t }
+const tenge0 = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₸';
+
+async function issueOpen(chat, link, q, silent = false) {
+  const r = await site(link, 'GET', '/issue/client?q=' + encodeURIComponent(q));
+  if (!r.parcels.length) { issues.delete(chat); return send(chat, `Клиент EXPO${r.client.code} ${esc(r.client.first_name)}: на складе нет товаров к выдаче.`); }
+  issues.set(chat, { client: r.client, parcels: r.parcels.map((p) => p.track), done: new Set(), debt: Number(r.debt) || 0, methods: r.methods, t: Date.now() });
+  return silent ? null : issueStatus(chat, link);
+}
+async function issueStatus(chat, link, note = '') {
+  const st = issues.get(chat);
+  if (!st) return send(chat, '📤 <b>Выдача.</b> Пришлите код клиента (EXPO208), телефон или фото/трек-код любого его товара.');
+  const left = st.parcels.filter((t) => !st.done.has(t));
+  const all = left.length === 0;
+  const lines = st.parcels.map((t) => `${st.done.has(t) ? '✅' : '⬜️'} <code>${esc(t)}</code>`);
+  const text = (note ? note + '\n\n' : '') +
+    `📤 <b>Выдача: EXPO${st.client.code}</b> ${esc(st.client.first_name)}\n` +
+    `Отсканировано: <b>${st.done.size} из ${st.parcels.length}</b>\n\n${lines.slice(0, 40).join('\n')}${lines.length > 40 ? `\n…и ещё ${lines.length - 40}` : ''}\n\n` +
+    (st.debt > 0 ? `💰 К оплате: <b>${tenge0(st.debt)}</b>\n` : '💰 Долга нет\n') +
+    (all ? 'Все товары найдены — можно выдавать.' : 'Сканируйте остальные: фото наклейки или трек-код текстом.');
+  const btn = [];
+  if (st.done.size && (all || link.role === 'owner')) {
+    const n = st.done.size;
+    if (st.debt > 0) {
+      btn.push([{ text: `💵 Оплачено наличными ${tenge0(st.debt)} — выдать ${n}`, callback_data: 'i:cash' }]);
+      btn.push([{ text: `💳 Оплачено Kaspi ${tenge0(st.debt)} — выдать ${n}`, callback_data: 'i:kaspi' }]);
+      btn.push([{ text: `Выдать ${n} без оплаты (останется долг)`, callback_data: 'i:none' }]);
+    } else btn.push([{ text: `✅ Выдать ${n} шт.`, callback_data: 'i:none' }]);
+  }
+  btn.push([{ text: '✖️ Отменить выдачу', callback_data: 'i:cancel' }]);
+  return send(chat, text + (!all && st.done.size && link.role !== 'owner' ? '\n\nВыдать не всё может только главный администратор (на сайте).' : ''), kb(btn));
+}
+// отметить трек-код; если клиент ещё не открыт — открыть владельца этого товара
+async function issueScan(chat, link, track) {
+  let st = issues.get(chat);
+  try {
+    const r = await site(link, 'POST', '/issue/scan', { track, client_id: st?.client.id });
+    if (!st) { await issueOpen(chat, link, String(r.owner_code), true); st = issues.get(chat); if (!st) return `Клиент EXPO${r.owner_code}: нет товаров к выдаче`; }
+    if (st.done.has(r.track)) return `🟡 <code>${esc(r.track)}</code> уже отмечен`;
+    st.done.add(r.track);
+    return `✅ <code>${esc(r.track)}</code> найден`;
+  } catch (e) {
+    return `🔴 <code>${esc(track)}</code>: ${esc(e.message)}`;
+  }
+}
+async function issuePhoto(msg, link, fileId) {
+  const chat = msg.chat.id;
+  const wait = await send(chat, '⏳ Распознаю наклейку…');
+  let r;
+  try {
+    const fd = new FormData();
+    fd.append('image', new Blob([await download(fileId)], { type: 'image/jpeg' }), 'photo.jpg');
+    fd.append('source', 'bot'); fd.append('purpose', 'issue');
+    r = await site(link, 'POST', '/ocr/recognize', fd, true);
+  } catch (e) { return tg('editMessageText', { chat_id: chat, message_id: wait.message_id, text: `⚠️ ${e.message}` }); }
+  await tg('deleteMessage', { chat_id: chat, message_id: wait.message_id }).catch(() => {});
+  if (!r.ok) return send(chat, `⚠️ ${esc(r.message)}\nМожно прислать трек-код текстом.`);
+  const notes = [];
+  if (!issues.get(chat)) {
+    const first = r.rows.find((x) => x.client_code);
+    if (first) { try { await issueOpen(chat, link, first.client_code, true); } catch (e) { notes.push(`🔴 EXPO${esc(first.client_code)}: ${esc(e.message)}`); } }
+  }
+  for (const x of r.rows) if (x.track) notes.push(await issueScan(chat, link, x.track));
+  if (!issues.get(chat)) return send(chat, notes.join('\n') || 'На фото не найден трек-код.');
+  return issueStatus(chat, link, notes.join('\n'));
+}
+async function issueText(msg, link, text) {
+  const chat = msg.chat.id;
+  const t = text.replace(/\s+/g, '');
+  if (/^(EXP[OО0]?)?\d{1,5}$/i.test(t) || /^(\+?7|8)\d{10}$/.test(t)) {
+    try { return await issueOpen(chat, link, t); } catch (e) { return send(chat, `🔴 ${esc(e.message)}`); }
+  }
+  if (/^[A-Za-z0-9-]{6,40}$/.test(t)) {
+    const note = await issueScan(chat, link, t.toUpperCase());
+    if (!issues.get(chat)) return send(chat, note);
+    return issueStatus(chat, link, note);
+  }
+  return issueStatus(chat, link);
+}
+async function issueFinish(q, link, how) {
+  const chat = q.message.chat.id;
+  const st = issues.get(chat);
+  if (!st) return send(chat, 'Выдача уже завершена или отменена.');
+  const pay = how === 'cash' || how === 'kaspi' ? { amount: st.debt, method: how } : undefined;
+  try {
+    const r = await site(link, 'POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], payment: pay });
+    issues.delete(chat);
+    await tg('editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+    return send(chat, `✅ Выдано клиенту EXPO${st.client.code}: <b>${r.issued}</b> шт.${r.left ? `, оставлено на складе: ${r.left}` : ''}` +
+      `${pay ? `\n💵 Оплата ${tenge0(pay.amount)} записана` : ''}${r.debt > 0 ? `\n💰 Долг клиента: <b>${tenge0(r.debt)}</b>` : ''}\n\nСледующий клиент: пришлите код, телефон или фото наклейки.`);
+  } catch (e) { return send(chat, `🔴 ${esc(e.message)}`); }
 }
 
 // ---------- клиенты ----------
@@ -490,6 +592,16 @@ async function handleCallback(q) {
     return help(chat, { ...link, branch: b.name });
   }
 
+  if (data.startsWith('i:')) {
+    await answer('');
+    if (data === 'i:cancel') {
+      issues.delete(chat);
+      await tg('editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+      return send(chat, 'Выдача отменена. Пришлите код следующего клиента или нажмите «📥 Приёмка».');
+    }
+    return issueFinish(q, link, data.slice(2));
+  }
+
   if (data.startsWith('r:')) {
     const p = pending.get(data.slice(2));
     if (!p || p.chat !== chat) return answer('Кнопка устарела, пришлите фото ещё раз');
@@ -530,8 +642,21 @@ async function handleMessage(msg) {
   if (text === '/branch') return link.role === 'owner' ? askBranch(chat) : send(chat, `Ваш филиал: ${esc(link.branch || '—')}. Он задаётся на сайте.`);
   if (!link.branch_id) return askBranch(chat);
 
+  if (text === '📤 Выдача' || text === '/issue') {
+    mode.set(chat, 'issue'); issues.delete(chat);
+    return send(chat, '📤 <b>Режим выдачи.</b>\nПришлите код клиента (EXPO208), его телефон или фото наклейки любого его товара. Затем сканируйте все его товары: фото наклейки или трек-код текстом.', STAFF_KB);
+  }
+  if (text === '📥 Приёмка' || text === '/receive') {
+    mode.set(chat, 'receive'); issues.delete(chat);
+    return send(chat, '📥 <b>Режим приёмки.</b> Пришлите фото накладной или <code>трек-код код-клиента</code>.', STAFF_KB);
+  }
   const photo = msg.photo?.length ? msg.photo[msg.photo.length - 1].file_id
     : msg.document && /^image\//.test(msg.document.mime_type || '') ? msg.document.file_id : null;
+  if (mode.get(chat) === 'issue') {
+    if (photo) return issuePhoto(msg, link, photo);
+    if (text && !text.startsWith('/')) return issueText(msg, link, text);
+    return issueStatus(chat, link);
+  }
   if (photo) return handlePhoto(msg, link, photo);
 
   const m = text.match(/^(\S{4,40})\s+(?:EXP[OО0]?\s*)?(\d{1,4})$/i);
