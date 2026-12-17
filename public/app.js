@@ -356,7 +356,18 @@ VIEWS.branches = async (el) => {
 
 VIEWS.imports = async (el) => {
   head('Импорт отправлений', 'Excel из Китая: в первом столбце трек-коды');
-  el.innerHTML = `<div class="card"><h3>Загрузить Excel</h3><form class="form" id="if">${branchSelect()}<label class="f">Файл .xlsx<input type="file" id="fl" accept=".xlsx" required></label><button class="btn">Загрузить</button></form><div id="im" style="margin-top:12px"></div></div><div class="card tbl" id="tb"></div>`;
+  el.innerHTML = `<div class="card"><h3>Загрузить Excel</h3><form class="form" id="if">${branchSelect()}<label class="f">Файл .xlsx<input type="file" id="fl" accept=".xlsx" required></label><button class="btn">Загрузить</button></form><div id="im" style="margin-top:12px"></div></div>
+    <div class="card"><h3>Ручной ввод (для тестирования)</h3><p class="hint" style="margin-top:0">Добавить один трек-код без Excel. Код клиента необязателен: если указать, товар сразу появится у клиента в кабинете как «В пути». Принять на склад его всё равно нужно в «Приёмке».</p>
+      <form class="form" id="mf"><label class="f">Трек-код (штрих-код)<input id="mt" required autocomplete="off" placeholder="YT1234567890"></label><label class="f">Код клиента (необязательно)<input id="mc2" autocomplete="off" placeholder="EXPO208 или 208"></label><button class="btn">Добавить</button></form><div id="mm" style="margin-top:12px"></div></div>
+    <div class="card tbl" id="tb"></div>`;
+  $('#mf').onsubmit = act(async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('POST', '/imports/manual', { track: $('#mt').value, client_code: $('#mc2').value });
+      msg($('#mm'), `Добавлен трек ${r.track}${r.client_code ? ` для клиента EXPO${r.client_code} (${r.client_name})` : ' (без клиента)'}. Статус: «В пути».`, 'ok');
+      $('#mt').value = ''; $('#mt').focus(); list();
+    } catch (err) { msg($('#mm'), err.message); }
+  });
   const list = async () => {
     const rows = await api('GET', '/imports');
     $('#tb').innerHTML = `<h3>История загрузок</h3><table><thead><tr><th>Дата</th><th>Файл</th><th>Кто</th><th>Всего</th><th>Принято</th><th>Дубли</th><th>Ошибки</th><th></th></tr></thead><tbody>${rows.map((i) => `<tr><td>${dt(i.created_at)}</td><td>${esc(i.filename)}</td><td>${esc(i.user_name)}</td><td>${i.total}</td><td>${i.ok}</td><td>${i.duplicates}</td><td>${i.errors}</td><td>${i.removable ? `<button class="btn sec" data-d="${i.id}" data-n="${i.removable}" style="min-height:36px">Удалить непринятые (${i.removable})</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">Загрузок ещё не было</td></tr>'}</tbody></table>`;
@@ -716,12 +727,69 @@ VIEWS.finance = async (el) => {
   await load();
 };
 
+// журнал операций человеческим языком: { t: что сделано, o: над чем, d: подробности }
+const ROLE_RU = { owner: 'главный администратор', branch_admin: 'администратор филиала', warehouse: 'сотрудник' };
+const PAY_RU = { cash: 'наличными', kaspi: 'через Kaspi', transfer: 'переводом', card: 'картой' };
+const STATUS_RU = { in_transit: '«В пути»', on_stock: '«На складе»', issued: '«Выдано»' };
+const FIELD_RU = { first_name: 'имя', last_name: 'фамилия', phone: 'телефон', active: 'активен' };
+const yn = (v) => (v === true ? 'да' : v === false ? 'нет' : v);
+const money = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU') + ' ₸';
+function auditText(a) {
+  const d = a.details || {};
+  const cli = (code = a.client_code ?? d.code, name = a.client_name || d.name) => (code ? `клиент EXPO${code}${name ? ' — ' + name : ''}` : name ? 'клиент ' + name : 'клиент (удалён)');
+  const usr = () => (a.target_name ? `${a.target_name}${a.target_login ? ' (логин ' + a.target_login + ')' : ''}` : d.login ? `логин ${d.login}` : 'сотрудник');
+  const trk = () => `трек ${a.entity_id}`;
+  const n = (x) => fmt(x ?? 0);
+  switch (a.action) {
+    case 'parcel.receive': return { t: 'Приёмка товара', o: trk(), d: `принят на склад для клиента EXPO${d.client_code}` };
+    case 'parcel.weigh': return { t: 'Взвешивание', o: trk(), d: `вес ${kg(d.weight_kg)}${d.mode === 'batch' ? ', общим весом с другими товарами' : ''}` };
+    case 'weighing.correct': return { t: 'Исправлен вес', o: a.weighing_client ? `взвешивание клиента EXPO${a.weighing_client}` : 'взвешивание', d: `${kg(d.old)} → ${kg(d.new)}` };
+    case 'parcel.issue': return { t: 'Выдача товара', o: trk(), d: 'выдан клиенту' };
+    case 'issue.complete': return { t: 'Выдача клиенту завершена', o: cli(), d: `выдано ${n(d.scanned)} из ${n(d.expected)}${d.override_by ? ' (неполная выдача с разрешения администратора)' : ''}` };
+    case 'parcel.correct': return { t: 'Ручное исправление товара', o: trk(), d: (d.unlink ? 'отвязан от клиента, снова «В пути»' : `статус изменён на ${STATUS_RU[d.status] || d.status}`) + (d.reason ? `. Причина: ${d.reason}` : '') };
+    case 'import.create': return { t: 'Импорт отправлений из Китая', o: d.file ? `файл «${d.file}»` : 'файл', d: `добавлено трек-кодов: ${n(d.ok)}${d.dups ? `, дублей: ${n(d.dups)}` : ''}${d.errors ? `, ошибок: ${n(d.errors)}` : ''}` };
+    case 'import.manual': return { t: 'Трек-код добавлен вручную', o: trk(), d: d.client_code ? `для клиента EXPO${d.client_code}` : 'без клиента' };
+    case 'import.delete_parcels': return { t: 'Удалены непринятые трек-коды', o: a.import_file ? `загрузка «${a.import_file}»` : 'загрузка', d: `удалено: ${n(d.deleted)}${d.protected ? `, осталось (уже приняты): ${n(d.protected)}` : ''}` };
+    case 'client.create': return { t: d.self_registered ? 'Клиент зарегистрировался сам в Telegram' : 'Создан клиент', o: cli(), d: d.manual_code ? 'личный код задан вручную' : d.self_registered ? (d.username ? '@' + d.username : '') : 'код выдан автоматически' };
+    case 'client.update': {
+      const ch = Object.entries(d).filter(([k]) => FIELD_RU[k] && d[k] && typeof d[k] === 'object').map(([k, v]) => `${FIELD_RU[k]}: ${yn(v.old) ?? '—'} → ${yn(v.new) ?? '—'}`);
+      if (d.password) ch.push('пароль кабинета сброшен'); if (d.telegram) ch.push('Telegram отвязан');
+      return { t: 'Изменены данные клиента', o: cli(), d: ch.join('; ') || 'без изменений' };
+    }
+    case 'client.delete': return { t: 'Удалён клиент', o: cli(d.code, d.name), d: [d.phone ? `тел. ${d.phone}` : '', d.returned_to_transit ? `товаров вернулось в «В пути»: ${n(d.returned_to_transit)}` : '', d.issued_unlinked ? `выданных товаров отвязано: ${n(d.issued_unlinked)}` : ''].filter(Boolean).join('; ') };
+    case 'client.import': return { t: 'Загрузка базы клиентов', o: d.file ? `файл «${d.file}»` : 'файл', d: `загружено: ${n(d.ok)}, пропущено: ${n(d.skipped)}` };
+    case 'client.telegram_link': return { t: 'Сделана ссылка для подключения Telegram', o: cli(), d: 'ссылку отправляют клиенту' };
+    case 'client.telegram_link_self': return { t: 'Клиент открыл подключение Telegram в кабинете', o: cli(), d: '' };
+    case 'client.telegram_unlink_self': return { t: 'Клиент отключил Telegram в кабинете', o: cli(), d: '' };
+    case 'client.telegram_linked': return { t: 'Клиент подключил Telegram', o: cli(), d: `${d.how === 'phone' ? 'по номеру телефона' : 'по ссылке'}${d.username ? ', @' + d.username : ''}` };
+    case 'finance.payment': return { t: 'Оплата от клиента', o: cli(), d: `${money(d.amount)} ${PAY_RU[d.method] || d.method || ''}${d.issue_id ? ' (при выдаче)' : ''}` };
+    case 'finance.payment_cancel': return { t: 'Отменена оплата', o: cli(), d: money(d.amount) };
+    case 'finance.tariff': return { t: 'Изменён тариф', o: 'цена за 1 кг', d: `${money(d.old)} → ${money(d.new)}` };
+    case 'user.create': return { t: 'Создан сотрудник', o: usr(), d: ROLE_RU[d.role] || d.role || '' };
+    case 'user.update': {
+      const ch = []; if ('active' in d) ch.push(d.active ? 'включён' : 'отключён'); if (d.password) ch.push('пароль изменён'); if (d.full_name) ch.push(`имя: ${d.full_name}`); if (d.permissions) ch.push('права изменены');
+      return { t: 'Изменён сотрудник', o: usr(), d: ch.join('; ') };
+    }
+    case 'telegram.login': return { t: 'Сотрудник вошёл в Telegram-бота', o: usr(), d: d.username ? '@' + d.username : '' };
+    case 'telegram.mailing': return { t: 'Рассылка клиентам в Telegram', o: 'клиенты', d: `отправлено: ${n(d.clients)}${d.without_tg ? `, без Telegram: ${n(d.without_tg)}` : ''}` };
+    case 'settings.update': {
+      const ch = []; if ('reminders_enabled' in d) ch.push(`напоминания ${d.reminders_enabled === '1' ? 'включены' : 'выключены'}`); if (d.reminder_days) ch.push(`напоминать через ${d.reminder_days.split(',').join(', ')} дн.`);
+      if ('report_enabled' in d) ch.push(`вечерний отчёт ${d.report_enabled === '1' ? 'включён' : 'выключен'}`); if (d.report_time) ch.push(`время отчёта ${d.report_time}`); if (d.backup_keep) ch.push(`хранить копий: ${d.backup_keep}`);
+      return { t: 'Изменены настройки', o: 'напоминания, отчёт, копии', d: ch.join('; ') };
+    }
+    case 'backup.create': return { t: d.reason === 'auto' ? 'Автоматическая резервная копия базы' : 'Резервная копия базы', o: `файл ${a.entity_id}`, d: '' };
+    case 'photo.delete': return { t: d.all ? 'Удалены все фото накладных' : 'Удалены фото накладных', o: 'фото', d: `удалено: ${n(d.deleted)}` };
+    case 'branch.create': return { t: 'Создан филиал', o: d.name || '', d: '' };
+    case 'branch.update': return { t: 'Изменён филиал', o: d.name || '', d: 'active' in d ? (d.active ? 'включён' : 'отключён') : '' };
+    default: return { t: a.action, o: [a.entity, a.entity_id].filter(Boolean).join(' '), d: Object.entries(d).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(', ') };
+  }
+}
 VIEWS.audit = async (el) => {
-  head('История операций', 'Журнал действий сотрудников');
-  el.innerHTML = `<div class="card"><input id="q" placeholder="Поиск по действию или трек-коду" style="width:100%;max-width:420px;margin-bottom:12px"><div class="tbl" id="tb"></div></div>`;
+  head('История операций', 'Кто, что и когда сделал');
+  el.innerHTML = `<div class="card"><input id="q" placeholder="Поиск: трек-код, код клиента, имя, сотрудник или слово («выдача», «оплата», «тариф»)" style="width:100%;max-width:560px;margin-bottom:12px"><div class="tbl" id="tb"></div></div>`;
   const list = async () => {
     const rows = await api('GET', '/audit?q=' + encodeURIComponent($('#q').value));
-    $('#tb').innerHTML = `<table><thead><tr><th>Время</th><th>Сотрудник</th><th>Действие</th><th>Объект</th><th>Детали</th></tr></thead><tbody>${rows.map((a) => `<tr><td>${dt(a.created_at)}</td><td>${esc(a.user_name || '—')}</td><td>${esc(a.action)}</td><td class="mono">${esc(a.entity)} ${esc(a.entity_id)}</td><td><small>${esc(JSON.stringify(a.details))}</small></td></tr>`).join('')}</tbody></table>`;
+    $('#tb').innerHTML = `<table><thead><tr><th>Время</th><th>Кто</th><th>Что сделано</th><th>С чем</th><th>Подробности</th></tr></thead><tbody>${rows.map((a) => { const x = auditText(a); return `<tr><td class="nw">${dt(a.created_at)}</td><td>${esc(a.user_name || (a.action.startsWith('client.') && !a.user_name ? 'Клиент' : 'Система'))}</td><td><b>${esc(x.t)}</b></td><td>${esc(x.o)}</td><td style="color:var(--mut)">${esc(x.d)}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); }; await list();
 };
