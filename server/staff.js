@@ -32,8 +32,12 @@ function branchOf(req, explicit) {
   if (req.user.role === OWNER) return explicit ? Number(explicit) : null;
   return req.user.branch_id;
 }
-function needBranch(req, explicit) {
-  const b = branchOf(req, explicit);
+// пока филиал один (Expo Cargo): если филиал не указан, берём первый активный
+async function defaultBranch() {
+  return (await pool.query('SELECT id FROM branches WHERE active ORDER BY id LIMIT 1')).rows[0]?.id || null;
+}
+async function needBranch(req, explicit) {
+  const b = branchOf(req, explicit) || await defaultBranch();
   if (!b) throw new HttpError(400, 'BRANCH_REQUIRED', 'Укажите филиал');
   return b;
 }
@@ -74,6 +78,7 @@ r.post('/users', roles(OWNER, BA), wrap(async (req, res) => {
   let role2 = role, branch2 = branch_id;
   if (req.user.role === BA) { role2 = WH; branch2 = req.user.branch_id; }
   if (![OWNER, BA, WH].includes(role2)) throw new HttpError(400, 'VALIDATION', 'Неверная роль');
+  if (role2 !== OWNER && !branch2) branch2 = await defaultBranch();
   if (role2 !== OWNER && !branch2) throw new HttpError(400, 'BRANCH_REQUIRED', 'Назначьте филиал');
   try {
     const { rows } = await pool.query(
@@ -150,7 +155,7 @@ r.post('/clients', wrap(async (req, res) => {
     if (!/^\d{1,4}$/.test(manualRaw) || Number(manualRaw) < 1) throw new HttpError(400, 'VALIDATION', 'Личный код: от 1 до 4 цифр (например 208 или 1435)');
     manual = Number(manualRaw);
   }
-  const b = branchOf(req, branch_id) || null;
+  const b = branchOf(req, branch_id) || await defaultBranch();
   const password = genPassword();
   const client = await tx(async (c) => {
     let code;
@@ -209,6 +214,39 @@ r.post('/clients/:id/telegram-link', roles(OWNER, BA), wrap(async (req, res) => 
   res.json({ url: `https://t.me/${bot}?start=c${token}`, bot });
 }));
 
+// удаление клиента — главный администратор и администратор филиала.
+// Взвешивания, выдачи и оплаты клиента удаляются; трек-коды остаются в базе:
+// те, что ещё лежат на складе, возвращаются в «В пути» без клиента, выданные остаются выданными.
+r.get('/clients/:id/delete-info', roles(OWNER, BA), wrap(async (req, res) => {
+  const { rows } = await pool.query(`SELECT c.code,c.first_name,c.last_name,
+      (SELECT count(*)::int FROM parcels p WHERE p.client_id=c.id) parcels,
+      (SELECT count(*)::int FROM parcels p WHERE p.client_id=c.id AND p.status='on_stock') on_stock,
+      (SELECT count(*)::int FROM payments x WHERE x.client_id=c.id) payments
+    FROM clients c WHERE c.id=$1`, [req.params.id]);
+  if (!rows[0]) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
+  res.json(rows[0]);
+}));
+r.delete('/clients/:id', roles(OWNER, BA), wrap(async (req, res) => {
+  const id = Number(req.params.id) || 0;
+  const out = await tx(async (c) => {
+    const cl = (await c.query('SELECT * FROM clients WHERE id=$1 FOR UPDATE', [id])).rows[0];
+    if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
+    const stock = await c.query(`UPDATE parcels SET client_id=NULL,status='in_transit',received_at=NULL,received_by=NULL,weighing_id=NULL,issue_id=NULL,
+        issued_at=NULL,issued_by=NULL,tg_notified_at=NULL,reminded_days=0 WHERE client_id=$1 AND status<>'issued' RETURNING track`, [id]);
+    const issued = await c.query('UPDATE parcels SET client_id=NULL,weighing_id=NULL,issue_id=NULL WHERE client_id=$1 RETURNING track', [id]);
+    await c.query('DELETE FROM payments WHERE client_id=$1', [id]);
+    await c.query('DELETE FROM weighing_history WHERE weighing_id IN (SELECT id FROM weighings WHERE client_id=$1)', [id]);
+    await c.query('DELETE FROM weighings WHERE client_id=$1', [id]);
+    await c.query('DELETE FROM issues WHERE client_id=$1', [id]);
+    await c.query('DELETE FROM telegram_outbox WHERE client_id=$1', [id]);
+    await c.query('DELETE FROM clients WHERE id=$1', [id]);
+    const info = { code: cl.code, name: `${cl.first_name} ${cl.last_name}`.trim(), phone: cl.phone, returned_to_transit: stock.rows.length, issued_unlinked: issued.rows.length };
+    await audit(c, req.user.id, 'client.delete', 'client', id, info);
+    return info;
+  });
+  res.json({ ok: true, ...out });
+}));
+
 // ---------- загрузка базы клиентов (боевой старт) ----------
 // Столбцы: Код | Имя | Фамилия | Телефон. Можно «ФИО» одним столбцом. Заголовки ищем по названию, без заголовков — по порядку.
 const HEAD = {
@@ -254,7 +292,7 @@ const fmtPhone = (s) => { const d = normPhone(s); return d.length === 11 ? d : S
 r.post('/clients/import', roles(OWNER), upload.single('file'), wrap(async (req, res) => {
   if (!req.file) throw new HttpError(400, 'VALIDATION', 'Прикрепите файл');
   const dry = req.body.dry === '1';
-  const branch = branchOf(req, req.body.branch_id) || null;
+  const branch = branchOf(req, req.body.branch_id) || await defaultBranch();
   const table = (await readTable(req.file)).map((r2) => r2.map((x) => String(x ?? '').trim())).filter((r2) => r2.some(Boolean));
   if (!table.length) throw new HttpError(400, 'VALIDATION', 'Файл пустой');
   // где какие столбцы
@@ -315,7 +353,7 @@ r.get('/clients-import-template.xlsx', roles(OWNER), wrap(async (req, res) => {
 // ---------- импорт ----------
 r.post('/imports', roles(OWNER, BA), upload.single('file'), wrap(async (req, res) => {
   if (!req.file) throw new HttpError(400, 'VALIDATION', 'Прикрепите Excel-файл');
-  const branch = needBranch(req, req.body.branch_id);
+  const branch = await needBranch(req, req.body.branch_id);
   const wb = new ExcelJS.Workbook();
   try { await wb.xlsx.load(req.file.buffer); } catch { throw new HttpError(400, 'BAD_FILE', 'Не удалось прочитать файл. Нужен формат .xlsx'); }
   const seen = new Set(), valid = [], errorRows = [];
@@ -415,7 +453,7 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
   const track = normTrack(req.body.track);
   // принимаем и «208», и «EXPO208» / «EXP0208» (как напечатано на упаковке)
   const code = Number(String(req.body.client_code ?? '').trim().toUpperCase().replace(/^EXP[OО0]?\s*/, ''));
-  const branch = needBranch(req, req.body.branch_id);
+  const branch = await needBranch(req, req.body.branch_id);
   if (!track) throw new HttpError(400, 'VALIDATION', 'Введите трек-код');
   const out = await tx(async (c) => {
     const p = (await c.query('SELECT * FROM parcels WHERE track=$1 FOR UPDATE', [track])).rows[0];

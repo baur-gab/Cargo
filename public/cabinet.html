@@ -9,19 +9,34 @@ const dd=(d)=>d?new Date(d).toLocaleDateString('ru-RU'):'—';
 const ST={in_transit:['В пути','in'],on_stock:['На складе','wr'],issued:['Выдано','ok']};
 let tok=localStorage.getItem('ctok'),tab='parcels';
 const api=async(p,b)=>{const r=await fetch('/api/client'+p,{method:b?'POST':'GET',headers:{'Content-Type':'application/json',...(tok?{Authorization:'Bearer '+tok}:{})},body:b?JSON.stringify(b):undefined});const j=await r.json();if(r.status===401&&tok){tok=null;localStorage.removeItem('ctok');}if(!r.ok)throw new Error(j.message||'Ошибка');return j};
+// Telegram: одноразовая ссылка на бота, клиент нажимает «Старт» — и уведомления подключены
+const tgBox=(me)=>`<div class="card"><h3 style="margin:0 0 8px">Telegram</h3>${me.telegram
+ ?`<div class="msg ok">Подключён${me.telegram_username?': <b>@'+esc(me.telegram_username)+'</b>':''}${me.telegram_linked_at?' · с '+dd(me.telegram_linked_at):''}. Сообщения о прибытии товаров приходят в Telegram.</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sec" data-tg="1">Подключить другой аккаунт</button><button class="btn sec" id="tgoff">Отключить</button></div>`
+ :`<p style="margin:0 0 10px;color:var(--mut)">Подключите Telegram, и мы сообщим, когда ваш товар придёт на склад.</p><button class="btn" data-tg="1">Подключить Telegram</button>`}<div id="tgm" style="margin-top:10px"></div></div>`;
+async function connectTg(){
+ const w=window.open('','_blank'); // открываем окно сразу по нажатию, иначе браузер его заблокирует
+ if(tab!=='profile'){tab='profile';await main()}
+ try{const r=await api('/telegram-link',{});
+  if(w){w.location=r.url}else{location.href=r.url}
+  if($('#tgm'))$('#tgm').innerHTML=`<div class="msg ok">Откроется бот <b>@${esc(r.bot)}</b>. Нажмите в нём <b>«Старт»</b> — и Telegram подключится. Если бот не открылся: <a href="${esc(r.url)}" target="_blank" rel="noopener">открыть ссылку</a>.<br><button class="btn sec" style="margin-top:8px" onclick="main()">Я нажал «Старт» — обновить</button></div>`;
+ }catch(x){if(w)w.close();if($('#tgm'))$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`;else alert(x.message)}
+}
 async function main(){
  if(!tok){$('#app').innerHTML=`<div class="login"><form class="card" id="f"><div class="brand" style="color:var(--navy);padding:0"><img src="/icon.svg" alt="">EXPO CARGO AST</div><h2 style="margin:0">Личный кабинет</h2><label class="f">Личный код или телефон<input id="l" required autofocus></label><label class="f">Пароль<input id="p" type="password" required></label><div id="e"></div><button class="btn">Войти</button></form></div>`;
   $('#f').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/auth/login',{login:$('#l').value,password:$('#p').value});tok=r.token;localStorage.setItem('ctok',tok);main()}catch(x){$('#e').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};return}
  try{
   const [me,parcels,arr]=await Promise.all([api('/me'),api('/parcels'),api('/arrivals')]);
-  const body=tab==='parcels'?`<div class="list">${parcels.map(p=>`<div class="li"><span class="mono" style="flex:1">${esc(p.track)}</span><span class="tag ${ST[p.status][1]}">${p.status==='on_stock'&&p.branch?'На складе '+esc(p.branch):ST[p.status][0]}</span><small style="color:var(--mut);width:100%">Отправлен ${dd(p.shipped_at)} · Поступил ${dd(p.received_at)}</small></div>`).join('')||'<div class="empty">Товаров пока нет</div>'}</div>`
+  const body=tab==='parcels'?`<div class="list">${parcels.map(p=>`<div class="li"><span class="mono" style="flex:1">${esc(p.track)}</span><span class="tag ${ST[p.status][1]}">${ST[p.status][0]}</span><small style="color:var(--mut);width:100%">Отправлен ${dd(p.shipped_at)} · Поступил ${dd(p.received_at)}</small></div>`).join('')||'<div class="empty">Товаров пока нет</div>'}</div>`
   :tab==='arrivals'?`<div class="list">${arr.map(a=>`<div class="li" style="flex-direction:column;align-items:flex-start"><b>${dd(a.day)} · ${a.items} тов.</b><small class="mono" style="color:var(--mut)">${a.tracks.map(esc).join(', ')}</small></div>`).join('')||'<div class="empty">Поступлений пока нет</div>'}</div>`
-  :`<div class="list"><div class="li">Имя: <b>${esc(me.first_name)} ${esc(me.last_name)}</b></div><div class="li">Телефон: <b>${esc(me.phone)}</b></div><div class="li">Личный код: <b>${me.code}</b></div><div class="li">Telegram: <b>${me.telegram?'подключён':'не подключён'}</b></div></div>`;
+  :`<div class="list"><div class="li">Имя: <b>${esc(me.first_name)} ${esc(me.last_name)}</b></div><div class="li">Телефон: <b>${esc(me.phone)}</b></div><div class="li">Личный код: <b>${me.code}</b></div></div>${tgBox(me)}`;
   $('#app').innerHTML=`<div class="wrap"><div class="hero"><div>Ваш личный код</div><div class="big">${me.code}</div><div>${esc(me.first_name)} ${esc(me.last_name)}</div></div>
   <div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="kpi"><div class="l">В пути</div><div class="big">${me.in_transit}</div></div><div class="kpi"><div class="l">На складе</div><div class="big">${me.on_stock}</div></div><div class="kpi"><div class="l">Выдано</div><div class="big">${me.issued}</div></div></div>
+  ${me.telegram||tab==='profile'?'':`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:200px">🔔 Подключите Telegram — пришлём сообщение, когда товар придёт на склад</span><button class="btn" data-tg="1">Подключить Telegram</button></div>`}
   <div class="tabs seg" style="display:flex">${[['parcels','Мои товары'],['arrivals','Поступления'],['profile','Профиль']].map(([k,n])=>`<button data-t="${k}" class="${tab===k?'on':''}">${n}</button>`).join('')}</div>${body}
   <button class="btn sec" id="o">Выйти</button></div>`;
-  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;main()});$('#o').onclick=()=>{tok=null;localStorage.removeItem('ctok');main()};
+  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;main()});
+  document.querySelectorAll('[data-tg]').forEach(b=>b.onclick=connectTg);
+  if($('#tgoff'))$('#tgoff').onclick=async()=>{if(!confirm('Отключить Telegram? Уведомления о товарах перестанут приходить.'))return;try{await api('/telegram-unlink',{});main()}catch(x){$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};$('#o').onclick=()=>{tok=null;localStorage.removeItem('ctok');main()};
  }catch(e){tok=null;localStorage.removeItem('ctok');main()}
 }
 main();if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});

@@ -6,7 +6,7 @@ const dt = (d) => (d ? new Date(d).toLocaleString('ru-RU', { day: '2-digit', mon
 const dd = (d) => (d ? new Date(d).toLocaleDateString('ru-RU') : '—');
 const kg = (n) => Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 3 }) + ' кг';
 const ST = { in_transit: ['В пути', 'in'], on_stock: ['На складе', 'wr'], issued: ['Выдано', 'ok'] };
-const stTag = (s, branch) => `<span class="tag ${ST[s][1]}">${s === 'on_stock' && branch ? 'На складе ' + esc(branch) : ST[s][0]}</span>`;
+const stTag = (s) => `<span class="tag ${ST[s][1]}">${ST[s][0]}</span>`;
 
 const S = { token: localStorage.getItem('tok'), user: JSON.parse(localStorage.getItem('usr') || 'null'), branches: [], days: 30 };
 
@@ -40,12 +40,10 @@ const NAV = [
   ['', 'Обзор', 'home', ['owner', 'branch_admin', 'warehouse']],
   ['clients', 'Клиенты', 'users', ['owner', 'branch_admin', 'warehouse']],
   ['staff', 'Сотрудники', 'users', ['owner', 'branch_admin']],
-  ['branches', 'Филиалы', 'pin', ['owner', 'branch_admin']],
   ['imports', 'Импорт отправлений', 'up', ['owner', 'branch_admin']],
   ['receive', 'Приёмка', 'box', ['owner', 'branch_admin', 'warehouse']],
   ['parcels', 'Все трек-коды', 'search', ['owner', 'branch_admin', 'warehouse']],
   ['weighing', 'Взвешивание', 'scale', ['owner', 'branch_admin', 'warehouse']],
-  ['stock', 'Склад', 'store', ['owner', 'branch_admin', 'warehouse']],
   ['issue', 'Выдача товаров', 'check', ['owner', 'branch_admin', 'warehouse']],
   ['audit', 'История операций', 'hist', ['owner', 'branch_admin']],
   ['-'],
@@ -64,17 +62,34 @@ function render() {
   app.innerHTML = `<div class="layout">
     <aside class="side" id="side"><div class="brand"><img src="/icon.svg" alt="">EXPO<br>CARGO AST</div>
       <nav class="nav" aria-label="Разделы">${items.map((n) => n[0] === '-' ? '<hr>' : `<a href="#/${n[0]}" class="${cur === n[0] ? 'on' : ''}">${ico(n[2])}${n[1]}</a>`).join('')}</nav>
-      <div class="sidefoot"><b>Техподдержка</b><br><a href="tel:+77756879197" style="color:inherit">8 775 687 91 97</a></div></aside>
+      <div class="sidefoot"><b>Техподдержка</b><br><a href="tel:+77756879197" style="color:inherit">8 775 687 91 97</a><button class="btn" id="sup" type="button" style="width:100%;margin-top:8px;min-height:38px">Обратиться</button></div></aside>
     <div class="main"><header class="top"><button class="menu-btn" id="menu" aria-label="Меню">☰</button><div><h1 id="h1"></h1><div class="sub" id="sub"></div></div><div class="sp"></div>
       <div id="topctl" class="row"></div>
-      <div class="chip user"><span class="avatar">${esc(S.user.name[0])}</span><span><b>${esc(S.user.name)}</b><br><small style="color:var(--mut)">${{ owner: 'Главный администратор', branch_admin: 'Администратор филиала', warehouse: 'Сотрудник склада' }[S.user.role]}</small></span>
+      <div class="chip user"><span class="avatar">${esc(S.user.name[0])}</span><span><b>${esc(S.user.name)}</b><br><small style="color:var(--mut)">${{ owner: 'Главный администратор', branch_admin: 'Администратор филиала', warehouse: 'Сотрудник' }[S.user.role]}</small></span>
       <button class="btn sec" id="out" style="min-height:36px;padding:0 10px">Выйти</button></div></header>
       <main class="content" id="view"></main></div></div>`;
   $('#menu').onclick = () => $('#side').classList.toggle('open');
   $('#side').onclick = (e) => { if (e.target.closest('a') || e.target === $('#side')) $('#side').classList.remove('open'); };
   $('#out').onclick = logout;
+  $('#sup').onclick = supportDialog;
   const v = VIEWS[cur] || VIEWS[''];
   Promise.resolve(v($('#view'))).catch((e) => { $('#view').innerHTML = `<div class="msg er">${esc(e.message)}</div>`; });
+}
+// техподдержка: «Обратиться» → баг или доработка
+function supportDialog() {
+  let dlg = $('#sdlg'); if (dlg) dlg.remove();
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="sdlg" class="dlg"><div class="list" id="sb">
+    <div class="row" style="justify-content:space-between"><h3 style="margin:0">Техподдержка</h3><button class="btn sec" type="button" id="sx" style="min-height:36px" aria-label="Закрыть">✕</button></div>
+    <div id="sc" class="list"><button class="btn" type="button" data-s="bug" style="min-height:52px">🐞 Вы обнаружили баг?</button><button class="btn sec" type="button" data-s="dev" style="min-height:52px">🛠 Вы хотите доработку?</button></div></div></dialog>`);
+  dlg = $('#sdlg');
+  const ans = { bug: 'Обратитесь сами знаете к кому 😉', dev: 'Обратитесь сами знаете к кому с вискарём 🥃)' };
+  dlg.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => {
+    $('#sc').innerHTML = `<div class="msg ok" style="font-size:18px;text-align:center;padding:22px">${ans[b.dataset.s]}</div><button class="btn sec" type="button" id="sok">Понятно</button>`;
+    $('#sok').onclick = () => dlg.close();
+  }));
+  $('#sx').onclick = () => dlg.close();
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.showModal();
 }
 const head = (t, s = '') => { $('#h1').textContent = t; $('#sub').textContent = s; document.title = t + ' · EXPO CARGO AST'; };
 window.addEventListener('hashchange', render);
@@ -95,8 +110,9 @@ function loginView(app) {
   });
 }
 async function loadBranches() { S.branches = await api('GET', '/branches'); }
+// филиал пока один (Expo Cargo): выбор филиала нигде не показываем, сервер подставит его сам
 const branchSelect = (id = 'br', all = false) => {
-  if (S.user.role !== 'owner') return '';
+  if (S.user.role !== 'owner' || S.branches.filter((b) => b.active).length <= 1) return '';
   return `<label class="f">Филиал<select id="${id}">${all ? '<option value="">Все филиалы</option>' : ''}${S.branches.filter((b) => b.active).map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>`;
 };
 const brVal = (id = 'br') => ($('#' + id) ? $('#' + id).value : '');
@@ -156,7 +172,7 @@ const opText = (a) => { const d = a.details || {}; return { 'import.create': `З
 const VIEWS = {};
 
 VIEWS[''] = async (el) => {
-  head('Обзор', 'Панель управления сетью EXPO CARGO AST');
+  head('Обзор', 'Панель управления EXPO CARGO AST');
   const load = async () => {
     const b = brVal('fbr');
     const o = await api('GET', `/stats/overview?days=${S.days}${b ? '&branch_id=' + b : ''}`);
@@ -164,7 +180,7 @@ VIEWS[''] = async (el) => {
     <div class="cards">
       <div class="stat s1"><div class="t"><span class="ico" style="background:#2f6bff">${ico('users').replace('<svg', '<svg width="20" height="20" stroke="#fff" fill="none" stroke-width="2"')}</span>Клиенты</div><div class="n">${fmt(o.clients)}</div><div class="d">${dl(o.deltas.clients)}</div>${spark('#2f6bff')}</div>
       <div class="stat s2"><div class="t"><span class="ico" style="background:#12a37a">${ico('box').replace('<svg', '<svg width="20" height="20" stroke="#fff" fill="none" stroke-width="2"')}</span>Товары в пути</div><div class="n">${fmt(o.in_transit)}</div><div class="d">${dl(o.deltas.in_transit)}</div>${spark('#12a37a')}</div>
-      <div class="stat s3"><div class="t"><span class="ico" style="background:#7a5af8">${ico('store').replace('<svg', '<svg width="20" height="20" stroke="#fff" fill="none" stroke-width="2"')}</span>На складах</div><div class="n">${fmt(o.on_stock)}</div><div class="d">${dl(o.deltas.on_stock)}</div>${spark('#7a5af8')}</div>
+      <div class="stat s3"><div class="t"><span class="ico" style="background:#7a5af8">${ico('store').replace('<svg', '<svg width="20" height="20" stroke="#fff" fill="none" stroke-width="2"')}</span>На складе</div><div class="n">${fmt(o.on_stock)}</div><div class="d">${dl(o.deltas.on_stock)}</div>${spark('#7a5af8')}</div>
       <div class="stat s4"><div class="t"><span class="ico" style="background:#12a37a">${ico('check').replace('<svg', '<svg width="20" height="20" stroke="#fff" fill="none" stroke-width="2"')}</span>Выдано</div><div class="n">${fmt(o.issued)}</div><div class="d">${dl(o.deltas.issued)}</div>${spark('#12a37a')}</div>
     </div>
     <div class="grid2">
@@ -174,7 +190,7 @@ VIEWS[''] = async (el) => {
       <div class="card"><h3>Статусы отправлений</h3>${donut(o)}</div>
     </div>
     <div class="card"><h3>Последние операции</h3><div class="list">${o.recent.map((a) => `<div class="li"><div style="flex:1"><b>${OP[a.action]}</b><br><small style="color:var(--mut)">${esc(opText(a))}</small></div><small style="color:var(--mut);text-align:right">${dt(a.created_at)}<br>${esc(a.user_name || '')}</small></div>`).join('') || '<div class="empty">Операций пока нет</div>'}</div></div>
-    <div class="foot"><div><span>Последний код клиента</span><b>${o.last_code}</b></div><div><span>Следующий код</span><b style="color:var(--blue)">${o.next_code}</b></div><div><span>Всего трек-кодов в сети</span><b>${fmt(o.total)}</b></div></div>`;
+    <div class="foot"><div><span>Последний код клиента</span><b>${o.last_code}</b></div><div><span>Следующий код</span><b style="color:var(--blue)">${o.next_code}</b></div><div><span>Всего трек-кодов</span><b>${fmt(o.total)}</b></div></div>`;
     document.querySelectorAll('[data-d]').forEach((b2) => (b2.onclick = () => { S.days = +b2.dataset.d; load(); }));
   };
   $('#topctl').innerHTML = branchSelect('fbr', true);
@@ -193,7 +209,7 @@ async function editClient(c, onDone) {
     <div class="form" style="grid-template-columns:1fr 1fr"><label class="f">Имя<input id="ef" value="${esc(c.first_name)}" required></label><label class="f">Фамилия<input id="el" value="${esc(c.last_name)}"></label></div>
     <label class="f">Телефон<input id="ep" type="tel" value="${esc(c.phone)}" required></label>
     <label class="row" style="gap:8px"><input type="checkbox" id="ea" ${c.active ? 'checked' : ''} style="width:20px;height:20px;min-height:auto"> Клиент активен (отключённому нельзя принять товар)</label>
-    <div class="row"><button class="btn" id="es">Сохранить</button><button class="btn sec" id="erp" type="button">Сбросить пароль кабинета</button></div>
+    <div class="row"><button class="btn" id="es">Сохранить</button><button class="btn sec" id="erp" type="button">Сбросить пароль кабинета</button><button class="btn dng" id="edel" type="button">Удалить клиента</button></div>
     <div id="em"></div>
     <hr style="border:0;border-top:1px solid #e3e8f2;width:100%">
     <h3 style="margin:0">Telegram</h3>
@@ -234,6 +250,16 @@ async function editClient(c, onDone) {
     if (!confirm('Сделать новый пароль для личного кабинета клиента? Старый перестанет работать.')) return;
     const r = await api('PATCH', '/clients/' + c.id, { reset_password: true });
     $('#em').innerHTML = `<div class="msg ok">Новый пароль кабинета (показывается один раз): <b class="mono">${esc(r.password)}</b></div>`;
+  });
+  $('#edel').onclick = act(async () => {
+    try {
+      const i = await api('GET', `/clients/${c.id}/delete-info`);
+      const extra = [i.on_stock ? `• товаров на складе: ${i.on_stock} — вернутся в «В пути» без клиента` : '', i.parcels - i.on_stock > 0 ? `• выданные товары останутся в базе без клиента` : '', i.payments ? `• оплаты (${i.payments}), взвешивания и история выдач клиента будут удалены` : '• взвешивания и история выдач клиента будут удалены'].filter(Boolean).join('\n');
+      if (!confirm(`Удалить клиента EXPO${i.code} (${i.first_name} ${i.last_name})?\n\n${extra}\n\nОтменить удаление будет нельзя.`)) return;
+      if (prompt(`Для подтверждения введите код клиента: ${i.code}`) !== String(i.code)) { msg($('#em'), 'Код не совпал — клиент не удалён'); return; }
+      await api('DELETE', '/clients/' + c.id);
+      dlg.close(); onDone();
+    } catch (err) { msg($('#em'), err.message); }
   });
   dlg.addEventListener('close', () => dlg.remove());
   dlg.showModal();
@@ -294,13 +320,13 @@ VIEWS.clients = async (el) => {
 };
 
 VIEWS.staff = async (el) => {
-  head('Сотрудники', 'Три уровня доступа: главный администратор, администратор филиала, сотрудник склада');
-  const roleOpts = S.user.role === 'owner' ? '<option value="warehouse">Сотрудник склада</option><option value="branch_admin">Администратор филиала</option><option value="owner">Главный администратор</option>' : '<option value="warehouse">Сотрудник склада</option>';
+  head('Сотрудники', 'Три уровня доступа: главный администратор, администратор филиала, сотрудник');
+  const roleOpts = S.user.role === 'owner' ? '<option value="warehouse">Сотрудник</option><option value="branch_admin">Администратор филиала</option><option value="owner">Главный администратор</option>' : '<option value="warehouse">Сотрудник</option>';
   el.innerHTML = `<div class="card"><h3>Добавить сотрудника</h3><form class="form" id="sf"><label class="f">Имя<input id="sn" required></label><label class="f">Логин<input id="sl" required></label><label class="f">Пароль<input id="sp" type="password" required minlength="6"></label>
     <label class="f">Роль<select id="sr">${roleOpts}</select></label>${branchSelect('sb')}<button class="btn">Добавить</button></form><div id="sm" style="margin-top:12px"></div></div><div class="card tbl" id="tb"></div>`;
   const list = async () => {
     const rows = await api('GET', '/users');
-    $('#tb').innerHTML = `<table><thead><tr><th>Имя</th><th>Логин</th><th>Роль</th><th>Филиал</th><th>Статус</th>${S.user.role === 'owner' ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((u) => `<tr><td>${esc(u.full_name)}</td><td>${esc(u.login)}</td><td>${{ owner: 'Главный админ', branch_admin: 'Админ филиала', warehouse: 'Склад' }[u.role]}</td><td>${esc(u.branch || '—')}</td><td>${u.active ? '<span class="tag ok">активен</span>' : '<span class="tag er">отключён</span>'}</td>${S.user.role === 'owner' ? `<td><button class="btn sec" data-t="${u.id}" data-a="${u.active}" style="min-height:36px">${u.active ? 'Отключить' : 'Включить'}</button></td>` : ''}</tr>`).join('')}</tbody></table>`;
+    $('#tb').innerHTML = `<table><thead><tr><th>Имя</th><th>Логин</th><th>Роль</th><th>Статус</th>${S.user.role === 'owner' ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((u) => `<tr><td>${esc(u.full_name)}</td><td>${esc(u.login)}</td><td>${{ owner: 'Главный админ', branch_admin: 'Админ филиала', warehouse: 'Сотрудник' }[u.role]}</td><td>${u.active ? '<span class="tag ok">активен</span>' : '<span class="tag er">отключён</span>'}</td>${S.user.role === 'owner' ? `<td><button class="btn sec" data-t="${u.id}" data-a="${u.active}" style="min-height:36px">${u.active ? 'Отключить' : 'Включить'}</button></td>` : ''}</tr>`).join('')}</tbody></table>`;
     document.querySelectorAll('[data-t]').forEach((b) => (b.onclick = act(async () => { await api('PATCH', '/users/' + b.dataset.t, { active: b.dataset.a !== 'true' }); list(); })));
   };
   $('#sf').onsubmit = act(async (e) => {
@@ -331,7 +357,7 @@ VIEWS.imports = async (el) => {
   el.innerHTML = `<div class="card"><h3>Загрузить Excel</h3><form class="form" id="if">${branchSelect()}<label class="f">Файл .xlsx<input type="file" id="fl" accept=".xlsx" required></label><button class="btn">Загрузить</button></form><div id="im" style="margin-top:12px"></div></div><div class="card tbl" id="tb"></div>`;
   const list = async () => {
     const rows = await api('GET', '/imports');
-    $('#tb').innerHTML = `<h3>История загрузок</h3><table><thead><tr><th>Дата</th><th>Файл</th><th>Филиал</th><th>Кто</th><th>Всего</th><th>Принято</th><th>Дубли</th><th>Ошибки</th><th></th></tr></thead><tbody>${rows.map((i) => `<tr><td>${dt(i.created_at)}</td><td>${esc(i.filename)}</td><td>${esc(i.branch)}</td><td>${esc(i.user_name)}</td><td>${i.total}</td><td>${i.ok}</td><td>${i.duplicates}</td><td>${i.errors}</td><td>${i.removable ? `<button class="btn sec" data-d="${i.id}" data-n="${i.removable}" style="min-height:36px">Удалить непринятые (${i.removable})</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">Загрузок ещё не было</td></tr>'}</tbody></table>`;
+    $('#tb').innerHTML = `<h3>История загрузок</h3><table><thead><tr><th>Дата</th><th>Файл</th><th>Кто</th><th>Всего</th><th>Принято</th><th>Дубли</th><th>Ошибки</th><th></th></tr></thead><tbody>${rows.map((i) => `<tr><td>${dt(i.created_at)}</td><td>${esc(i.filename)}</td><td>${esc(i.user_name)}</td><td>${i.total}</td><td>${i.ok}</td><td>${i.duplicates}</td><td>${i.errors}</td><td>${i.removable ? `<button class="btn sec" data-d="${i.id}" data-n="${i.removable}" style="min-height:36px">Удалить непринятые (${i.removable})</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">Загрузок ещё не было</td></tr>'}</tbody></table>`;
     document.querySelectorAll('[data-d]').forEach((b) => (b.onclick = act(async () => {
       if (!confirm(`Удалить ${b.dataset.n} непринятых трек-кодов из этой загрузки? Принятые на склад товары останутся.`)) return;
       const r = await api('DELETE', `/imports/${b.dataset.d}/parcels`); alert(`Удалено: ${r.deleted}. Сохранено принятых: ${r.protected}`); list();
@@ -478,16 +504,6 @@ VIEWS.parcels = async (el) => {
     })));
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); }; $('#st').onchange = list; await list();
-};
-
-VIEWS.stock = async (el) => {
-  head('Склад', 'Товары, принятые и ожидающие выдачи');
-  el.innerHTML = `<div class="card">${S.user.role === 'owner' ? `<div class="row" style="margin-bottom:12px">${branchSelect('fb', true)}</div>` : ''}<div class="tbl" id="tb"></div></div>`;
-  const list = async () => {
-    const rows = await api('GET', `/parcels?status=on_stock&limit=200${brVal('fb') ? '&branch_id=' + brVal('fb') : ''}`);
-    $('#tb').innerHTML = `<table><thead><tr><th>Трек-код</th><th>Клиент</th><th>Склад</th><th>Принят</th><th>Вес</th></tr></thead><tbody>${rows.map((p) => `<tr><td class="mono">${esc(p.track)}</td><td>${p.client_code}</td><td>${esc(p.branch)}</td><td>${dt(p.received_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '<span class="tag wr">не взвешен</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Склад пуст</td></tr>'}</tbody></table>`;
-  };
-  if ($('#fb')) $('#fb').onchange = list; await list();
 };
 
 const tg = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU') + ' ₸';
@@ -663,9 +679,9 @@ VIEWS.telegram = async (el) => {
       <div class="card"><h3>Напоминания клиентам</h3><p class="hint">Если товар лежит на складе долго, бот сам напомнит клиенту и напишет, сколько к оплате. Одно сообщение на каждый срок, только днём (10:00–20:00).</p>
         <div class="list">${sw('re', s.reminders_enabled)}<label class="f">Напоминать, когда товар лежит (дней)<input id="rd" value="${esc(s.reminder_days.split(',').join(', '))}" placeholder="3, 7, 14"></label>
         <button class="btn" id="rs">Сохранить</button><div id="rm"></div></div></div>
-      <div class="card"><h3>Вечерний отчёт владельцу</h3><p class="hint">Каждый день в это время бот пришлёт главному администратору итоги дня: сколько принято и выдано, сколько денег получено и долги.</p>
+      <div class="card"><h3>Вечерний отчёт администратору филиала</h3><p class="hint">Каждый день в это время бот пришлёт администратору филиала итоги дня: сколько принято и выдано, сколько денег получено и долги.</p>
         <div class="list">${sw('pe', s.report_enabled)}<label class="f">Время<input id="pt" type="time" value="${esc(s.report_time)}"></label>
-        <div class="msg ${s.owners.length ? 'ok' : 'wr'}">${s.owners.length ? `Получат: ${s.owners.map((o) => esc(o.full_name)).join(', ')}` : `Главный администратор ещё не вошёл в бота. Откройте ${link ? `<a href="${link}" target="_blank" rel="noopener">@${esc(s.bot)}</a>` : 'бота'}, нажмите «Старт» → «Я сотрудник» и введите логин и пароль сайта.`}</div>
+        <div class="msg ${s.owners.length ? 'ok' : 'wr'}">${s.owners.length ? `Получат: ${s.owners.map((o) => esc(o.full_name)).join(', ')}` : `Администратор филиала ещё не вошёл в бота. Откройте ${link ? `<a href="${link}" target="_blank" rel="noopener">@${esc(s.bot)}</a>` : 'бота'}, нажмите «Старт» → «Я сотрудник» и введите логин и пароль сайта.`}</div>
         ${s.report_last ? `<small style="color:var(--mut)">Последний отчёт: ${dshort(s.report_last)}</small>` : ''}
         <div class="row"><button class="btn" id="ps">Сохранить</button><button class="btn sec" id="pn" ${s.owners.length ? '' : 'disabled'}>Прислать отчёт сейчас</button></div><div id="pm"></div></div></div>
     </div>
@@ -777,7 +793,7 @@ VIEWS.reports = async (el) => {
     const topRows = d.top[R.top], topMax = Math.max(1, ...topRows.map((c) => (R.top === 'kg' ? c.kg : c.parcels)));
     const cmpTxt = `Сравнение с ${dshort(per.prevFrom)} — ${dshort(per.prevTo)}`;
     $('#rep').innerHTML = `
-    <div class="sub" style="color:var(--mut);margin:-4px 0 0">${dshort(per.from)} — ${dshort(per.to)} · ${per.days} дн. · ${esc(d.branch || 'все филиалы')} · <span title="${cmpTxt}">${cmpTxt}</span></div>
+    <div class="sub" style="color:var(--mut);margin:-4px 0 0">${dshort(per.from)} — ${dshort(per.to)} · ${per.days} дн. · <span title="${cmpTxt}">${cmpTxt}</span></div>
     <div class="cards c6">
       ${tile('s1', C_IN, 'box', 'Принято', fmt(k.received), delta(x.received))}
       ${tile('s2', C_OUT, 'check', 'Выдано', fmt(k.issued), delta(x.issued))}
@@ -806,17 +822,15 @@ VIEWS.reports = async (el) => {
         <label class="row" style="gap:6px;font-size:13px;color:var(--mut)">Долго — это больше<select id="stale" style="min-height:36px">${[3, 7, 14, 30].map((n) => `<option value="${n}" ${n === d.stale ? 'selected' : ''}>${n} дн.</option>`).join('')}</select></label></div>
         <p class="hint">Кому стоит позвонить: у кого товар лежит дольше всех (не зависит от периода)${d.waiting.length > 10 ? '. Полный список (до 20 клиентов) в Excel' : ''}</p>
         <div class="tbl"><table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>Товаров</th><th>Лежит</th></tr></thead><tbody>
-        ${d.waiting.slice(0, 10).map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${cname(c)}${S.user.role === 'owner' && !d.branch && c.branch ? `<br><small style="color:var(--mut)">${esc(c.branch)}</small>` : ''}</td><td>${esc(c.phone)}</td><td class="nw">${fmt(c.parcels)}${c.stale ? `<br><span class="tag er">${c.stale} долго</span>` : ''}</td><td class="nw"><b>${days1(c.oldest_days)}</b></td></tr>`).join('') || '<tr><td colspan="5" class="empty">На складе пусто</td></tr>'}</tbody></table></div></div>
+        ${d.waiting.slice(0, 10).map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${cname(c)}</td><td>${esc(c.phone)}</td><td class="nw">${fmt(c.parcels)}${c.stale ? `<br><span class="tag er">${c.stale} долго</span>` : ''}</td><td class="nw"><b>${days1(c.oldest_days)}</b></td></tr>`).join('') || '<tr><td colspan="5" class="empty">На складе пусто</td></tr>'}</tbody></table></div></div>
     </div>
     <div class="grid2b">
       <div class="card"><h3>Когда больше всего приёмки</h3><p class="hint">По дням недели и часам за период: помогает планировать смены</p>${heatmap(d.heat)}</div>
       <div class="card"><h3>Сколько лежит товар на складе сейчас</h3><p class="hint">Все товары на складе по сроку хранения</p>${colChart(d.stock_age, '#7a5af8', 'товаров')}</div>
     </div>
-    <div class="grid2b">
+    <div>
       <div class="card"><h3>Сотрудники за период</h3><div class="tbl"><table><thead><tr><th>Сотрудник</th><th>Принял</th><th>Взвешиваний</th><th>Взвесил</th><th>Выдал</th></tr></thead><tbody>
-        ${d.staff.map((u) => `<tr><td><b>${esc(u.full_name)}</b>${u.branch ? `<br><small style="color:var(--mut)">${esc(u.branch)}</small>` : ''}</td><td>${fmt(u.received)}</td><td>${fmt(u.weighings)}</td><td>${kgs(u.kg)}</td><td>${fmt(u.issued)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">За период операций не было</td></tr>'}</tbody></table></div></div>
-      <div class="card"><h3>Филиалы за период</h3><div class="tbl"><table><thead><tr><th>Филиал</th><th>Принято</th><th>Выдано</th><th>Вес</th><th>Ср. срок</th><th>На складе</th></tr></thead><tbody>
-        ${d.branches.map((b) => `<tr><td><b>${esc(b.name)}</b></td><td>${fmt(b.received)}</td><td>${fmt(b.issued)}</td><td>${kgs(b.kg)}</td><td>${days1(b.avg_pickup)}</td><td>${fmt(b.on_stock)}</td></tr>`).join('')}</tbody></table></div></div>
+        ${d.staff.map((u) => `<tr><td><b>${esc(u.full_name)}</b></td><td>${fmt(u.received)}</td><td>${fmt(u.weighings)}</td><td>${kgs(u.kg)}</td><td>${fmt(u.issued)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">За период операций не было</td></tr>'}</tbody></table></div></div>
     </div>
     <div class="card"><h3>Контроль</h3><p class="hint">Операции, на которые стоит обратить внимание</p><div class="ctl">
       ${[['Неполные выдачи', d.control.partial_issues, 'выдано не всё, с разрешением главного администратора'], ['Правки веса', d.control.weight_edits, 'вес меняли после взвешивания'], ['Ручные исправления', d.control.corrections, 'статус или привязку трека исправляли вручную'], ['Не приняты больше 30 дней', d.control.lost, 'загружены из Китая, но так и не пришли на склад (сейчас)']]

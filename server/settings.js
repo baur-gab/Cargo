@@ -18,7 +18,7 @@ r.use(staff, roles('owner'));
 r.get('/auto', wrap(async (req, res) => {
   const s = await getAll();
   const owners = (await pool.query(
-    `SELECT u.full_name, s.linked_at FROM staff_telegram s JOIN users u ON u.id=s.user_id WHERE u.role='owner' AND u.active ORDER BY s.linked_at`)).rows;
+    `SELECT u.full_name, s.linked_at FROM staff_telegram s JOIN users u ON u.id=s.user_id WHERE u.role='branch_admin' AND u.active ORDER BY s.linked_at`)).rows;
   const linked = (await pool.query('SELECT count(*)::int n FROM clients WHERE telegram_chat_id IS NOT NULL AND active')).rows[0].n;
   res.json({
     reminders_enabled: s.reminders_enabled === '1', reminder_days: s.reminder_days, report_enabled: s.report_enabled === '1', report_time: s.report_time,
