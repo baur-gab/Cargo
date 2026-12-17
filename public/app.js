@@ -57,6 +57,7 @@ const NAV = [
 const route = () => (location.hash.replace(/^#\/?/, '') || '').split('?')[0];
 
 function render() {
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close()); // при переходе в другой раздел окна закрываются
   const app = $('#app');
   if (!S.token) return loginView(app);
   const cur = route();
@@ -64,13 +65,14 @@ function render() {
   app.innerHTML = `<div class="layout">
     <aside class="side" id="side"><div class="brand"><img src="/icon.svg" alt="">EXPO<br>CARGO AST</div>
       <nav class="nav" aria-label="Разделы">${items.map((n) => n[0] === '-' ? '<hr>' : `<a href="#/${n[0]}" class="${cur === n[0] ? 'on' : ''}">${ico(n[2])}${n[1]}</a>`).join('')}</nav>
-      <div class="sidefoot"><b>Техподдержка</b><br><a href="tel:+77756879197" style="color:inherit">8 775 687 91 97</a><button class="btn" id="sup" type="button" style="width:100%;margin-top:8px;min-height:38px">Обратиться</button></div></aside>
+      <div class="sidefoot"><b>Техподдержка</b><br><a href="tel:+77756879197" style="color:inherit">8 775 687 91 97</a><button class="btn" id="sup" type="button" style="width:100%;margin-top:8px;min-height:38px">Обратиться</button></div></aside><div class="scrim" id="scrim"></div>
     <div class="main"><header class="top"><button class="menu-btn" id="menu" aria-label="Меню">☰</button><div><h1 id="h1"></h1><div class="sub" id="sub"></div></div><div class="sp"></div>
       <div id="topctl" class="row"></div>
       <div class="chip user"><span class="avatar">${esc(S.user.name[0])}</span><span><b>${esc(S.user.name)}</b><br><small style="color:var(--mut)">${{ owner: 'Главный администратор', branch_admin: 'Администратор филиала', warehouse: 'Сотрудник' }[S.user.role]}</small></span>
       <button class="btn sec" id="out" style="min-height:36px;padding:0 10px">Выйти</button></div></header>
       <main class="content" id="view"></main></div></div>`;
   $('#menu').onclick = () => $('#side').classList.toggle('open');
+  $('#scrim').onclick = () => $('#side').classList.remove('open');
   $('#side').onclick = (e) => { if (e.target.closest('a') || e.target === $('#side')) $('#side').classList.remove('open'); };
   $('#out').onclick = logout;
   $('#sup').onclick = supportDialog;
@@ -95,6 +97,17 @@ function supportDialog() {
 }
 const head = (t, s = '') => { $('#h1').textContent = t; $('#sub').textContent = s; document.title = t + ' · EXPO CARGO AST'; };
 window.addEventListener('hashchange', render);
+// на телефоне таблицы показываются карточками: каждой ячейке подписываем название столбца
+function labelTables(root = document) {
+  root.querySelectorAll('.tbl table').forEach((t) => {
+    const heads = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+    if (!heads.length) return;
+    t.querySelectorAll('tbody tr').forEach((tr) => [...tr.children].forEach((td, i) => { if (!td.hasAttribute('data-label')) td.setAttribute('data-label', heads[i] || ''); }));
+  });
+}
+let labelQueued = false;
+new MutationObserver(() => { if (labelQueued) return; labelQueued = true; requestAnimationFrame(() => { labelQueued = false; labelTables(); }); })
+  .observe(document.body, { childList: true, subtree: true });
 
 function loginView(app) {
   app.innerHTML = `<div class="login"><form class="card" id="lf"><div class="brand" style="color:var(--navy);padding:0"><img src="/icon.svg" alt="">EXPO CARGO AST</div>
