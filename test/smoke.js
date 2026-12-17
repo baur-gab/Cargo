@@ -10,7 +10,7 @@ const call = async (m, p, body, tok = T) => {
   T = (await call('POST', '/auth/login', { login: 'admin', password: 'admin123' })).j.token;
 
   // 1. параллельная регистрация — коды уникальны и подряд
-  const res = await Promise.all(Array.from({ length: 20 }, (_, i) => call('POST', '/clients', { first_name: 'Тест', last_name: 'К' + i, phone: '7700' + i, branch_id: 1 })));
+  const res = await Promise.all(Array.from({ length: 20 }, (_, i) => call('POST', '/clients', { first_name: 'Тест ' + i, phone: '7700' + i, branch_id: 1 })));
   const codes = res.map((x) => x.j.code).sort((a, b) => a - b);
   assert.strictEqual(new Set(codes).size, 20, 'дубли кодов');
   assert.strictEqual(codes[19] - codes[0], 19, 'коды не подряд');
@@ -72,7 +72,7 @@ const call = async (m, p, body, tok = T) => {
 
   // 6. права и клиентский кабинет
   assert.strictEqual((await call('POST', '/branches', { name: 'X' }, whTok)).s, 403);
-  const ct = (await call('POST', '/clients', { first_name: 'A', last_name: 'B', phone: '1', branch_id: 1 })).j;
+  const ct = (await call('POST', '/clients', { first_name: 'A', phone: '1', branch_id: 1 })).j;
   const cl = (await call('POST', '/auth/login', { login: ct.code, password: ct.password }, null));
   const cr = await fetch(B + '/client/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: String(ct.code), password: ct.password }) });
   const ctok = (await cr.json()).token; assert.ok(ctok);

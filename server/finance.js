@@ -65,7 +65,7 @@ r.get('/summary', roles('owner', 'branch_admin'), wrap(async (req, res) => {
   const debtors = all.filter((x) => money(x.debt) > 0).map((x) => ({ ...x, debt: money(x.debt), charged: money(x.charged), paid: money(x.paid) })).sort((a, z) => z.debt - a.debt);
   res.json({
     tariff, debt_total: debtors.reduce((s, x) => s + x.debt, 0), debtors_count: debtors.length,
-    overpaid: all.filter((x) => money(x.debt) < 0).map((x) => ({ code: x.code, name: `${x.first_name} ${x.last_name}`.trim(), amount: -money(x.debt) })),
+    overpaid: all.filter((x) => money(x.debt) < 0).map((x) => ({ code: x.code, name: `${x.first_name}`.trim(), amount: -money(x.debt) })),
     today: { charged: money(today.rows[0].charged), paid: money(today.rows[0].paid), kg: today.rows[0].kg },
     top: debtors.slice(0, 3), debtors: debtors.slice(0, 200), payments: pays.rows, methods: METHODS,
   });

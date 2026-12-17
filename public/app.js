@@ -208,7 +208,7 @@ async function editClient(c, onDone) {
   let dlg = $('#cdlg'); if (dlg) dlg.remove();
   document.body.insertAdjacentHTML('beforeend', `<dialog id="cdlg" class="dlg"><form class="list" id="cf">
     <div class="row" style="justify-content:space-between"><h3 style="margin:0">Клиент <span class="mono">EXPO${c.code}</span></h3><button class="btn sec" type="button" id="ex" style="min-height:36px" aria-label="Закрыть">✕</button></div>
-    <div class="form" style="grid-template-columns:1fr 1fr"><label class="f">Имя<input id="ef" value="${esc(c.first_name)}" required></label><label class="f">Фамилия<input id="el" value="${esc(c.last_name)}"></label></div>
+    <label class="f">Имя<input id="ef" value="${esc(c.first_name)}" required></label>
     <label class="f">Телефон<input id="ep" type="tel" value="${esc(c.phone)}" required></label>
     <label class="row" style="gap:8px"><input type="checkbox" id="ea" ${c.active ? 'checked' : ''} style="width:20px;height:20px;min-height:auto"> Клиент активен (отключённому нельзя принять товар)</label>
     <div class="row"><button class="btn" id="es">Сохранить</button><button class="btn sec" id="erp" type="button">Сбросить пароль кабинета</button><button class="btn dng" id="edel" type="button">Удалить клиента</button></div>
@@ -244,7 +244,7 @@ async function editClient(c, onDone) {
   $('#cf').onsubmit = act(async (e) => {
     e.preventDefault();
     try {
-      const r = await api('PATCH', '/clients/' + c.id, { first_name: $('#ef').value, last_name: $('#el').value, phone: $('#ep').value, active: $('#ea').checked });
+      const r = await api('PATCH', '/clients/' + c.id, { first_name: $('#ef').value, phone: $('#ep').value, active: $('#ea').checked });
       Object.assign(c, r); msg($('#em'), 'Сохранено', 'ok'); onDone();
     } catch (err) { msg($('#em'), err.message); }
   });
@@ -257,7 +257,7 @@ async function editClient(c, onDone) {
     try {
       const i = await api('GET', `/clients/${c.id}/delete-info`);
       const extra = [i.on_stock ? `• товаров на складе: ${i.on_stock} — вернутся в «В пути» без клиента` : '', i.parcels - i.on_stock > 0 ? `• выданные товары останутся в базе без клиента` : '', i.payments ? `• оплаты (${i.payments}), взвешивания и история выдач клиента будут удалены` : '• взвешивания и история выдач клиента будут удалены'].filter(Boolean).join('\n');
-      if (!confirm(`Удалить клиента EXPO${i.code} (${i.first_name} ${i.last_name})?\n\n${extra}\n\nОтменить удаление будет нельзя.`)) return;
+      if (!confirm(`Удалить клиента EXPO${i.code} (${i.first_name})?\n\n${extra}\n\nОтменить удаление будет нельзя.`)) return;
       if (prompt(`Для подтверждения введите код клиента: ${i.code}`) !== String(i.code)) { msg($('#em'), 'Код не совпал — клиент не удалён'); return; }
       await api('DELETE', '/clients/' + c.id);
       dlg.close(); onDone();
@@ -272,16 +272,16 @@ VIEWS.clients = async (el) => {
   const canEdit = ['owner', 'branch_admin'].includes(S.user.role), owner = S.user.role === 'owner';
   el.innerHTML = `<div class="card"><h3>Найти клиента</h3><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Код (208 или EXPO208), телефон (8 775… или +7 775…) или имя" style="flex:1;min-width:220px;font-size:17px" autofocus></div><div class="tbl" id="tb"></div></div>
     <div class="card"><h3>Новый клиент</h3><form class="form" id="nf">
-    <label class="f">Имя<input id="fn" required></label><label class="f">Фамилия<input id="ln" required></label><label class="f">Телефон<input id="ph" type="tel" required></label>${owner ? '<label class="f">Личный код вручную (необязательно)<input id="mc" inputmode="numeric" maxlength="8" placeholder="пусто = выдать автоматически"></label>' : ''}${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
+    <label class="f">Имя<input id="fn" required></label><label class="f">Телефон<input id="ph" type="tel" required></label>${owner ? '<label class="f">Личный код вручную (необязательно)<input id="mc" inputmode="numeric" maxlength="8" placeholder="пусто = выдать автоматически"></label>' : ''}${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
     ${owner ? `<div class="card"><h3>Загрузить базу клиентов из файла</h3>
       <p class="hint" style="margin-top:0">Для запуска системы с уже существующими клиентами. Файл Excel (.xlsx) или CSV, первая строка — названия столбцов:</p>
-      <div class="tbl" style="max-width:640px"><table><thead><tr><th>Код</th><th>Имя</th><th>Фамилия</th><th>Телефон</th></tr></thead><tbody><tr><td>208</td><td>Айгерим</td><td>Сапарова</td><td>87751234567</td></tr><tr><td>EXPO1435</td><td>Ерлан</td><td>Ахметов</td><td>+7 701 765 43 21</td></tr></tbody></table></div>
-      <p class="hint">Код можно писать «208» или «EXPO208». Телефон — в любом виде. Вместо «Имя» и «Фамилия» можно один столбец «ФИО». Клиенты с кодом, который уже есть в базе, пропускаются (ничего не перезаписывается). Новые коды после загрузки продолжатся после самого большого из файла.</p>
+      <div class="tbl" style="max-width:640px"><table><thead><tr><th>Код</th><th>Имя</th><th>Телефон</th></tr></thead><tbody><tr><td>208</td><td>Айгерим</td><td>87751234567</td></tr><tr><td>EXPO1435</td><td>Ерлан</td><td>+7 701 765 43 21</td></tr></tbody></table></div>
+      <p class="hint">Код можно писать «208» или «EXPO208». Телефон — в любом виде. Столбец «Фамилия» в старых файлах просто пропускается. Клиенты с кодом, который уже есть в базе, пропускаются (ничего не перезаписывается). Новые коды после загрузки продолжатся после самого большого из файла.</p>
       <form class="form" id="cif">${branchSelect('cib')}<label class="f">Файл .xlsx или .csv<input type="file" id="cifl" accept=".xlsx,.csv" required></label><button class="btn sec">Проверить файл</button><button class="btn sec" type="button" id="ctpl">⬇ Скачать шаблон</button></form><div id="cim" style="margin-top:12px"></div></div>` : ''}`;
   let rows = [];
   const list = async () => {
     rows = await api('GET', '/clients?q=' + encodeURIComponent($('#q').value));
-    $('#tb').innerHTML = `<table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Telegram</th><th>Регистрация</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((c, i) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name)} ${esc(c.last_name)} ${c.active ? '' : '<span class="tag er">отключён</span>'}</td><td class="nw">${esc(c.phone)}</td><td>${c.in_transit}</td><td>${c.on_stock}</td><td>${c.issued}</td><td>${tgTag(c)}</td><td>${dd(c.created_at)}</td>${canEdit ? `<td><button class="btn sec" data-ed="${i}" style="min-height:36px">Изменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="9" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
+    $('#tb').innerHTML = `<table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Telegram</th><th>Регистрация</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((c, i) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name)} ${c.active ? '' : '<span class="tag er">отключён</span>'}</td><td class="nw">${esc(c.phone)}</td><td>${c.in_transit}</td><td>${c.on_stock}</td><td>${c.issued}</td><td>${tgTag(c)}</td><td>${dd(c.created_at)}</td>${canEdit ? `<td><button class="btn sec" data-ed="${i}" style="min-height:36px">Изменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="9" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
     document.querySelectorAll('[data-ed]').forEach((b) => (b.onclick = () => editClient({ ...rows[b.dataset.ed] }, () => list())));
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); };
@@ -296,7 +296,7 @@ VIEWS.clients = async (el) => {
       try {
         const r = await send(true);
         $('#cim').innerHTML = `<div class="msg ${r.ok ? 'ok' : 'wr'}">В файле строк: <b>${r.total}</b>. Готово к загрузке: <b>${r.ok}</b>. Будет пропущено: <b>${r.skipped}</b>.</div>
-          ${r.preview.length ? `<div class="tbl"><table><thead><tr><th>Код</th><th>Имя</th><th>Фамилия</th><th>Телефон</th></tr></thead><tbody>${r.preview.map((x) => `<tr><td class="mono">EXPO${x.code}</td><td>${esc(x.first)}</td><td>${esc(x.last)}</td><td>${esc(x.phone)}</td></tr>`).join('')}</tbody></table>${r.ok > r.preview.length ? `<small style="color:var(--mut)">…и ещё ${r.ok - r.preview.length}</small>` : ''}</div>` : ''}
+          ${r.preview.length ? `<div class="tbl"><table><thead><tr><th>Код</th><th>Имя</th><th>Телефон</th></tr></thead><tbody>${r.preview.map((x) => `<tr><td class="mono">EXPO${x.code}</td><td>${esc(x.first)}</td><td>${esc(x.phone)}</td></tr>`).join('')}</tbody></table>${r.ok > r.preview.length ? `<small style="color:var(--mut)">…и ещё ${r.ok - r.preview.length}</small>` : ''}</div>` : ''}
           ${errTable(r)}${r.ok ? `<button class="btn" id="cgo" style="margin-top:10px">Загрузить ${r.ok} клиентов</button>` : ''}`;
         if ($('#cgo')) $('#cgo').onclick = act(async () => {
           $('#cgo').disabled = true;
@@ -313,7 +313,7 @@ VIEWS.clients = async (el) => {
   $('#nf').onsubmit = act(async (e) => {
     e.preventDefault();
     try {
-      const c = await api('POST', '/clients', { first_name: $('#fn').value, last_name: $('#ln').value, phone: $('#ph').value, code: $('#mc')?.value || undefined, branch_id: brVal() || undefined });
+      const c = await api('POST', '/clients', { first_name: $('#fn').value, phone: $('#ph').value, code: $('#mc')?.value || undefined, branch_id: brVal() || undefined });
       $('#nm').innerHTML = `<div class="msg ok">Клиент зарегистрирован. Личный код: <b class="big">${c.code}</b><br>Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b> · вход на странице /cabinet.html</div>`;
       $('#nf').reset(); list();
     } catch (err) { msg($('#nm'), err.message); }
@@ -408,7 +408,7 @@ VIEWS.receive = async (el) => {
       <div id="tgl"></div>
       <details><summary>Текст сообщения (можно поправить)</summary>
         <label class="f" style="margin-top:8px"><textarea id="tt" rows="8" style="font:inherit;padding:10px;border-radius:10px;border:1px solid #c4cde0"></textarea></label>
-        <small style="color:var(--mut)">Подставится каждому своё: {имя}, {фамилия}, {код}, {кол} — сколько товаров, {треки} — список трек-кодов, {филиал}.</small>
+        <small style="color:var(--mut)">Подставится каждому своё: {имя}, {код}, {кол} — сколько товаров, {треки} — список трек-кодов, {филиал}.</small>
         <div id="tgs"></div></details>
       <button class="btn" id="tgo" style="background:#229ed9;border-color:#229ed9">Отправить в Telegram</button><div id="tgm"></div></div></div></div></div>`;
   const WA_KEY = () => 'wa_last_' + (brVal() || 'my');
@@ -592,7 +592,7 @@ VIEWS.weighing = async (el) => {
   const paint = () => {
     if (!data) return;
     const un = data.unweighed;
-    $('#body').innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h3>Клиент ${data.client.code} · ${esc(data.client.first_name)} ${esc(data.client.last_name)}</h3>
+    $('#body').innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h3>Клиент ${data.client.code} · ${esc(data.client.first_name)}</h3>
       <div class="seg" role="group"><button data-m="single" class="${mode === 'single' ? 'on' : ''}">Индивидуально</button><button data-m="batch" class="${mode === 'batch' ? 'on' : ''}">Общий вес</button></div></div>
       ${data.tariff ? `<p class="hint" style="margin:0">Тариф: <b>${tg(data.tariff)} за 1 кг</b></p>` : `<div class="msg wr">Тариф за кг не задан: сумма к оплате не считается. ${S.user.role === 'owner' ? 'Задайте его в разделе <a href="#/finance">Финансы</a>.' : 'Попросите главного администратора задать его в разделе «Финансы».'}</div>`}
       <p>Не взвешено: <b>${un.length}</b> из ${data.parcels.length}</p><div id="wm"></div>
@@ -638,7 +638,7 @@ VIEWS.issue = async (el) => {
     if (!st) return;
     const left = st.parcels.filter((p) => !st.done.has(p.track));
     const ok = left.length === 0 && st.parcels.length > 0;
-    $('#body').innerHTML = `<div class="card"><h3>Клиент ${st.client.code} · ${esc(st.client.first_name)} ${esc(st.client.last_name)}</h3>
+    $('#body').innerHTML = `<div class="card"><h3>Клиент ${st.client.code} · ${esc(st.client.first_name)}</h3>
       <div class="kpis"><div class="kpi"><div class="l">Всего к выдаче</div><div class="big">${st.parcels.length}</div></div><div class="kpi"><div class="l">Отсканировано</div><div class="big" style="color:var(--ok)">${st.done.size}</div></div><div class="kpi"><div class="l">Осталось найти</div><div class="big" style="color:${left.length ? 'var(--er)' : 'var(--ok)'}">${left.length}</div></div>${debtBox(st)}</div>
       <div class="bar" style="margin:14px 0" role="progressbar" aria-valuenow="${st.done.size}" aria-valuemax="${st.parcels.length}"><i style="width:${st.parcels.length ? (st.done.size / st.parcels.length) * 100 : 0}%"></i></div>
       <div class="scanbox"><input id="sc" placeholder="Сканируйте или введите трек-код" autocomplete="off" aria-label="Трек-код"></div><div id="scm" style="margin:10px 0"></div>
@@ -693,16 +693,16 @@ VIEWS.finance = async (el) => {
       ${tile('s4', '#7a5af8', 'gear', 'Тариф за 1 кг', d.tariff ? tg(d.tariff) : 'не задан', owner ? '<a href="#" id="trf">изменить</a>' : 'меняет главный администратор')}
     </div>
     <div class="grid2b">
-      <div class="card"><h3>Топ-3 должника на сегодня</h3><div class="list">${d.top.map((c, i) => `<div class="li"><span style="font-size:26px">${medal[i]}</span><div style="flex:1"><b class="mono">EXPO${c.code}</b> ${esc(c.first_name)} ${esc(c.last_name)}<br><small style="color:var(--mut)">${esc(c.phone)} · на складе ${fmt(c.on_stock)} шт.</small></div><b class="nw" style="font-size:20px;color:var(--er)">${tg(c.debt)}</b></div>`).join('') || '<div class="empty">Должников нет 🎉</div>'}</div></div>
+      <div class="card"><h3>Топ-3 должника на сегодня</h3><div class="list">${d.top.map((c, i) => `<div class="li"><span style="font-size:26px">${medal[i]}</span><div style="flex:1"><b class="mono">EXPO${c.code}</b> ${esc(c.first_name)}<br><small style="color:var(--mut)">${esc(c.phone)} · на складе ${fmt(c.on_stock)} шт.</small></div><b class="nw" style="font-size:20px;color:var(--er)">${tg(c.debt)}</b></div>`).join('') || '<div class="empty">Должников нет 🎉</div>'}</div></div>
       <div class="card"><h3>Принять оплату</h3><form class="list" id="pf"><label class="f">Код клиента<input id="pc" placeholder="208 или EXPO208" required></label><div id="pci"></div>
         <div class="form" style="grid-template-columns:1fr 1fr"><label class="f">Сумма, ₸<input id="ps" inputmode="decimal" required></label><label class="f">Способ<select id="pmt">${Object.entries(d.methods).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label></div>
         <label class="f">Комментарий<input id="pcm" placeholder="необязательно"></label><button class="btn">Записать оплату</button><div id="pm2"></div></form></div>
     </div>
     <div class="card"><h3>Все должники</h3><div class="tbl"><table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>На складе</th><th>Начислено</th><th>Оплачено</th><th>Долг</th><th></th></tr></thead><tbody>
-      ${d.debtors.map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td class="nw">${esc(c.phone)}</td><td>${fmt(c.on_stock)}</td><td class="nw">${tg(c.charged)}</td><td class="nw">${tg(c.paid)}</td><td class="nw"><b style="color:var(--er)">${tg(c.debt)}</b></td><td><button class="btn sec" data-pay="${c.code}" data-sum="${c.debt}" style="min-height:36px">Оплата</button></td></tr>`).join('') || '<tr><td colspan="8" class="empty">Должников нет</td></tr>'}</tbody></table></div>
+      ${d.debtors.map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name)}</td><td class="nw">${esc(c.phone)}</td><td>${fmt(c.on_stock)}</td><td class="nw">${tg(c.charged)}</td><td class="nw">${tg(c.paid)}</td><td class="nw"><b style="color:var(--er)">${tg(c.debt)}</b></td><td><button class="btn sec" data-pay="${c.code}" data-sum="${c.debt}" style="min-height:36px">Оплата</button></td></tr>`).join('') || '<tr><td colspan="8" class="empty">Должников нет</td></tr>'}</tbody></table></div>
       ${d.overpaid.length ? `<p class="hint">Переплата: ${d.overpaid.map((x) => `EXPO${x.code} ${esc(x.name)} — ${tg(x.amount)}`).join('; ')}</p>` : ''}</div>
     <div class="card"><h3>Последние оплаты</h3><div class="tbl"><table><thead><tr><th>Время</th><th>Клиент</th><th>Сумма</th><th>Способ</th><th>Кто принял</th><th>Комментарий</th>${owner ? '<th></th>' : ''}</tr></thead><tbody>
-      ${d.payments.map((p) => `<tr><td>${dt(p.created_at)}</td><td><b class="mono">EXPO${p.code}</b> ${esc(p.first_name)} ${esc(p.last_name)}</td><td class="nw"><b>${tg(p.amount)}</b></td><td>${esc(d.methods[p.method] || p.method)}</td><td>${esc(p.user_name || '')}</td><td>${p.issue_id ? 'при выдаче ' : ''}${esc(p.comment)}</td>${owner ? `<td><button class="btn sec" data-del="${p.id}" style="min-height:36px">Отменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="empty">Оплат ещё не было</td></tr>'}</tbody></table></div></div>`;
+      ${d.payments.map((p) => `<tr><td>${dt(p.created_at)}</td><td><b class="mono">EXPO${p.code}</b> ${esc(p.first_name)}</td><td class="nw"><b>${tg(p.amount)}</b></td><td>${esc(d.methods[p.method] || p.method)}</td><td>${esc(p.user_name || '')}</td><td>${p.issue_id ? 'при выдаче ' : ''}${esc(p.comment)}</td>${owner ? `<td><button class="btn sec" data-del="${p.id}" style="min-height:36px">Отменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="empty">Оплат ещё не было</td></tr>'}</tbody></table></div></div>`;
     if ($('#trf')) $('#trf').onclick = act(async (e) => {
       e.preventDefault(); const v = prompt('Тариф за 1 кг, тенге. Новый тариф применяется к следующим взвешиваниям, уже взвешенное не пересчитывается.', d.tariff || ''); if (!v) return;
       try { await api('PUT', '/finance/tariff', { tariff: v }); load(); } catch (err) { alert(err.message); }
@@ -710,7 +710,7 @@ VIEWS.finance = async (el) => {
     let cl = null;
     const findClient = async () => {
       cl = null; const v = $('#pc').value.trim(); if (!v) { $('#pci').innerHTML = ''; return; }
-      try { const r = await api('GET', '/finance/client/' + encodeURIComponent(v)); cl = r.client; $('#pci').innerHTML = `<div class="msg ${r.debt > 0 ? 'wr' : 'ok'}">${esc(r.client.first_name)} ${esc(r.client.last_name)} · долг: <b>${tg(Math.max(0, r.debt))}</b></div>`; if (!$('#ps').value && r.debt > 0) $('#ps').value = r.debt; }
+      try { const r = await api('GET', '/finance/client/' + encodeURIComponent(v)); cl = r.client; $('#pci').innerHTML = `<div class="msg ${r.debt > 0 ? 'wr' : 'ok'}">${esc(r.client.first_name)} · долг: <b>${tg(Math.max(0, r.debt))}</b></div>`; if (!$('#ps').value && r.debt > 0) $('#ps').value = r.debt; }
       catch (err) { $('#pci').innerHTML = `<div class="msg er">${esc(err.message)}</div>`; }
     };
     let ft; $('#pc').oninput = () => { clearTimeout(ft); ft = setTimeout(findClient, 400); };
@@ -731,7 +731,7 @@ VIEWS.finance = async (el) => {
 const ROLE_RU = { owner: 'главный администратор', branch_admin: 'администратор филиала', warehouse: 'сотрудник' };
 const PAY_RU = { cash: 'наличными', kaspi: 'через Kaspi', transfer: 'переводом', card: 'картой' };
 const STATUS_RU = { in_transit: '«В пути»', on_stock: '«На складе»', issued: '«Выдано»' };
-const FIELD_RU = { first_name: 'имя', last_name: 'фамилия', phone: 'телефон', active: 'активен' };
+const FIELD_RU = { first_name: 'имя', phone: 'телефон', active: 'активен' };
 const yn = (v) => (v === true ? 'да' : v === false ? 'нет' : v);
 const money = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU') + ' ₸';
 function auditText(a) {
@@ -833,7 +833,7 @@ const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0
 const dshort = (s) => { const [y, m, d] = s.split('-'); return `${d}.${m}.${y}`; };
 const days1 = (n) => (n == null ? '—' : Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' дн.');
 const kgs = (n) => Number(n || 0).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' кг';
-const cname = (c) => `${esc(c.first_name)} ${esc(c.last_name)}`;
+const cname = (c) => `${esc(c.first_name)}`;
 const PRESETS = [
   ['today', 'Сегодня', () => { const t = new Date(); return [t, t]; }],
   ['yday', 'Вчера', () => { const t = new Date(); t.setDate(t.getDate() - 1); return [t, t]; }],

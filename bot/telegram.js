@@ -181,7 +181,7 @@ async function handlePhoto(msg, link, fileId) {
 async function handleManual(msg, link, track, codeRaw) {
   const chat = msg.chat.id, code = String(Number(codeRaw));
   let who = '';
-  try { const c = await site(link, 'GET', `/clients/by-code/${code}`); who = `${c.first_name} ${c.last_name}, тел. ${c.phone}`; }
+  try { const c = await site(link, 'GET', `/clients/by-code/${code}`); who = `${c.first_name}, тел. ${c.phone}`; }
   catch (e) { return send(chat, `🔴 ${esc(e.message)}`); }
   await send(chat, `Трек-код: <code>${esc(track)}</code>\nКлиент: <b>EXPO${esc(code)}</b> — ${esc(who)}`,
     kb([[{ text: `✅ Принять: ${track} → EXPO${code}`, callback_data: `r:${offer(chat, track, code)}` }]]));
@@ -239,7 +239,7 @@ async function linkClients(msg, ids, how) {
   await send(chat, `✅ Готово, ${esc(rows[0].first_name)}! Telegram подключён к коду ${codes}.\n\nКогда ваши товары придут на склад, я пришлю сюда сообщение.`, CLIENT_KB);
 }
 // ---------- самостоятельная регистрация клиента ----------
-// Номер берём только из кнопки «Поделиться номером» (его подтверждает Telegram), имя и фамилию клиент пишет сам.
+// Номер берём только из кнопки «Поделиться номером» (его подтверждает Telegram), имя клиент пишет сам.
 const regState = new Map(); // chat -> { step: 'ask'|'first'|'last'|'branch'|'confirm', phone, first, last, branch, t }
 const nameOk = (s) => /^[\p{L}][\p{L}' .-]{0,39}$/u.test(s);
 const cap = (s) => s.trim().replace(/\s+/g, ' ').replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
@@ -247,15 +247,14 @@ const cap = (s) => s.trim().replace(/\s+/g, ' ').replace(/(^|[\s-])(\p{L})/gu, (
 async function regAskConfirm(chat, st) {
   st.step = 'confirm';
   const br = st.branch ? (await pool.query('SELECT name FROM branches WHERE id=$1', [st.branch])).rows[0]?.name : null;
-  return send(chat, `Проверьте:\n\nИмя: <b>${esc(st.first)}</b>\nФамилия: <b>${esc(st.last)}</b>\nТелефон: <b>${esc(st.phone)}</b>${br ? `\nФилиал: <b>${esc(br)}</b>` : ''}`,
+  return send(chat, `Проверьте:\n\nИмя: <b>${esc(st.first)}</b>\nТелефон: <b>${esc(st.phone)}</b>${br ? `\nФилиал: <b>${esc(br)}</b>` : ''}`,
     kb([[{ text: '✅ Всё верно, получить код', callback_data: 'reg:ok' }], [{ text: '✏️ Исправить', callback_data: 'reg:go' }]]));
 }
 async function regInput(msg, st) {
   const chat = msg.chat.id, text = (msg.text || '').trim();
-  if (st.step === 'first' || st.step === 'last') {
+  if (st.step === 'first') {
     if (!nameOk(text)) return send(chat, 'Напишите только буквами, например: <b>Айгерим</b>');
     st[st.step] = cap(text);
-    if (st.step === 'first') { st.step = 'last'; return send(chat, 'Теперь напишите вашу <b>фамилию</b>:'); }
     const brs = (await pool.query('SELECT id,name FROM branches WHERE active ORDER BY id')).rows;
     if (brs.length > 1) { st.step = 'branch'; return send(chat, 'Где вам удобнее забирать товары?', kb(brs.map((b) => [{ text: b.name, callback_data: `regb:${b.id}` }]))); }
     st.branch = brs[0]?.id || null;
@@ -283,7 +282,7 @@ async function regCreate(q, st) {
     cl = (await c.query(
       `INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,telegram_chat_id,telegram_username,telegram_linked_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now()) RETURNING id,code`,
-      [code, st.first, st.last, st.phone, bcrypt.hashSync(password, 10), st.branch, chat, q.from?.username || null])).rows[0];
+      [code, st.first, '', st.phone, bcrypt.hashSync(password, 10), st.branch, chat, q.from?.username || null])).rows[0];
     await c.query('INSERT INTO audit_log(user_id,action,entity,entity_id,details) VALUES (NULL,$1,$2,$3,$4)',
       ['client.create', 'client', String(cl.id), { code, self_registered: true, chat_id: chat, username: q.from?.username || '' }]);
     await c.query('COMMIT');
@@ -447,7 +446,7 @@ async function reportText() {
     (today.new_clients ? `👤 Новых клиентов: ${today.new_clients}\n` : '') +
     `\n🏬 На складе сейчас: <b>${today.on_stock}</b> шт.${today.stale ? `, из них дольше 14 дней: <b>${today.stale}</b>` : ''}\n` +
     `💰 Долг всех клиентов: <b>${tenge(debt)}</b> (должников: ${debtors.length})` +
-    (debtors.length ? `\n\nТоп-3 должника:\n${debtors.slice(0, 3).map((c, i) => `${['🥇', '🥈', '🥉'][i]} EXPO${c.code} ${esc(c.first_name)} ${esc(c.last_name)} — ${tenge(c.debt)}`).join('\n')}` : '');
+    (debtors.length ? `\n\nТоп-3 должника:\n${debtors.slice(0, 3).map((c, i) => `${['🥇', '🥈', '🥉'][i]} EXPO${c.code} ${esc(c.first_name)} — ${tenge(c.debt)}`).join('\n')}` : '');
 }
 async function reportTick(s) {
   const now = new Date(), [hh, mm] = String(s.report_time || '21:00').split(':').map(Number);
