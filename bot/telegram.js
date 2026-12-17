@@ -25,7 +25,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const STAFF_CMDS = [
   { command: 'start', description: 'Помощь' },
-  { command: 'branch', description: 'Сменить филиал (главный администратор)' },
   { command: 'logout', description: 'Выйти из бота' },
 ];
 const ROLE = { owner: 'главный администратор', branch_admin: 'администратор филиала', warehouse: 'кладовщик' };
@@ -120,14 +119,18 @@ async function handleLogin(msg, st) {
 async function askBranch(chat) {
   const { rows } = await pool.query('SELECT id,name FROM branches WHERE active ORDER BY id');
   if (!rows.length) return send(chat, 'На сайте нет ни одного филиала. Создайте филиал и нажмите /branch.');
+  if (rows.length === 1) { // филиал пока один — выбираем его сами
+    await pool.query('UPDATE staff_telegram SET branch_id=$2 WHERE chat_id=$1', [chat, rows[0].id]);
+    return help(chat, await getLink(chat));
+  }
   await send(chat, 'Выберите филиал, куда принимаете товары:', kb(rows.map((b) => [{ text: b.name, callback_data: `b:${b.id}` }])));
 }
 
 const help = (chat, link) => send(chat,
-  `Склад: <b>${esc(link.branch || '—')}</b>\n\n` +
+  `Филиал: <b>${esc(link.branch || '—')}</b>\n\n` +
   '📷 Пришлите <b>фото накладной</b>: я найду трек-код, код клиента EXPO и сверю телефон. Приёмку подтверждаете кнопкой.\n' +
   '⌨️ Или напишите вручную: <code>трек-код код-клиента</code>, например <code>YT1234567890 686</code>\n\n' +
-  (link.role === 'owner' ? '/branch — сменить филиал\n' : '') + '/logout — выйти из бота');
+  '/logout — выйти из бота');
 
 // ---------- приёмка ----------
 const pending = new Map(); // id -> { chat, track, code, t }
@@ -450,9 +453,10 @@ async function reportTick(s) {
   const asked = s.report_request === '1';
   const due = s.report_enabled === '1' && s.report_last !== localDate() && now.getHours() * 60 + now.getMinutes() >= hh * 60 + mm;
   if (!asked && !due) return;
-  const owners = (await pool.query(`SELECT s.chat_id FROM staff_telegram s JOIN users u ON u.id=s.user_id WHERE u.role='owner' AND u.active`)).rows;
+  // вечерний отчёт получает администратор филиала (не главный администратор)
+  const owners = (await pool.query(`SELECT DISTINCT s.chat_id FROM staff_telegram s JOIN users u ON u.id=s.user_id WHERE u.role='branch_admin' AND u.active`)).rows;
   if (asked) await pool.query("DELETE FROM app_settings WHERE key='report_request'");
-  if (!owners.length) return; // главный администратор ещё не вошёл в бота
+  if (!owners.length) return; // администратор филиала ещё не вошёл в бота
   const text = await reportText();
   for (const o of owners) await send(o.chat_id, text).catch((e) => console.error('Отчёт:', e.message));
   if (due) await setSetting('report_last', localDate());
