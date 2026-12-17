@@ -525,7 +525,7 @@ VIEWS.photos = async (el) => {
   const upd = () => { $('#gds').disabled = !P.sel.size; $('#gds').textContent = P.sel.size ? `Удалить выбранные (${P.sel.size})` : 'Удалить выбранные'; };
   const load = async () => {
     const d = await api('GET', `/photos?q=${encodeURIComponent(P.q)}&offset=${P.offset}&limit=60`);
-    $('#gi').textContent = `Всего фото: ${fmt(d.total)} · занимают ${mb(d.bytes)}. Фото без принятых посылок удаляются через 7 дней.`;
+    $('#gi').textContent = `Всего фото: ${fmt(d.total)} · занимают ${mb(d.bytes)}. Удаляются сами, только когда клиент забрал все посылки с фото.`;
     $('#gg').innerHTML = d.photos.map((p) => `<div class="gcard ${P.sel.has(p.id) ? 'on' : ''}" data-id="${p.id}">
       <div class="gimg" data-open="${p.id}"><span class="empty">…</span></div>
       <label class="row" style="gap:6px;margin-top:6px"><input type="checkbox" data-sel="${p.id}" ${P.sel.has(p.id) ? 'checked' : ''} style="width:18px;height:18px;min-height:auto"><small>${dt(p.created_at)}</small></label>
