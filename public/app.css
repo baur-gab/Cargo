@@ -115,3 +115,53 @@ details summary{cursor:pointer;color:var(--blue);font-size:14px;margin-top:8px;m
 .gcard.on{border-color:var(--er)}
 .gimg{aspect-ratio:4/3;background:#eef2f8;border-radius:10px;overflow:hidden;cursor:zoom-in;display:flex;align-items:center;justify-content:center}
 .gimg img{width:100%;height:100%;object-fit:cover}
+/* ---------- телефон ---------- */
+.form>*,label.f>*,.grid2>*,.grid2b>*,.cards>*,.ctl>*,.kpis>*,.content>*{min-width:0}
+input,select,textarea{max-width:100%}
+img,svg{max-width:100%}
+textarea{width:100%;border:1px solid #c4cde0;border-radius:10px;padding:10px 12px;font:inherit}
+@media(max-width:820px){
+ body{font-size:16px} /* iOS не увеличивает страницу при вводе */
+ input,select,textarea{font-size:16px}
+ .top{position:sticky;top:0;z-index:15;background:#e8f0ff;box-shadow:0 1px 0 var(--line);padding:10px 12px;gap:10px}
+ .top>div:nth-child(2){flex:1;min-width:0}
+ .top h1{font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .top .sub{display:none}
+ .top .sp{display:none}
+ #topctl:empty{display:none}
+ #topctl{order:5;width:100%}
+ .chip.user{padding:0 6px;border:0;background:none;min-height:40px}
+ .chip.user>span:not(.avatar){display:none}
+ .avatar{width:34px;height:34px}
+ .content{padding:10px 12px 24px;gap:12px}
+ .card{padding:14px;border-radius:14px}
+ .row>input:not([type=checkbox]):not([type=radio]),.row>select{flex:1 1 100%}
+ .form{grid-template-columns:1fr}
+ .form .btn,.form button{width:100%}
+ .filt{flex-direction:column;align-items:stretch}
+ .seg{flex-wrap:wrap}
+ .dlg{padding:14px;width:96vw;max-height:92vh}
+ .dlg .row .btn:not([aria-label]){flex:1 1 auto}
+ .foot{gap:14px;padding:14px}
+ .stat .spark{display:none}
+ .heat{overflow-x:auto}
+ /* таблицы превращаются в карточки: подпись столбца слева, значение справа */
+ .tbl table,.tbl tbody,.tbl tr,.tbl td{display:block;width:100%}
+ .tbl thead{display:none}
+ .tbl tr{border:1px solid var(--line);border-radius:12px;padding:6px 10px;margin-bottom:8px;background:#fff}
+ .tbl td{border:0;padding:5px 0;display:flex;justify-content:space-between;gap:12px;text-align:right;overflow-wrap:anywhere}
+ .tbl td::before{content:attr(data-label);color:var(--mut);font-size:13px;text-align:left;flex:none;max-width:45%}
+ .tbl td:not([data-label])::before,.tbl td[data-label=""]::before{display:none}
+ .tbl td[data-label=""]{justify-content:flex-end}
+ .tbl td.empty,.tbl td[colspan]{justify-content:center;text-align:center}
+ .tbl td.empty::before,.tbl td[colspan]::before{display:none}
+ .gal{grid-template-columns:1fr 1fr;gap:8px}
+}
+@media(max-width:820px){
+ .content>div:not([class])>.card+.card,.content>div:not([class])>.card+div{margin-top:12px}
+ .filt input[type=date]{width:100%}
+ label.row{flex-wrap:nowrap;align-items:flex-start}
+ .side.open{box-shadow:none}
+ .scrim{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:19;display:none}
+ .side.open~.scrim{display:block}
+}
