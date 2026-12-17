@@ -483,7 +483,17 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
   const out = await tx(async (c) => {
     const p = (await c.query('SELECT * FROM parcels WHERE track=$1 FOR UPDATE', [track])).rows[0];
     if (!p) throw new HttpError(404, 'TRACK_NOT_FOUND', 'Трек-код отсутствует в базе. Проверьте импорт из Китая');
-    const cl = (await c.query('SELECT id,code,first_name,last_name,active FROM clients WHERE code=$1', [code])).rows[0];
+    let cl = (await c.query('SELECT id,code,first_name,last_name,active FROM clients WHERE code=$1', [code])).rows[0];
+    // первый скан: кода EXPO ещё нет в базе, но на наклейке есть телефон — создаём клиента сразу
+    const autoPhone = normPhone(req.body.phone);
+    let created = false;
+    if (!cl && req.body.auto_create && code >= 1 && code <= 9999 && autoPhone.length === 11) {
+      cl = (await c.query(`INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,'','',$2,$3,$4)
+        ON CONFLICT (code) DO NOTHING RETURNING id,code,first_name,last_name,active`, [code, autoPhone, bcrypt.hashSync(genPassword(), 8), branch])).rows[0]
+        || (await c.query('SELECT id,code,first_name,last_name,active FROM clients WHERE code=$1', [code])).rows[0];
+      created = true;
+      await audit(c, req.user.id, 'client.create', 'client', cl.id, { code, manual_code: true, auto_created: true, phone: autoPhone });
+    }
     if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', `Личный код ${code || ''} не найден`);
     if (!cl.active) throw new HttpError(409, 'CLIENT_DISABLED', 'Клиент отключён');
     if (p.status !== 'in_transit') {
@@ -496,7 +506,7 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
     await photos.link(c, Number(req.body.photo_id) || null, p.id, track);
     await audit(c, req.user.id, 'parcel.receive', 'parcel', track, { client_code: cl.code, branch_id: branch });
     const br = (await c.query('SELECT name FROM branches WHERE id=$1', [branch])).rows[0];
-    return { track, client_code: cl.code, client_name: `${cl.first_name}`, status: 'on_stock', branch: br.name };
+    return { track, client_code: cl.code, client_name: cl.first_name || 'без имени', client_created: created, status: 'on_stock', branch: br.name };
   });
   res.json(out);
 }));
@@ -593,7 +603,9 @@ const normPhone = (s) => { let d = String(s ?? '').replace(/\D/g, ''); if (d.len
 async function phoneCheck(row) {
   if (!row.client_code) return { phone_check: 'no_code', phone_text: '' };
   const cl = (await pool.query('SELECT code,first_name,last_name,phone FROM clients WHERE code=$1', [Number(row.client_code)])).rows[0];
-  if (!cl) return { phone_check: 'no_client', phone_text: `Клиента с кодом ${row.client_code} нет в базе` };
+  if (!cl) return row.phone && normPhone(row.phone).length === 11
+    ? { phone_check: 'new_client', phone_text: `Клиента EXPO${row.client_code} нет в базе — при приёмке он будет создан автоматически с телефоном ${normPhone(row.phone)}` }
+    : { phone_check: 'no_client', phone_text: `Клиента с кодом ${row.client_code} нет в базе, а телефон на фото не прочитан — создайте клиента в «Клиенты»` };
   const who = `${cl.first_name}`;
   if (!row.phone) return { phone_check: 'no_phone', client_name: who, phone_text: `Клиент ${cl.code}: ${who}. Телефон на фото не прочитан, сверьте вручную: ${cl.phone}` };
   const a = normPhone(row.phone), b = normPhone(cl.phone);

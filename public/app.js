@@ -294,7 +294,7 @@ VIEWS.clients = async (el) => {
   let rows = [];
   const list = async () => {
     rows = await api('GET', '/clients?q=' + encodeURIComponent($('#q').value));
-    $('#tb').innerHTML = `<table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Telegram</th><th>Регистрация</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((c, i) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name)} ${c.active ? '' : '<span class="tag er">отключён</span>'}</td><td class="nw">${esc(c.phone)}</td><td>${c.in_transit}</td><td>${c.on_stock}</td><td>${c.issued}</td><td>${tgTag(c)}</td><td>${dd(c.created_at)}</td>${canEdit ? `<td><button class="btn sec" data-ed="${i}" style="min-height:36px">Изменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="9" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
+    $('#tb').innerHTML = `<table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Telegram</th><th>Регистрация</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((c, i) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name) || '<span style="color:var(--mut)">без имени</span>'} ${c.active ? '' : '<span class="tag er">отключён</span>'}</td><td class="nw">${esc(c.phone)}</td><td>${c.in_transit}</td><td>${c.on_stock}</td><td>${c.issued}</td><td>${tgTag(c)}</td><td>${dd(c.created_at)}</td>${canEdit ? `<td><button class="btn sec" data-ed="${i}" style="min-height:36px">Изменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="9" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
     document.querySelectorAll('[data-ed]').forEach((b) => (b.onclick = () => editClient({ ...rows[b.dataset.ed] }, () => list())));
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); };
@@ -489,10 +489,14 @@ VIEWS.receive = async (el) => {
   let shot = null; // последнее распознанное фото: { id, tracks } — привязываем к посылке, если трек с этого фото
   const submit = act(async () => {
     const track = $('#tr').value.trim(), code = $('#cc').value.trim(); if (!track || !code) return;
-    const photo_id = shot && shot.tracks.includes(track.replace(/\s+/g, '').toUpperCase()) ? shot.id : undefined;
+    const fromShot = shot && shot.tracks.includes(track.replace(/\s+/g, '').toUpperCase());
+    const photo_id = fromShot && shot.id ? shot.id : undefined;
+    // первый скан: если клиента с этим кодом нет, сервер создаст его по телефону с наклейки
+    const row = fromShot ? shot.rows.find((x) => x.track === track.replace(/\s+/g, '').toUpperCase() && x.client_code === code.replace(/^EXP[OО0]?\s*/i, '')) : null;
+    const phone = row && row.phone_check === 'new_client' ? row.phone : undefined;
     try {
-      const r = await api('POST', '/receive', { track, client_code: code, branch_id: brVal() || undefined, photo_id });
-      msg($('#rm'), `Принято: клиент ${r.client_code} (${r.client_name}) · ${r.branch}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
+      const r = await api('POST', '/receive', { track, client_code: code, branch_id: brVal() || undefined, photo_id, phone, auto_create: !!phone });
+      msg($('#rm'), `Принято: клиент ${r.client_code} (${r.client_name}) · ${r.branch}${r.client_created ? '. Новый клиент создан автоматически по коду и телефону с наклейки' : ''}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
       $('#tr').value = ''; $('#cc').value = ''; msg($('#om'), ''); msg($('#pc'), ''); $('#tr').focus();
     } catch (err) { msg($('#rm'), err.message, err.error === 'DUPLICATE_SCAN' ? 'wr' : 'er'); feed.unshift({ ok: 0, track, text: err.message, t: new Date().toLocaleTimeString('ru-RU') }); sound(false); }
     draw(); waText().catch(() => {}); tgLoad().catch(() => {});
@@ -505,11 +509,11 @@ VIEWS.receive = async (el) => {
     const fd = new FormData(); fd.append('image', $('#ph').files[0]);
     msg($('#om'), 'Распознаю фото…', 'wr'); msg($('#pc'), '');
     const r = await api('POST', '/ocr/recognize', fd, true); $('#ph').value = '';
-    shot = r.photo_id ? { id: r.photo_id, tracks: (r.rows || []).map((x) => x.track).filter(Boolean) } : null;
+    shot = { id: r.photo_id || null, tracks: (r.rows || []).map((x) => x.track).filter(Boolean), rows: r.rows || [] };
     if (!r.ok) return msg($('#om'), r.message, 'wr');
     const pick = (x) => {
       $('#tr').value = x.track; $('#cc').value = x.client_code; $('#cc').focus();
-      msg($('#pc'), x.phone_text, { match: 'ok', close: 'wr', no_phone: 'wr' }[x.phone_check] || 'er');
+      msg($('#pc'), x.phone_text, { match: 'ok', close: 'wr', no_phone: 'wr', new_client: 'wr' }[x.phone_check] || 'er');
     };
     pick(r);
     const line = (x) => `${x.track || 'трек не найден'} · ${x.expo || 'EXPO не найден'}${x.status === 'ok' ? '' : ' · проверьте'}`;
@@ -763,7 +767,7 @@ function auditText(a) {
     case 'import.create': return { t: 'Импорт отправлений из Китая', o: d.file ? `файл «${d.file}»` : 'файл', d: `добавлено трек-кодов: ${n(d.ok)}${d.dups ? `, дублей: ${n(d.dups)}` : ''}${d.errors ? `, ошибок: ${n(d.errors)}` : ''}` };
     case 'import.manual': return { t: 'Трек-код добавлен вручную', o: trk(), d: d.client_code ? `для клиента EXPO${d.client_code}` : 'без клиента' };
     case 'import.delete_parcels': return { t: 'Удалены непринятые трек-коды', o: a.import_file ? `загрузка «${a.import_file}»` : 'загрузка', d: `удалено: ${n(d.deleted)}${d.protected ? `, осталось (уже приняты): ${n(d.protected)}` : ''}` };
-    case 'client.create': return { t: d.self_registered ? 'Клиент зарегистрировался сам в Telegram' : 'Создан клиент', o: cli(), d: d.manual_code ? 'личный код задан вручную' : d.self_registered ? (d.username ? '@' + d.username : '') : 'код выдан автоматически' };
+    case 'client.create': return { t: d.self_registered ? 'Клиент зарегистрировался сам в Telegram' : d.auto_created ? 'Клиент создан автоматически при приёмке' : 'Создан клиент', o: cli(), d: d.auto_created ? `по коду и телефону с наклейки${d.phone ? ', тел. ' + d.phone : ''}` : d.manual_code ? 'личный код задан вручную' : d.self_registered ? (d.username ? '@' + d.username : '') : 'код выдан автоматически' };
     case 'client.update': {
       const ch = Object.entries(d).filter(([k]) => FIELD_RU[k] && d[k] && typeof d[k] === 'object').map(([k, v]) => `${FIELD_RU[k]}: ${yn(v.old) ?? '—'} → ${yn(v.new) ?? '—'}`);
       if (d.password) ch.push('пароль кабинета сброшен'); if (d.telegram) ch.push('Telegram отвязан');
