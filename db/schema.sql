@@ -169,6 +169,8 @@ CREATE INDEX IF NOT EXISTS payments_client_idx ON payments(client_id);
 ALTER TABLE parcels ADD COLUMN IF NOT EXISTS reminded_days int NOT NULL DEFAULT 0;
 
 INSERT INTO counters(name,last_value) VALUES ('client_code',1000) ON CONFLICT DO NOTHING;
+-- фамилия клиента больше не используется (только имя); столбец оставлен для старых данных
+ALTER TABLE clients ALTER COLUMN last_name SET DEFAULT '';
 
 -- пока один филиал: «Expo Cargo» (переименовываем стандартный «Астана №1», если его не переименовали вручную)
 UPDATE branches SET name='Expo Cargo' WHERE name='Астана №1' AND (SELECT count(*) FROM branches)=1;

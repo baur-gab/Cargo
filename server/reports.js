@@ -139,7 +139,7 @@ r.get('/', wrap(async (req, res) => res.json(await build(req))));
 r.get('/export.xlsx', wrap(async (req, res) => {
   const d = await build(req);
   const wb = new ExcelJS.Workbook();
-  const name = (c) => `${c.first_name} ${c.last_name}`;
+  const name = (c) => `${c.first_name}`;
   const r1 = (n) => (n == null ? '' : Math.round(n * 10) / 10);
   const sheet = (title, cols, rows) => {
     const ws = wb.addWorksheet(title);

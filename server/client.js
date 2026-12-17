@@ -12,7 +12,7 @@ r.post('/auth/login', wrap(async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM clients WHERE (code::text=$1 OR phone=$1) AND active', [login]);
   const c = rows[0];
   if (!c || !bcrypt.compareSync(String(req.body?.password || ''), c.password_hash)) throw new HttpError(401, 'BAD_CREDENTIALS', 'Неверный код или пароль');
-  res.json({ token: sign({ kind: 'client', id: c.id, code: c.code }), client: { code: c.code, name: `${c.first_name} ${c.last_name}` } });
+  res.json({ token: sign({ kind: 'client', id: c.id, code: c.code }), client: { code: c.code, name: `${c.first_name}` } });
 }));
 
 r.use(client);
