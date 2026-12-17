@@ -387,11 +387,34 @@ r.post('/imports', roles(OWNER, BA), upload.single('file'), wrap(async (req, res
   res.json(out);
 }));
 
+// ручной ввод одного трек-кода (для тестирования): трек + необязательно код клиента EXPO.
+// С кодом клиента товар сразу виден клиенту в кабинете как «В пути»; на складе его всё равно нужно принять.
+r.post('/imports/manual', roles(OWNER, BA), wrap(async (req, res) => {
+  const track = normTrack(req.body.track);
+  if (!/^[A-Z0-9-]{6,40}$/.test(track)) throw new HttpError(400, 'VALIDATION', 'Трек-код: от 6 до 40 латинских букв и цифр');
+  const codeRaw = String(req.body.client_code ?? '').trim().toUpperCase().replace(/^EXP[OО0]?\s*/, '');
+  const branch = await needBranch(req, req.body.branch_id);
+  const out = await tx(async (c) => {
+    let cl = null;
+    if (codeRaw) {
+      cl = (await c.query('SELECT id,code,first_name,last_name,active FROM clients WHERE code=$1', [Number(codeRaw) || 0])).rows[0];
+      if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', `Клиент EXPO${codeRaw} не найден`);
+      if (!cl.active) throw new HttpError(409, 'CLIENT_DISABLED', 'Клиент отключён');
+    }
+    if ((await c.query('SELECT 1 FROM parcels WHERE track=$1', [track])).rows[0]) throw new HttpError(409, 'TRACK_EXISTS', `Трек-код ${track} уже есть в базе`);
+    const imp = (await c.query(`INSERT INTO imports(filename,user_id,branch_id,total,ok) VALUES ('Ручной ввод',$1,$2,1,1) RETURNING id`, [req.user.id, branch])).rows[0];
+    await c.query('INSERT INTO parcels(track,import_id,branch_id,client_id) VALUES ($1,$2,$3,$4)', [track, imp.id, branch, cl?.id || null]);
+    await audit(c, req.user.id, 'import.manual', 'parcel', track, { client_code: cl?.code || null });
+    return { track, client_code: cl?.code || null, client_name: cl ? `${cl.first_name} ${cl.last_name}` : null };
+  });
+  res.json(out);
+}));
+
 r.get('/imports', roles(OWNER, BA), wrap(async (req, res) => {
   const b = branchOf(req);
   const { rows } = await pool.query(
     `SELECT i.*, u.full_name user_name, br.name branch,
-       (SELECT count(*)::int FROM parcels p WHERE p.import_id=i.id AND p.status='in_transit' AND p.client_id IS NULL) removable
+       (SELECT count(*)::int FROM parcels p WHERE p.import_id=i.id AND p.status='in_transit' AND p.received_at IS NULL) removable
        FROM imports i LEFT JOIN users u ON u.id=i.user_id LEFT JOIN branches br ON br.id=i.branch_id
       WHERE ($1::int IS NULL OR i.branch_id=$1) ORDER BY i.id DESC LIMIT 100`, [b]);
   res.json(rows.map(({ error_rows, ...x }) => x));
@@ -401,7 +424,7 @@ r.get('/imports', roles(OWNER, BA), wrap(async (req, res) => {
 r.delete('/imports/:id/parcels', roles(OWNER, BA), wrap(async (req, res) => {
   const b = branchOf(req);
   const { rows } = await pool.query(
-    `DELETE FROM parcels WHERE import_id=$1 AND status='in_transit' AND client_id IS NULL AND ($2::int IS NULL OR branch_id=$2) RETURNING id`,
+    `DELETE FROM parcels WHERE import_id=$1 AND status='in_transit' AND received_at IS NULL AND ($2::int IS NULL OR branch_id=$2) RETURNING id`,
     [req.params.id, b]);
   const kept = await pool.query('SELECT count(*)::int n FROM parcels WHERE import_id=$1', [req.params.id]);
   await audit(pool, req.user.id, 'import.delete_parcels', 'import', req.params.id, { deleted: rows.length, protected: kept.rows[0].n });
@@ -710,11 +733,32 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
 }));
 
 // ---------- журнал ----------
+// поиск в журнале по-русски: «выдача», «оплата», «клиент»… → коды действий
+const AUDIT_WORDS = {
+  'приём': ['parcel.receive'], 'прием': ['parcel.receive'], 'выдач': ['parcel.issue', 'issue.complete'], 'взвеш': ['parcel.weigh', 'weighing.correct'], 'вес': ['parcel.weigh', 'weighing.correct'],
+  'оплат': ['finance.payment', 'finance.payment_cancel'], 'тариф': ['finance.tariff'], 'клиент': ['client.create', 'client.update', 'client.delete', 'client.import'],
+  'удал': ['client.delete', 'import.delete_parcels', 'photo.delete', 'finance.payment_cancel'], 'сотрудник': ['user.create', 'user.update', 'telegram.login'],
+  'импорт': ['import.create', 'import.manual', 'import.delete_parcels', 'client.import'], 'telegram': ['client.telegram_link', 'client.telegram_link_self', 'client.telegram_unlink_self', 'client.telegram_linked', 'telegram.login', 'telegram.mailing'],
+  'рассыл': ['telegram.mailing'], 'копи': ['backup.create'], 'настрой': ['settings.update'], 'фото': ['photo.delete'], 'исправ': ['parcel.correct', 'weighing.correct'],
+};
+const actionsByWord = (q) => { const l = q.toLowerCase(); return l.length < 3 ? [] : Object.entries(AUDIT_WORDS).filter(([k]) => k.startsWith(l) || l.startsWith(k)).flatMap(([, v]) => v); };
 r.get('/audit', roles(OWNER, BA), wrap(async (req, res) => {
   const q = String(req.query.q || '').trim();
   const { rows } = await pool.query(
-    `SELECT a.id,a.created_at,a.action,a.entity,a.entity_id,a.details,u.full_name user_name FROM audit_log a LEFT JOIN users u ON u.id=a.user_id
-      WHERE ($1='' OR a.entity_id ILIKE '%'||$1||'%' OR a.action ILIKE '%'||$1||'%') ORDER BY a.id DESC LIMIT 200`, [q]);
+    `SELECT a.id,a.created_at,a.action,a.entity,a.entity_id,a.details,u.full_name user_name,
+        c.code client_code, trim(c.first_name||' '||c.last_name) client_name,
+        tu.full_name target_name, tu.login target_login, tu.role target_role,
+        im.filename import_file, wc.code weighing_client
+       FROM audit_log a LEFT JOIN users u ON u.id=a.user_id
+       LEFT JOIN clients c ON a.entity='client' AND c.id=(CASE WHEN a.entity_id ~ '^[0-9]{1,9}$' THEN a.entity_id::int END)
+       LEFT JOIN users tu ON a.entity='user' AND tu.id=(CASE WHEN a.entity_id ~ '^[0-9]{1,9}$' THEN a.entity_id::int END)
+       LEFT JOIN imports im ON a.entity='import' AND im.id=(CASE WHEN a.entity_id ~ '^[0-9]{1,9}$' THEN a.entity_id::int END)
+       LEFT JOIN weighings w ON a.entity='weighing' AND w.id=(CASE WHEN a.entity_id ~ '^[0-9]{1,9}$' THEN a.entity_id::int END)
+       LEFT JOIN clients wc ON wc.id=w.client_id
+      WHERE ($1='' OR a.entity_id ILIKE '%'||$1||'%' OR a.action ILIKE '%'||$1||'%' OR a.details::text ILIKE '%'||$1||'%'
+             OR u.full_name ILIKE '%'||$1||'%' OR c.code::text=regexp_replace(upper($1),'^EXP[OО0]?\\s*','')
+             OR (c.first_name||' '||c.last_name) ILIKE '%'||$1||'%' OR a.action=ANY($2))
+      ORDER BY a.id DESC LIMIT 300`, [q, actionsByWord(q)]);
   res.json(rows);
 }));
 
