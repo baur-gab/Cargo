@@ -30,7 +30,7 @@ r.get('/parcels', wrap(async (req, res) => {
 }));
 r.get('/arrivals', wrap(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT received_at::date day, count(*)::int items, array_agg(track ORDER BY id) tracks FROM parcels WHERE client_id=$1 AND received_at IS NOT NULL GROUP BY 1 ORDER BY 1 DESC`, [req.user.id]);
+    `SELECT received_at::date AS day, count(*)::int items, array_agg(track ORDER BY id) tracks FROM parcels WHERE client_id=$1 AND received_at IS NOT NULL GROUP BY 1 ORDER BY 1 DESC`, [req.user.id]);
   res.json(rows);
 }));
 
