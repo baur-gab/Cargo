@@ -1,6 +1,6 @@
 // Фото накладных: сохраняем то, что прислали на распознавание (сайт или бот), и привязываем к принятым посылкам.
 // Файлы лежат на диске сервера (PHOTO_DIR, по умолчанию папка data/photos рядом с кодом), в базе — таблица photos.
-// Автоудаление: когда все посылки с фото выданы клиенту; фото без принятых посылок — через UNLINKED_DAYS дней.
+// Автоудаление: только когда все посылки с фото выданы клиенту. Остальные фото хранятся, пока их не удалит главный администратор.
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
@@ -9,7 +9,6 @@ const { pool, audit } = require('./db');
 const { staff, roles, HttpError } = require('./auth');
 
 const DIR = process.env.PHOTO_DIR || path.join(__dirname, '../data/photos');
-const UNLINKED_DAYS = 7;
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 // сохранить фото; ошибка сохранения не должна мешать распознаванию и приёмке
@@ -44,11 +43,10 @@ async function remove(ids) {
   return rows.length;
 }
 
-// фото, у которых все посылки выданы, и старые фото без принятых посылок
+// фото, у которых все посылки выданы клиенту
 async function cleanup() {
   const { rows } = await pool.query(`SELECT ph.id FROM photos ph
-     WHERE (EXISTS (SELECT 1 FROM parcels p WHERE p.photo_id=ph.id) AND NOT EXISTS (SELECT 1 FROM parcels p WHERE p.photo_id=ph.id AND p.status<>'issued'))
-        OR (NOT EXISTS (SELECT 1 FROM parcels p WHERE p.photo_id=ph.id) AND ph.created_at < now() - make_interval(days => $1))`, [UNLINKED_DAYS]);
+     WHERE EXISTS (SELECT 1 FROM parcels p WHERE p.photo_id=ph.id) AND NOT EXISTS (SELECT 1 FROM parcels p WHERE p.photo_id=ph.id AND p.status<>'issued')`);
   const n = await remove(rows.map((x) => x.id));
   if (n) console.log(`Фото удалено автоматически: ${n}`);
   return n;
