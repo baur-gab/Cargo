@@ -38,4 +38,11 @@ async function init() {
   }
 }
 
-module.exports = { pool, tx, audit, init };
+// бот, через который подключаются клиенты: отдельный клиентский, если он задан, иначе основной
+async function clientBotUsername() {
+  const { rows } = await pool.query("SELECT key,value FROM app_settings WHERE key IN ('telegram_bot_username','telegram_client_token','telegram_client_bot_username')");
+  const s = Object.fromEntries(rows.map((x) => [x.key, x.value]));
+  return (s.telegram_client_token && s.telegram_client_bot_username) || s.telegram_bot_username || null;
+}
+
+module.exports = { pool, tx, audit, init, clientBotUsername };

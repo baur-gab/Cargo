@@ -1,7 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const { pool, audit } = require('./db');
+const { pool, audit, clientBotUsername } = require('./db');
 const { sign, client, HttpError } = require('./auth');
 
 const r = express.Router();
@@ -37,7 +37,7 @@ r.get('/arrivals', wrap(async (req, res) => {
 
 // клиент сам подключает свой Telegram: одноразовая ссылка на бота, по «Старт» бот привязывает чат к этому коду
 r.post('/telegram-link', wrap(async (req, res) => {
-  const bot = (await pool.query("SELECT value FROM app_settings WHERE key='telegram_bot_username'")).rows[0]?.value;
+  const bot = await clientBotUsername();
   if (!bot) throw new HttpError(409, 'BOT_OFF', 'Telegram-бот сейчас недоступен. Попробуйте позже');
   const token = crypto.randomBytes(9).toString('base64url');
   await pool.query('UPDATE clients SET telegram_link_token=$2 WHERE id=$1', [req.user.id, token]);

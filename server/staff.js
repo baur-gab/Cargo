@@ -3,7 +3,7 @@ const multer = require('multer');
 const ExcelJS = require('exceljs');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const { pool, tx, audit } = require('./db');
+const { pool, tx, audit, clientBotUsername } = require('./db');
 const { sign, staff, roles, HttpError } = require('./auth');
 const fin = require('./finance');
 const photos = require('./photos');
@@ -209,7 +209,7 @@ r.post('/clients/:id/telegram-link', roles(OWNER, BA), wrap(async (req, res) => 
   const token = crypto.randomBytes(9).toString('base64url');
   const { rows } = await pool.query('UPDATE clients SET telegram_link_token=$2 WHERE id=$1 RETURNING code', [req.params.id, token]);
   if (!rows[0]) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
-  const bot = (await pool.query("SELECT value FROM app_settings WHERE key='telegram_bot_username'")).rows[0]?.value;
+  const bot = await clientBotUsername();
   if (!bot) throw new HttpError(409, 'BOT_OFF', 'Telegram-бот ещё ни разу не запускался: ссылку сделать нельзя');
   await audit(pool, req.user.id, 'client.telegram_link', 'client', req.params.id, { code: rows[0].code });
   res.json({ url: `https://t.me/${bot}?start=c${token}`, bot });
@@ -756,8 +756,8 @@ const AUDIT_WORDS = {
   'приём': ['parcel.receive'], 'прием': ['parcel.receive'], 'выдач': ['parcel.issue', 'issue.complete'], 'взвеш': ['parcel.weigh', 'weighing.correct'], 'вес': ['parcel.weigh', 'weighing.correct'],
   'оплат': ['finance.payment', 'finance.payment_cancel'], 'тариф': ['finance.tariff'], 'клиент': ['client.create', 'client.update', 'client.delete', 'client.import'],
   'удал': ['client.delete', 'import.delete_parcels', 'photo.delete', 'finance.payment_cancel'], 'сотрудник': ['user.create', 'user.update', 'telegram.login'],
-  'импорт': ['import.create', 'import.manual', 'import.delete_parcels', 'client.import'], 'telegram': ['client.telegram_link', 'client.telegram_link_self', 'client.telegram_unlink_self', 'client.telegram_linked', 'telegram.login', 'telegram.mailing'],
-  'рассыл': ['telegram.mailing'], 'копи': ['backup.create'], 'настрой': ['settings.update'], 'фото': ['photo.delete'], 'исправ': ['parcel.correct', 'weighing.correct'],
+  'импорт': ['import.create', 'import.manual', 'import.delete_parcels', 'client.import'], 'telegram': ['settings.client_bot', 'settings.client_bot_off', 'client.telegram_link', 'client.telegram_link_self', 'client.telegram_unlink_self', 'client.telegram_linked', 'telegram.login', 'telegram.mailing'],
+  'рассыл': ['telegram.mailing'], 'копи': ['backup.create'], 'настрой': ['settings.update', 'settings.client_bot', 'settings.client_bot_off'], 'фото': ['photo.delete'], 'исправ': ['parcel.correct', 'weighing.correct'],
 };
 const actionsByWord = (q) => { const l = q.toLowerCase(); return l.length < 3 ? [] : Object.entries(AUDIT_WORDS).filter(([k]) => k.startsWith(l) || l.startsWith(k)).flatMap(([, v]) => v); };
 r.get('/audit', roles(OWNER, BA), wrap(async (req, res) => {

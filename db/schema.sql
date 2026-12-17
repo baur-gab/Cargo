@@ -188,3 +188,5 @@ CREATE TABLE IF NOT EXISTS photos (
 );
 ALTER TABLE parcels ADD COLUMN IF NOT EXISTS photo_id int REFERENCES photos(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS parcels_photo_idx ON parcels(photo_id);
+-- через какого бота клиент подключил Telegram: NULL/'main' — общий бот, 'client' — отдельный бот для клиентов
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS telegram_bot text;
