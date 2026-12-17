@@ -18,6 +18,10 @@ const readToken = () => {
   return f && fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace(/^﻿/, '').trim() : '';
 };
 const TOKEN = readToken();
+// Режим: main — бот сотрудников (и клиентов, пока отдельного клиентского бота нет); client — отдельный бот только для клиентов.
+// Клиентского бота запускает основной бот сам, когда главный администратор вводит его токен на сайте.
+const MODE = process.env.BOT_MODE === 'client' ? 'client' : 'main';
+const KEY = MODE === 'client' ? 'telegram_client_bot' : 'telegram_bot';
 const SITE = (process.env.SITE_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
 const API = (process.env.TELEGRAM_API || 'https://api.telegram.org').replace(/\/+$/, '');
 const TG = `${API}/bot${TOKEN}`;
@@ -331,14 +335,14 @@ async function clientsOf(chat) {
 async function linkClients(msg, ids, how) {
   const chat = msg.chat.id;
   const { rows } = await pool.query(
-    `UPDATE clients SET telegram_chat_id=$2, telegram_username=$3, telegram_linked_at=now(), telegram_link_token=NULL
-      WHERE id=ANY($1) RETURNING id,code,first_name`, [ids, chat, msg.from?.username || null]);
+    `UPDATE clients SET telegram_chat_id=$2, telegram_username=$3, telegram_linked_at=now(), telegram_link_token=NULL, telegram_bot=$4
+      WHERE id=ANY($1) RETURNING id,code,first_name`, [ids, chat, msg.from?.username || null, MODE]);
   for (const c of rows) {
     await pool.query('INSERT INTO audit_log(user_id,action,entity,entity_id,details) VALUES (NULL,$1,$2,$3,$4)',
       ['client.telegram_linked', 'client', String(c.id), { code: c.code, how, chat_id: chat, username: msg.from?.username || '' }]);
   }
   const codes = rows.map((c) => `<b>EXPO${c.code}</b>`).join(', ');
-  await send(chat, `✅ Готово, ${esc(rows[0].first_name)}! Telegram подключён к коду ${codes}.\n\nКогда ваши товары придут на склад, я пришлю сюда сообщение.`, CLIENT_KB);
+  await send(chat, `✅ Готово${rows[0].first_name ? ', ' + esc(rows[0].first_name) : ''}! Telegram подключён к коду ${codes}.\n\nКогда ваши товары придут на склад, я пришлю сюда сообщение.`, CLIENT_KB);
 }
 // ---------- самостоятельная регистрация клиента ----------
 // Номер берём только из кнопки «Поделиться номером» (его подтверждает Telegram), имя клиент пишет сам.
@@ -382,9 +386,9 @@ async function regCreate(q, st) {
       if (!(await c.query('SELECT 1 FROM clients WHERE code=$1', [code])).rows[0]) break;
     }
     cl = (await c.query(
-      `INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,telegram_chat_id,telegram_username,telegram_linked_at)
+      `INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,telegram_chat_id,telegram_username,telegram_linked_at,telegram_bot)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now()) RETURNING id,code`,
-      [code, st.first, '', st.phone, bcrypt.hashSync(password, 10), st.branch, chat, q.from?.username || null])).rows[0];
+      [code, st.first, '', st.phone, bcrypt.hashSync(password, 10), st.branch, chat, q.from?.username || null, MODE])).rows[0];
     await c.query('INSERT INTO audit_log(user_id,action,entity,entity_id,details) VALUES (NULL,$1,$2,$3,$4)',
       ['client.create', 'client', String(cl.id), { code, self_registered: true, chat_id: chat, username: q.from?.username || '' }]);
     await c.query('COMMIT');
@@ -416,7 +420,7 @@ async function regCallback(q, data) {
 
 async function clientWelcome(chat) {
   await send(chat, 'Здравствуйте! Это бот <b>EXPO CARGO</b>.\n\nНажмите кнопку <b>«📱 Поделиться номером»</b> внизу.\n• Если вы уже наш клиент, я подключу уведомления о ваших товарах.\n• Если нет, зарегистрирую вас и сразу выдам личный код EXPO.', CONTACT_KB);
-  await send(chat, 'Если вы сотрудник склада, нажмите сюда:', kb([[{ text: '👷 Я сотрудник', callback_data: 'staff' }]]));
+  if (MODE === 'main') await send(chat, 'Если вы сотрудник склада, нажмите сюда:', kb([[{ text: '👷 Я сотрудник', callback_data: 'staff' }]]));
 }
 async function handleClient(msg) {
   const chat = msg.chat.id, text = (msg.text || '').trim();
@@ -464,8 +468,13 @@ async function setSetting(key, value) {
 async function outboxLoop() {
   for (;;) {
     try {
-      await setSetting('telegram_bot_seen', new Date().toISOString());
-      const { rows } = await pool.query("SELECT id,chat_id,text,client_id FROM telegram_outbox WHERE status='pending' ORDER BY id LIMIT 25");
+      await setSetting(KEY + '_seen', new Date().toISOString());
+      // каждый бот пишет только своим клиентам: подключённым через него
+      const { rows } = await pool.query(`SELECT o.id,o.chat_id,o.text,o.client_id FROM telegram_outbox o LEFT JOIN clients c ON c.id=o.client_id
+        WHERE o.status='pending' AND ((COALESCE(c.telegram_bot,'main')='client') = $1
+          -- клиентского бота отключили: основной бот пробует сам, чтобы сообщения не висели в очереди вечно
+          OR (NOT $1 AND NOT EXISTS (SELECT 1 FROM app_settings WHERE key='telegram_client_token')))
+        ORDER BY o.id LIMIT 25`, [MODE === 'client']);
       for (const m of rows) {
         try {
           await tg('sendMessage', { chat_id: m.chat_id, text: m.text, disable_web_page_preview: true });
@@ -520,7 +529,7 @@ async function remindersTick(s, force = false) {
     const oldest = Math.floor(Math.max(...all.map((p) => p.age)));
     const d = await fin.clientDebt(pool, g.client_id);
     const tr = all.slice(0, 30).map((p) => p.track).join('\n') + (all.length > 30 ? `\n…и ещё ${all.length - 30}` : '');
-    const text = `Здравствуйте, ${g.first_name}!\n⏰ Напоминаем: на складе EXPO CARGO${g.branch ? ' · ' + g.branch : ''} вас ждут товары — ${all.length} шт., самый давний лежит ${oldest} дн.\n\nТрек-коды:\n${tr}\n\n${d.debt > 0 ? `💰 К оплате: ${tenge(d.debt)}\n` : ''}Ваш код: EXPO${g.code}. Пожалуйста, заберите товар.`;
+    const text = `Здравствуйте${g.first_name ? ', ' + g.first_name : ''}!\n⏰ Напоминаем: на складе EXPO CARGO${g.branch ? ' · ' + g.branch : ''} вас ждут товары — ${all.length} шт., самый давний лежит ${oldest} дн.\n\nТрек-коды:\n${tr}\n\n${d.debt > 0 ? `💰 К оплате: ${tenge(d.debt)}\n` : ''}Ваш код: EXPO${g.code}. Пожалуйста, заберите товар.`;
     await pool.query('INSERT INTO telegram_outbox(batch_id,client_id,chat_id,text) VALUES ($1,$2,$3,$4)', [`remind-${localDate()}`, g.client_id, g.telegram_chat_id, text]);
     await pool.query('UPDATE parcels SET reminded_days=$2 WHERE id=ANY($1)', [all.map((p) => p.id), g.level]);
   }
@@ -567,8 +576,7 @@ async function autoLoop() {
   for (;;) {
     try {
       const s = await settings();
-      await remindersTick(s);
-      await reportTick(s);
+      if (MODE === 'main') { await remindersTick(s); await reportTick(s); } // напоминания ставятся в очередь, а отправляет их бот, через которого клиент подключён
     } catch (e) { console.error('Автозадачи:', e.message); }
     await sleep(60000);
   }
@@ -577,8 +585,9 @@ async function autoLoop() {
 async function handleCallback(q) {
   const chat = q.message?.chat?.id, data = q.data || '';
   const answer = (text) => tg('answerCallbackQuery', { callback_query_id: q.id, text }).catch(() => {});
-  if (data === 'staff') { await answer(''); regState.delete(chat); return askLogin(chat); }
   if (/^regb?:/.test(data)) return regCallback(q, data);
+  if (MODE === 'client') return answer('');
+  if (data === 'staff') { await answer(''); regState.delete(chat); return askLogin(chat); }
   const link = chat && await getLink(chat);
   if (!link) { await answer('Нужно войти'); return askLogin(chat); }
 
@@ -627,13 +636,22 @@ async function handleCallback(q) {
 
 async function handleMessage(msg) {
   if (msg.chat?.type !== 'private') return; // только личные чаты
+  if (MODE === 'client') return handleClient(msg); // отдельный бот для клиентов: только клиентские функции
   const chat = msg.chat.id, text = (msg.text || '').trim();
   const st = loginState.get(chat);
   if (st && !/^\/(start|cancel)/.test(text)) return handleLogin(msg, st);
   if (st) loginState.delete(chat);
 
   const link = await getLink(chat);
-  if (!link) return handleClient(msg); // не сотрудник — значит клиент
+  if (!link) {
+    // есть отдельный бот для клиентов: новых клиентов направляем туда; уже подключённые здесь пока продолжают работать
+    const cb = await clientBotName();
+    if (cb && !regState.get(chat) && !msg.contact && !(await clientsOf(chat)).length) {
+      return send(chat, `Это бот для сотрудников EXPO CARGO.\n\n📦 Клиентам: откройте наш бот для клиентов @${esc(cb)} и нажмите «Старт».`,
+        kb([[{ text: '📦 Открыть бот для клиентов', url: `https://t.me/${cb}` }], [{ text: '👷 Я сотрудник', callback_data: 'staff' }]]));
+    }
+    return handleClient(msg); // не сотрудник — значит клиент
+  }
   if (text === '/logout') {
     await pool.query('DELETE FROM staff_telegram WHERE chat_id=$1', [chat]);
     await tg('deleteMyCommands', { scope: { type: 'chat', chat_id: chat } }).catch(() => {});
@@ -664,6 +682,43 @@ async function handleMessage(msg) {
   return help(chat, link);
 }
 
+// ---------- отдельный бот для клиентов ----------
+// Токен клиентского бота главный администратор вводит на сайте («Telegram» → «Бот для клиентов»).
+// Основной бот следит за ним и запускает/перезапускает клиентского бота как дочерний процесс.
+async function clientBotName() {
+  const { rows } = await pool.query("SELECT key,value FROM app_settings WHERE key IN ('telegram_client_token','telegram_client_bot_username')");
+  const s = Object.fromEntries(rows.map((x) => [x.key, x.value]));
+  return s.telegram_client_token && s.telegram_client_bot_username ? s.telegram_client_bot_username : null;
+}
+let child = null, childToken = '';
+function startChild(token) {
+  const { spawn } = require('child_process');
+  child = spawn(process.execPath, [__filename], { stdio: 'inherit', env: { ...process.env, TELEGRAM_TOKEN: token, TELEGRAM_TOKEN_FILE: '', BOT_MODE: 'client',
+    BOT_LOCK_PORT: String(Number(process.env.BOT_LOCK_PORT || 8101) + 1) } });
+  const me = child;
+  me.on('exit', (code) => {
+    if (child === me) child = null;
+    // неверный токен (код 3) не перезапускаем, пока на сайте не введут новый; остальные сбои — через 15 секунд
+    if (code !== 3 && childToken === token) setTimeout(() => { if (!child && childToken === token) startChild(token); }, 15000);
+  });
+}
+async function superviseClientBot() {
+  const stop = () => { if (child) child.kill(); };
+  process.on('exit', stop);
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stop(); process.exit(0); });
+  for (;;) {
+    try {
+      const t = (await pool.query("SELECT value FROM app_settings WHERE key='telegram_client_token'")).rows[0]?.value || '';
+      if (t !== childToken) {
+        childToken = t;
+        if (child) { child.kill(); child = null; await sleep(1500); }
+        if (t) { console.log('Запускаю бот для клиентов…'); startChild(t); }
+      }
+    } catch (e) { console.error('Бот для клиентов:', e.message); }
+    await sleep(15000);
+  }
+}
+
 // ---------- запуск ----------
 async function main() {
   if (!TOKEN) {
@@ -681,7 +736,8 @@ async function main() {
   await pool.query(`CREATE TABLE IF NOT EXISTS staff_telegram (chat_id bigint PRIMARY KEY,
     user_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE, branch_id int REFERENCES branches(id), linked_at timestamptz NOT NULL DEFAULT now())`);
   const me = await tg('getMe');
-  await setSetting('telegram_bot_username', me.username);
+  await setSetting(KEY + '_username', me.username);
+  if (MODE === 'client') await pool.query("DELETE FROM app_settings WHERE key='telegram_client_bot_error'");
   // команды для всех (клиенты) и отдельно для сотрудников — в их чатах
   await tg('setMyCommands', { commands: [
     { command: 'start', description: 'Подключить уведомления / помощь' },
@@ -689,12 +745,14 @@ async function main() {
     { command: 'pay', description: 'Сколько к оплате' },
     { command: 'history', description: 'История посылок и оплат' },
   ] }).catch(() => {});
-  for (const s of (await pool.query('SELECT chat_id FROM staff_telegram')).rows) {
+  if (MODE === 'main') for (const s of (await pool.query('SELECT chat_id FROM staff_telegram')).rows) {
     await tg('setMyCommands', { commands: STAFF_CMDS, scope: { type: 'chat', chat_id: Number(s.chat_id) } }).catch(() => {});
   }
   console.log(`Telegram-бот @${me.username} запущен. Сайт: ${SITE}`);
   outboxLoop();
   autoLoop();
+  if (MODE === 'main') superviseClientBot();
+  else setInterval(() => { if (process.ppid === 1) process.exit(0); }, 10000); // основной бот остановлен — останавливаемся и мы
 
   let offset = 0;
   const queues = new Map();
@@ -704,7 +762,10 @@ async function main() {
       updates = await tg('getUpdates', { offset, timeout: 50, allowed_updates: ['message', 'callback_query'] });
     } catch (e) {
       if (e.code === 409) console.log('Этот бот уже запущен в другом окне или на другом компьютере. Жду 30 секунд…');
-      else if (e.code === 401) { console.log('Токен бота неверный. Запустите set-telegram-token.cmd заново.'); process.exit(1); }
+      else if (e.code === 401) {
+        if (MODE === 'client') { await setSetting('telegram_client_bot_error', 'Telegram не принял токен бота для клиентов'); console.log('Токен клиентского бота неверный.'); process.exit(3); }
+        console.log('Токен бота неверный. Запустите set-telegram-token.cmd заново.'); process.exit(1);
+      }
       else console.log('Нет связи с Telegram:', e.message);
       await sleep(e.code === 409 ? 30000 : 5000);
       continue;

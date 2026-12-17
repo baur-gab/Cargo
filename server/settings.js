@@ -24,6 +24,8 @@ r.get('/auto', wrap(async (req, res) => {
     reminders_enabled: s.reminders_enabled === '1', reminder_days: s.reminder_days, report_enabled: s.report_enabled === '1', report_time: s.report_time,
     report_last: s.report_last || null, backup_keep: Number(s.backup_keep), backup_last: s.backup_last || null, backup_error: s.backup_error || null,
     bot: s.telegram_bot_username || null, bot_alive: !!s.telegram_bot_seen && Date.now() - new Date(s.telegram_bot_seen) < 3 * 60e3,
+    client_bot: s.telegram_client_token ? (s.telegram_client_bot_username || null) : null,
+    client_bot_alive: !!s.telegram_client_token && !!s.telegram_client_bot_seen && Date.now() - new Date(s.telegram_client_bot_seen) < 3 * 60e3,
     owners, clients_linked: linked, backups: backup.list().slice(0, 10), backup_dir: backup.DIR,
   });
 }));
@@ -59,6 +61,46 @@ r.post('/backup-now', wrap(async (req, res) => {
 // для бота: вечерний отчёт «прислать сейчас»
 r.post('/report-now', wrap(async (req, res) => {
   await pool.query("INSERT INTO app_settings(key,value) VALUES ('report_request','1') ON CONFLICT (key) DO UPDATE SET value='1'");
+  res.json({ ok: true });
+}));
+
+// отдельный бот для клиентов: токен от @BotFather хранится только на сервере и целиком назад не показывается.
+// Основной бот (сотрудники) сам запускает клиентского, как только токен сохранён.
+const TG_API = (process.env.TELEGRAM_API || 'https://api.telegram.org').replace(/\/+$/, '');
+const mask = (t) => (t ? t.split(':')[0] + ':••••••' + t.slice(-4) : null);
+const put = (k, v) => pool.query('INSERT INTO app_settings(key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2', [k, v]);
+
+r.get('/client-bot', wrap(async (req, res) => {
+  const s = await getAll();
+  const t = s.telegram_client_token || null;
+  res.json({
+    set: !!t, token: mask(t), bot: t ? s.telegram_client_bot_username || null : null,
+    alive: !!t && !!s.telegram_client_bot_seen && Date.now() - new Date(s.telegram_client_bot_seen) < 3 * 60e3,
+    error: t ? s.telegram_client_bot_error || null : null, main_bot: s.telegram_bot_username || null,
+  });
+}));
+
+r.put('/client-bot', wrap(async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  if (!/^\d{5,15}:[A-Za-z0-9_-]{30,60}$/.test(token)) throw new HttpError(400, 'VALIDATION', 'Это не похоже на токен. Он выглядит так: 1234567890:AAH…, скопируйте его из @BotFather целиком');
+  const s = await getAll();
+  let me;
+  try {
+    const r2 = await fetch(`${TG_API}/bot${token}/getMe`, { signal: AbortSignal.timeout(10000) });
+    me = await r2.json();
+  } catch (e) { throw new HttpError(502, 'TG', 'Не удалось связаться с Telegram, попробуйте ещё раз'); }
+  if (!me?.ok) throw new HttpError(400, 'VALIDATION', 'Telegram не принял этот токен. Проверьте, что скопировали его полностью');
+  if (s.telegram_bot_username && me.result.username === s.telegram_bot_username) throw new HttpError(400, 'VALIDATION', 'Это бот для сотрудников. Для клиентов нужен отдельный новый бот');
+  await put('telegram_client_token', token);
+  await put('telegram_client_bot_username', me.result.username);
+  await pool.query("DELETE FROM app_settings WHERE key IN ('telegram_client_bot_error','telegram_client_bot_seen')");
+  await audit(pool, req.user.id, 'settings.client_bot', 'settings', 'client_bot', { bot: me.result.username });
+  res.json({ ok: true, bot: me.result.username });
+}));
+
+r.delete('/client-bot', wrap(async (req, res) => {
+  await pool.query("DELETE FROM app_settings WHERE key IN ('telegram_client_token','telegram_client_bot_username','telegram_client_bot_error','telegram_client_bot_seen')");
+  await audit(pool, req.user.id, 'settings.client_bot_off', 'settings', 'client_bot', {});
   res.json({ ok: true });
 }));
 

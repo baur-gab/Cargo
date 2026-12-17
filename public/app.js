@@ -813,6 +813,8 @@ function auditText(a) {
       if ('report_enabled' in d) ch.push(`вечерний отчёт ${d.report_enabled === '1' ? 'включён' : 'выключен'}`); if (d.report_time) ch.push(`время отчёта ${d.report_time}`); if (d.backup_keep) ch.push(`хранить копий: ${d.backup_keep}`);
       return { t: 'Изменены настройки', o: 'напоминания, отчёт, копии', d: ch.join('; ') };
     }
+    case 'settings.client_bot': return { t: 'Подключён бот для клиентов', o: d.bot ? '@' + d.bot : '', d: '' };
+    case 'settings.client_bot_off': return { t: 'Отключён бот для клиентов', o: '', d: '' };
     case 'backup.create': return { t: d.reason === 'auto' ? 'Автоматическая резервная копия базы' : 'Резервная копия базы', o: `файл ${a.entity_id}`, d: '' };
     case 'photo.delete': return { t: d.all ? 'Удалены все фото накладных' : 'Удалены фото накладных', o: 'фото', d: `удалено: ${n(d.deleted)}` };
     case 'branch.create': return { t: 'Создан филиал', o: d.name || '', d: '' };
@@ -839,8 +841,9 @@ VIEWS.telegram = async (el) => {
   if (S.user.role !== 'owner') { el.innerHTML = '<div class="card"><div class="empty">Настройки Telegram меняет главный администратор</div></div>'; return; }
   const s = await autoSettings();
   const link = s.bot ? `https://t.me/${s.bot}` : '';
+  const cbot = s.client_bot || s.bot, clink = cbot ? `https://t.me/${cbot}` : '';
   el.innerHTML = `<div class="cards">
-      ${tile('s1', '#229ed9', 'tg', 'Бот', s.bot ? '@' + esc(s.bot) : 'не запущен', s.bot_alive ? '<span class="up">● работает</span>' : '<span class="down">● не на связи</span>')}
+      ${tile('s1', '#229ed9', 'tg', 'Бот сотрудников', s.bot ? '@' + esc(s.bot) : 'не запущен', s.bot_alive ? '<span class="up">● работает</span>' : '<span class="down">● не на связи</span>')}
       ${tile('s2', '#12a37a', 'users', 'Клиентов в Telegram', fmt(s.clients_linked), 'получают уведомления')}
     </div>
     <div class="grid2b g11">
@@ -853,13 +856,34 @@ VIEWS.telegram = async (el) => {
         ${s.report_last ? `<small style="color:var(--mut)">Последний отчёт: ${dshort(s.report_last)}</small>` : ''}
         <div class="row"><button class="btn" id="ps">Сохранить</button><button class="btn sec" id="pn" ${s.owners.length ? '' : 'disabled'}>Прислать отчёт сейчас</button></div><div id="pm"></div></div></div>
     </div>
+    <div class="card"><h3>Отдельный бот для клиентов</h3>
+      <p class="hint">Бот ${s.bot ? '@' + esc(s.bot) : 'сотрудников'} остаётся для приёмки и выдачи. Клиенты подключаются к своему боту: там посылки, сумма к оплате, история и уведомления.</p>
+      <div class="list">
+        <div class="msg ${s.client_bot ? (s.client_bot_alive ? 'ok' : 'wr') : 'wr'}" id="cbst">${s.client_bot ? `Бот для клиентов: <a href="https://t.me/${esc(s.client_bot)}" target="_blank" rel="noopener">@${esc(s.client_bot)}</a> · ${s.client_bot_alive ? '● работает' : '● запускается, обновите страницу через минуту'}` : 'Бот для клиентов ещё не подключён. Пока клиенты пользуются ботом сотрудников.'}</div>
+        <div id="cberr"></div>
+        <details ${s.client_bot ? '' : 'open'}><summary>Как создать бота в @BotFather</summary><ol style="margin:8px 0 0;padding-left:20px;line-height:1.7">
+          <li>Откройте в Telegram <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> и нажмите «Старт».</li>
+          <li>Отправьте команду <b>/newbot</b>.</li>
+          <li>Введите название, которое увидят клиенты, например <b>EXPO CARGO</b>.</li>
+          <li>Введите имя бота латиницей, оно должно заканчиваться на <b>bot</b>, например <b>expo_cargo_ast_bot</b>.</li>
+          <li>BotFather пришлёт токен вида <b>1234567890:AAH…</b>. Скопируйте его целиком и вставьте ниже.</li></ol></details>
+        <label class="f">Токен бота для клиентов<input id="cbt" autocomplete="off" spellcheck="false" placeholder="${s.client_bot ? 'сохранён, введите новый, чтобы заменить' : '1234567890:AAH…'}"></label>
+        <div class="row"><button class="btn" id="cbs">Сохранить</button>${s.client_bot ? '<button class="btn sec" id="cbd">Отключить</button>' : ''}</div><div id="cbm"></div></div></div>
     <div class="card"><h3>Как клиенту подключить уведомления</h3><ol style="margin:0;padding-left:20px;line-height:1.7">
-      <li>Открыть бота ${link ? `<a href="${link}" target="_blank" rel="noopener">@${esc(s.bot)}</a>` : ''} и нажать «Старт».</li>
+      <li>Открыть бота ${clink ? `<a href="${clink}" target="_blank" rel="noopener">@${esc(cbot)}</a>` : ''} и нажать «Старт». Или в личном кабинете нажать «Подключить Telegram».</li>
       <li>Нажать «📱 Поделиться номером». Номер должен совпасть с номером в базе.</li>
       <li>Если номер другой: «Клиенты» → «Изменить» → «Сделать ссылку для подключения» и отправить её клиенту.</li></ol>
       <p class="hint">В боте клиент видит свои посылки на складе, сумму к оплате и историю.</p></div>`;
   $('#rs').onclick = act(async () => { try { await api('PUT', '/settings/auto', { reminders_enabled: $('#re').checked, reminder_days: $('#rd').value }); msg($('#rm'), 'Сохранено', 'ok'); } catch (e) { msg($('#rm'), e.message); } });
   $('#ps').onclick = act(async () => { try { await api('PUT', '/settings/auto', { report_enabled: $('#pe').checked, report_time: $('#pt').value }); msg($('#pm'), 'Сохранено', 'ok'); } catch (e) { msg($('#pm'), e.message); } });
+  api('GET', '/settings/client-bot').then((c) => { if (c.error) msg($('#cberr'), c.error); else if (c.token) $('#cbt').placeholder = 'сохранён: ' + c.token; }).catch(() => {});
+  $('#cbs').onclick = act(async () => {
+    try { const r = await api('PUT', '/settings/client-bot', { token: $('#cbt').value }); $('#cbt').value = ''; msg($('#cbm'), `Сохранено: @${r.bot}. Бот запустится в течение минуты.`, 'ok'); setTimeout(() => render(), 2500); } catch (e) { msg($('#cbm'), e.message); }
+  });
+  if ($('#cbd')) $('#cbd').onclick = act(async () => {
+    if (!confirm('Отключить бота для клиентов? Клиенты, подключённые к нему, перестанут получать уведомления, пока не подключатся заново.')) return;
+    await api('DELETE', '/settings/client-bot'); render();
+  });
   $('#pn').onclick = act(async () => { await api('POST', '/settings/report-now'); msg($('#pm'), 'Отчёт придёт в Telegram в течение минуты', 'ok'); });
 };
 
