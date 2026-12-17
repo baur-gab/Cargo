@@ -133,14 +133,14 @@ const help = (chat, link) => send(chat,
   '/logout — выйти из бота');
 
 // ---------- приёмка ----------
-const pending = new Map(); // id -> { chat, track, code, photo, t }
-function offer(chat, track, code, photo = null) {
+const pending = new Map(); // id -> { chat, track, code, photo, phone, t }
+function offer(chat, track, code, photo = null, phone = null) {
   const id = crypto.randomBytes(5).toString('hex');
-  pending.set(id, { chat, track, code, photo, t: Date.now() });
+  pending.set(id, { chat, track, code, photo, phone, t: Date.now() });
   for (const [k, v] of pending) if (Date.now() - v.t > 6 * 3600e3) pending.delete(k);
   return id;
 }
-const PHONE_ICON = { match: '🟢', close: '🟡', no_phone: '🟡', mismatch: '🔴', no_client: '🔴', no_code: '⚪' };
+const PHONE_ICON = { new_client: '🆕', match: '🟢', close: '🟡', no_phone: '🟡', mismatch: '🔴', no_client: '🔴', no_code: '⚪' };
 
 async function handlePhoto(msg, link, fileId) {
   const chat = msg.chat.id;
@@ -169,7 +169,7 @@ async function handlePhoto(msg, link, fileId) {
     ];
     if (x.status !== 'ok') lines.push('⚠️ Распознано неуверенно, сверьте с наклейкой');
     if (x.track && x.client_code) {
-      buttons.push([{ text: `✅ Принять${rows.length > 1 ? ` №${i + 1}` : ''}: ${x.track} → EXPO${x.client_code}`, callback_data: `r:${offer(chat, x.track, x.client_code, r.photo_id)}` }]);
+      buttons.push([{ text: `✅ Принять${rows.length > 1 ? ` №${i + 1}` : ''}: ${x.track} → EXPO${x.client_code}`, callback_data: `r:${offer(chat, x.track, x.client_code, r.photo_id, x.phone_check === 'new_client' ? x.phone : null)}` }]);
     } else lines.push('Не хватает данных: введите вручную <code>трек-код код-клиента</code>');
     return lines.join('\n');
   });
@@ -496,9 +496,9 @@ async function handleCallback(q) {
     if (!link.branch_id) { await answer('Сначала выберите филиал'); return askBranch(chat); }
     let text;
     try {
-      const r = await site(link, 'POST', '/receive', { track: p.track, client_code: p.code, branch_id: link.branch_id, photo_id: p.photo || undefined });
+      const r = await site(link, 'POST', '/receive', { track: p.track, client_code: p.code, branch_id: link.branch_id, photo_id: p.photo || undefined, phone: p.phone || undefined, auto_create: !!p.phone });
       pending.delete(data.slice(2));
-      text = `✅ Принято: <code>${esc(r.track)}</code> → клиент EXPO${esc(r.client_code)} (${esc(r.client_name)}) · ${esc(r.branch)}`;
+      text = `✅ Принято: <code>${esc(r.track)}</code> → клиент EXPO${esc(r.client_code)} (${esc(r.client_name)}) · ${esc(r.branch)}${r.client_created ? '\n🆕 Клиент создан автоматически по коду и телефону с наклейки. Имя можно добавить на сайте.' : ''}`;
       await answer('Принято');
     } catch (e) {
       if (e.error === 'DUPLICATE_SCAN') pending.delete(data.slice(2));
