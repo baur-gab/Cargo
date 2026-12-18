@@ -165,3 +165,21 @@ textarea{width:100%;border:1px solid #c4cde0;border-radius:10px;padding:10px 12p
  .scrim{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:19;display:none}
  .side.open~.scrim{display:block}
 }
+
+/* календарь периода */
+.pp{position:absolute;z-index:30;display:flex;gap:12px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(20,30,60,.18);padding:12px}
+.pp-pre{display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--line);padding-right:10px}
+.pp-pre button{border:0;background:none;text-align:left;padding:7px 10px;border-radius:8px;cursor:pointer;color:var(--ink);white-space:nowrap;min-height:auto}
+.pp-pre button:hover{background:#eef2fa}
+.pp-cal{width:252px}
+.pp-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.pp-head button{border:0;background:#eef2fa;width:32px;height:32px;min-height:auto;border-radius:8px;cursor:pointer;font-size:18px}
+.pp-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
+.pp-wd span{font-size:12px;color:var(--mut);text-align:center;padding:4px 0}
+.pp-grid button{border:0;background:none;height:34px;min-height:auto;border-radius:8px;cursor:pointer;color:var(--ink);padding:0}
+.pp-grid button:hover{background:#eef2fa}
+.pp-grid button.today{font-weight:700;color:var(--blue)}
+.pp-grid button.in{background:var(--inbg);border-radius:0}
+.pp-grid button.sel{background:var(--blue);color:#fff}
+.pp-hint{font-size:12px;color:var(--mut);margin-top:6px;text-align:center}
+@media (max-width:820px){.pp{left:0!important;right:auto;flex-direction:column}.pp-pre{flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line);padding:0 0 8px}}
