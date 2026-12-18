@@ -433,18 +433,58 @@ r.delete('/imports/:id/parcels', roles(OWNER, BA), wrap(async (req, res) => {
 }));
 
 // ---------- треки ----------
-r.get('/parcels', wrap(async (req, res) => {
-  const q = normTrack(req.query.q), status = req.query.status || null;
+// список треков: поиск по трек-коду или коду клиента (208 / EXPO208), фильтр по статусу.
+// Отдаёт страницу строк и общее количество найденного (заголовок X-Total-Count и /parcels/count).
+const PARCEL_STATUS = { in_transit: 'В пути', on_stock: 'На складе', issued: 'Выдано' };
+function parcelFilter(req) {
+  const q = normTrack(req.query.q), status = PARCEL_STATUS[req.query.status] ? req.query.status : null;
+  const codeQ = q.replace(/^EXP[OО0]?/, '');
   const b = branchOf(req, req.query.branch_id);
-  const limit = Math.min(Number(req.query.limit) || 50, 200), offset = Number(req.query.offset) || 0;
-  const { rows } = await pool.query(
-    `SELECT p.id,p.track,p.status,p.shipped_at,p.received_at,p.issued_at,p.branch_id,br.name branch,c.code client_code,p.weighing_id,p.photo_id,
-            w.weight_kg
-       FROM parcels p LEFT JOIN clients c ON c.id=p.client_id LEFT JOIN branches br ON br.id=p.branch_id
-       LEFT JOIN weighings w ON w.id=p.weighing_id
-      WHERE ($1='' OR p.track LIKE '%'||$1||'%' OR c.code::text=$1) AND ($2::text IS NULL OR p.status=$2) AND ($3::int IS NULL OR p.branch_id=$3)
-      ORDER BY p.id DESC LIMIT $4 OFFSET $5`, [q, status, b, limit, offset]);
+  return { where: `($1='' OR p.track LIKE '%'||$1||'%' OR ($2<>'' AND c.code::text=$2)) AND ($3::text IS NULL OR p.status=$3) AND ($4::int IS NULL OR p.branch_id=$4)`,
+    params: [q, /^\d{1,5}$/.test(codeQ) ? String(Number(codeQ)) : '', status, b] };
+}
+const PARCEL_FROM = `FROM parcels p LEFT JOIN clients c ON c.id=p.client_id LEFT JOIN branches br ON br.id=p.branch_id
+       LEFT JOIN weighings w ON w.id=p.weighing_id`;
+const PARCEL_COLS = `p.id,p.track,p.status,p.shipped_at,p.received_at,p.issued_at,p.branch_id,br.name branch,c.code client_code,c.first_name client_name,c.phone client_phone,
+            p.weighing_id,p.photo_id,w.weight_kg,w.mode weighing_mode`;
+
+r.get('/parcels', wrap(async (req, res) => {
+  const f = parcelFilter(req);
+  const limit = Math.min(Number(req.query.limit) || 50, 500), offset = Math.max(0, Number(req.query.offset) || 0);
+  const [{ rows }, cnt] = await Promise.all([
+    pool.query(`SELECT ${PARCEL_COLS} ${PARCEL_FROM} WHERE ${f.where} ORDER BY p.id DESC LIMIT ${limit} OFFSET ${offset}`, f.params),
+    pool.query(`SELECT count(*)::int n ${PARCEL_FROM} WHERE ${f.where}`, f.params),
+  ]);
+  res.setHeader('X-Total-Count', String(cnt.rows[0].n));
   res.json(rows);
+}));
+r.get('/parcels/count', wrap(async (req, res) => {
+  const f = parcelFilter(req);
+  res.json({ total: (await pool.query(`SELECT count(*)::int n ${PARCEL_FROM} WHERE ${f.where}`, f.params)).rows[0].n });
+}));
+
+// выгрузка в Excel — все найденные треки с текущими фильтрами (без ограничения на страницу)
+r.get('/parcels/export.xlsx', wrap(async (req, res) => {
+  const f = parcelFilter(req);
+  const { rows } = await pool.query(`SELECT ${PARCEL_COLS} ${PARCEL_FROM} WHERE ${f.where} ORDER BY p.id DESC LIMIT 100000`, f.params);
+  const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Трек-коды');
+  ws.columns = [
+    { header: 'Трек-код', key: 'track', width: 24 }, { header: 'Статус', key: 'status', width: 12 },
+    { header: 'Код клиента', key: 'code', width: 13 }, { header: 'Имя', key: 'name', width: 20 }, { header: 'Телефон', key: 'phone', width: 15 },
+    { header: 'Отправлен', key: 'shipped', width: 12, style: { numFmt: 'dd.mm.yyyy' } },
+    { header: 'Принят', key: 'received', width: 17, style: { numFmt: 'dd.mm.yyyy hh:mm' } },
+    { header: 'Выдан', key: 'issued', width: 17, style: { numFmt: 'dd.mm.yyyy hh:mm' } },
+    { header: 'Вес, кг', key: 'weight', width: 10 }, { header: 'Взвешивание', key: 'wmode', width: 14 },
+  ];
+  // даты в Excel — по времени Казахстана (UTC+5), иначе Excel покажет UTC
+  const local = (d) => (d ? new Date(new Date(d).getTime() + 5 * 3600e3) : null);
+  for (const p of rows) ws.addRow({ track: p.track, status: PARCEL_STATUS[p.status] || p.status, code: p.client_code ? 'EXPO' + p.client_code : '',
+    name: p.client_name || '', phone: p.client_phone || '', shipped: local(p.shipped_at), received: local(p.received_at), issued: local(p.issued_at),
+    weight: p.weight_kg != null ? Number(p.weight_kg) : null, wmode: p.weighing_id ? (p.weighing_mode === 'single' ? 'отдельно' : 'общим весом') : '' });
+  ws.getRow(1).font = { bold: true }; ws.views = [{ state: 'frozen', ySplit: 1 }]; ws.autoFilter = { from: 'A1', to: 'J1' };
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent('Трек-коды.xlsx'));
+  await wb.xlsx.write(res); res.end();
 }));
 
 r.get('/parcels/:track/history', wrap(async (req, res) => {
