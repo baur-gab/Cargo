@@ -775,6 +775,7 @@ VIEWS.issue = async (el) => {
     if (!st || !$('#sc') || e.target.closest('input,select,textarea,button,a,label,summary,form')) return;
     $('#sc').focus();
   };
+  const takeScan = () => { const t = ($('#sc')?.value || '').trim(); if ($('#sc')) $('#sc').value = ''; if (!t) return false; queue.push(t); pump(); return true; };
   const paint = () => {
     if (!st) return;
     const left = st.parcels.filter((p) => !st.done.has(p.track));
@@ -782,11 +783,9 @@ VIEWS.issue = async (el) => {
     if (!$('#sc') || $('#body').dataset.cid !== String(st.client.id)) {
       $('#body').dataset.cid = st.client.id;
       $('#body').innerHTML = `<div class="card"><h3>Клиент ${st.client.code} · ${esc(st.client.first_name)}</h3><div id="ikpi"></div>
-        <div class="scanbox"><input id="sc" placeholder="Сканируйте штрих-коды сканером или введите трек-код и Enter" autocomplete="off" aria-label="Трек-код"></div><div id="scm" style="margin:10px 0"></div><div id="idyn"></div></div>`;
-      $('#sc').onkeydown = (e) => {
-        if (e.key !== 'Enter') return; e.preventDefault(); const t = $('#sc').value.trim(); $('#sc').value = ''; if (!t) return;
-        queue.push(t); pump();
-      };
+        <form id="scf" class="scanbox row" style="flex-wrap:nowrap;gap:8px"><input id="sc" placeholder="Скан или трек-код" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Трек-код" style="flex:1;min-width:0"><button class="btn" id="scb">Добавить</button></form><div id="scm" style="margin:10px 0"></div><div id="idyn"></div></div>`;
+      // Enter со сканера или клавиатуры, «Готово» на телефоне и кнопка «Добавить» — всё отправляет форму
+      $('#scf').onsubmit = (e) => { e.preventDefault(); takeScan(); $('#sc').focus(); };
       $('#sc').focus();
     }
     $('#ikpi').innerHTML = `<div class="kpis"><div class="kpi"><div class="l">Всего к выдаче</div><div class="big">${st.parcels.length}</div></div><div class="kpi"><div class="l">Отсканировано</div><div class="big" style="color:var(--ok)">${st.done.size}</div></div><div class="kpi"><div class="l">Осталось найти</div><div class="big" style="color:${left.length ? 'var(--er)' : 'var(--ok)'}">${left.length}</div></div>${debtBox(st)}</div>
@@ -798,6 +797,7 @@ VIEWS.issue = async (el) => {
     $('#pa').oninput = () => { st.pay.amount = $('#pa').value; };
     $('#pm').onchange = () => { st.pay.method = $('#pm').value; };
     const finish = async (override) => {
+      if (takeScan()) { while (busy || queue.length) await new Promise((r) => setTimeout(r, 50)); if (!st) return; }
       const paid = Number(String(st.pay.amount || '').replace(',', '.').replace(/\s/g, '')) || 0;
       if (st.debt > 0 && paid < st.debt && !confirm(`Клиент должен ${tg(st.debt)}, а оплата ${tg(paid)}. Остаток ${tg(st.debt - paid)} останется долгом. Выдать?`)) return;
       try {
