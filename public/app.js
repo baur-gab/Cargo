@@ -585,17 +585,39 @@ VIEWS.photos = async (el) => {
 
 VIEWS.parcels = async (el) => {
   head('Все трек-коды', 'Поиск по трек-коду или личному коду клиента');
-  el.innerHTML = `<div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Трек-код или код клиента" style="flex:1;min-width:220px"><select id="st"><option value="">Все статусы</option><option value="in_transit">В пути</option><option value="on_stock">На складе</option><option value="issued">Выдано</option></select></div><div class="tbl" id="tb"></div></div><div id="hist"></div>`;
-  const list = async () => {
-    const rows = await api('GET', `/parcels?q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}`);
-    $('#tb').innerHTML = `<table><thead><tr><th>Трек-код</th><th>Статус</th><th>Клиент</th><th>Отправлен</th><th>Принят</th><th>Выдан</th><th>Вес</th></tr></thead><tbody>${rows.map((p) => `<tr><td><a href="#" data-h="${esc(p.track)}" class="mono">${esc(p.track)}</a></td><td>${stTag(p.status, p.branch)}</td><td>${p.client_code ?? '—'}</td><td>${dd(p.shipped_at)}</td><td>${dd(p.received_at)}</td><td>${dd(p.issued_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '—'}${p.photo_id && S.user.role !== 'warehouse' ? ` <button class="btn sec" data-ph="${p.photo_id}" style="min-height:32px;padding:0 8px" title="Фото накладной">📷</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
+  el.innerHTML = `<div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Трек-код или код клиента" style="flex:1;min-width:220px"><select id="st"><option value="">Все статусы</option><option value="in_transit">В пути</option><option value="on_stock">На складе</option><option value="issued">Выдано</option></select><button class="btn sec" id="px">⬇ Excel</button></div>
+    <div id="pn" class="hint" style="margin:0 0 8px"></div><div class="tbl" id="tb"></div><div id="pmore" style="margin-top:12px;text-align:center"></div><div id="pxm"></div></div><div id="hist"></div>`;
+  const PAGE = 100; let rows = [], total = 0, seq = 0;
+  const qs = () => `q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}`;
+  const row = (p) => `<tr><td><a href="#" data-h="${esc(p.track)}" class="mono">${esc(p.track)}</a></td><td>${stTag(p.status, p.branch)}</td><td>${p.client_code ?? '—'}</td><td>${dd(p.shipped_at)}</td><td>${dd(p.received_at)}</td><td>${dd(p.issued_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '—'}${p.photo_id && S.user.role !== 'warehouse' ? ` <button class="btn sec" data-ph="${p.photo_id}" style="min-height:32px;padding:0 8px" title="Фото накладной">📷</button>` : ''}</td></tr>`;
+  const paint = () => {
+    $('#pn').textContent = total ? `Найдено: ${total.toLocaleString('ru-RU')}${rows.length < total ? `, показано ${rows.length}` : ''}` : '';
+    $('#tb').innerHTML = `<table><thead><tr><th>Трек-код</th><th>Статус</th><th>Клиент</th><th>Отправлен</th><th>Принят</th><th>Выдан</th><th>Вес</th></tr></thead><tbody>${rows.map(row).join('') || '<tr><td colspan="7" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
+    $('#pmore').innerHTML = rows.length < total ? `<button class="btn sec" id="pm">Показать ещё ${Math.min(PAGE, total - rows.length)}</button>` : '';
+    if ($('#pm')) $('#pm').onclick = act(() => list(true));
     document.querySelectorAll('[data-ph]').forEach((b) => (b.onclick = () => showPhoto(b.dataset.ph)));
     document.querySelectorAll('[data-h]').forEach((a) => (a.onclick = act(async (e) => {
       e.preventDefault(); const h = await api('GET', `/parcels/${encodeURIComponent(a.dataset.h)}/history`);
       $('#hist').innerHTML = `<div class="card"><h3>История ${esc(a.dataset.h)}</h3><div class="list">${h.map((x) => `<div class="li"><b>${esc(x.action)}</b><span style="flex:1;color:var(--mut)">${esc(JSON.stringify(x.details))}</span><small>${dt(x.created_at)} · ${esc(x.user_name || '')}</small></div>`).join('') || '<div class="empty">Событий нет</div>'}</div></div>`;
     })));
   };
-  let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); }; $('#st').onchange = list; await list();
+  const list = async (more = false) => {
+    const my = ++seq;
+    const [page, cnt] = await Promise.all([api('GET', `/parcels?${qs()}&limit=${PAGE}&offset=${more ? rows.length : 0}`), more ? null : api('GET', `/parcels/count?${qs()}`)]);
+    if (my !== seq) return; // пока ждали, фильтр поменяли
+    rows = more ? rows.concat(page) : page; if (cnt) total = cnt.total;
+    paint();
+  };
+  $('#px').onclick = act(async () => {
+    $('#px').disabled = true;
+    try {
+      const r = await fetch('/api/parcels/export.xlsx?' + qs(), { headers: { Authorization: 'Bearer ' + S.token } });
+      if (!r.ok) throw new Error('Не удалось сделать выгрузку');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = `Трек-коды-${ymd(new Date())}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      msg($('#pxm'), '');
+    } catch (e) { msg($('#pxm'), e.message); } finally { $('#px').disabled = false; }
+  });
+  let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(act(() => list()), 250); }; $('#st').onchange = act(() => list()); await list();
 };
 
 const tg = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU') + ' ₸';
