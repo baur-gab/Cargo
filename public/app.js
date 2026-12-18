@@ -586,9 +586,10 @@ VIEWS.photos = async (el) => {
 VIEWS.parcels = async (el) => {
   head('Все трек-коды', 'Поиск по трек-коду или личному коду клиента');
   el.innerHTML = `<div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Трек-код или код клиента" style="flex:1;min-width:220px"><select id="st"><option value="">Все статусы</option><option value="in_transit">В пути</option><option value="on_stock">На складе</option><option value="issued">Выдано</option></select><button class="btn sec" id="px">⬇ Excel</button></div>
+    <div class="row" style="margin:-4px 0 12px;gap:8px;align-items:center"><span class="hint" style="margin:0">Период</span><select id="pdb"><option value="received">по дате приёмки</option><option value="shipped">по дате отправки</option><option value="issued">по дате выдачи</option></select><input type="date" id="pfrom" aria-label="с"><span>—</span><input type="date" id="pto" aria-label="по"><button class="btn sec" id="pclr" type="button">Сбросить</button></div>
     <div id="pn" class="hint" style="margin:0 0 8px"></div><div class="tbl" id="tb"></div><div id="pmore" style="margin-top:12px;text-align:center"></div><div id="pxm"></div></div><div id="hist"></div>`;
   const PAGE = 100; let rows = [], total = 0, seq = 0;
-  const qs = () => `q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}`;
+  const qs = () => `q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}` + ($('#pfrom').value || $('#pto').value ? `&date_by=${$('#pdb').value}&from=${$('#pfrom').value}&to=${$('#pto').value}` : '');
   const row = (p) => `<tr><td><a href="#" data-h="${esc(p.track)}" class="mono">${esc(p.track)}</a></td><td>${stTag(p.status, p.branch)}</td><td>${p.client_code ?? '—'}</td><td>${dd(p.shipped_at)}</td><td>${dd(p.received_at)}</td><td>${dd(p.issued_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '—'}${p.photo_id && S.user.role !== 'warehouse' ? ` <button class="btn sec" data-ph="${p.photo_id}" style="min-height:32px;padding:0 8px" title="Фото накладной">📷</button>` : ''}</td></tr>`;
   const paint = () => {
     $('#pn').textContent = total ? `Найдено: ${total.toLocaleString('ru-RU')}${rows.length < total ? `, показано ${rows.length}` : ''}` : '';
@@ -617,7 +618,11 @@ VIEWS.parcels = async (el) => {
       msg($('#pxm'), '');
     } catch (e) { msg($('#pxm'), e.message); } finally { $('#px').disabled = false; }
   });
-  let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(act(() => list()), 250); }; $('#st').onchange = act(() => list()); await list();
+  let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(act(() => list()), 250); }; // выбрали статус «Выдано» — период удобнее считать по дате выдачи, «На складе» — по дате приёмки
+  $('#st').onchange = act(() => { if ($('#st').value === 'issued') $('#pdb').value = 'issued'; else if ($('#st').value === 'on_stock') $('#pdb').value = 'received'; return list(); });
+  for (const id of ['#pdb', '#pfrom', '#pto']) $(id).onchange = act(() => list());
+  $('#pclr').onclick = act(() => { $('#pfrom').value = ''; $('#pto').value = ''; return list(); });
+  await list();
 };
 
 const tg = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU') + ' ₸';

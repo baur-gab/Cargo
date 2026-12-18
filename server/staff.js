@@ -440,8 +440,13 @@ function parcelFilter(req) {
   const q = normTrack(req.query.q), status = PARCEL_STATUS[req.query.status] ? req.query.status : null;
   const codeQ = q.replace(/^EXP[OО0]?/, '');
   const b = branchOf(req, req.query.branch_id);
-  return { where: `($1='' OR p.track LIKE '%'||$1||'%' OR ($2<>'' AND c.code::text=$2)) AND ($3::text IS NULL OR p.status=$3) AND ($4::int IS NULL OR p.branch_id=$4)`,
-    params: [q, /^\d{1,5}$/.test(codeQ) ? String(Number(codeQ)) : '', status, b] };
+  // период: по дате приёмки (по умолчанию), отправки или выдачи; даты — по времени Казахстана (UTC+5)
+  const col = { received: 'p.received_at', shipped: 'p.shipped_at', issued: 'p.issued_at' }[req.query.date_by] || 'p.received_at';
+  const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+  const local = `((${col} AT TIME ZONE 'UTC') + interval '5 hours')::date`;
+  return { where: `($1='' OR p.track LIKE '%'||$1||'%' OR ($2<>'' AND c.code::text=$2)) AND ($3::text IS NULL OR p.status=$3) AND ($4::int IS NULL OR p.branch_id=$4)
+        AND ($5::date IS NULL OR ${local} >= $5::date) AND ($6::date IS NULL OR ${local} <= $6::date)`,
+    params: [q, /^\d{1,5}$/.test(codeQ) ? String(Number(codeQ)) : '', status, b, day(req.query.from), day(req.query.to)] };
 }
 const PARCEL_FROM = `FROM parcels p LEFT JOIN clients c ON c.id=p.client_id LEFT JOIN branches br ON br.id=p.branch_id
        LEFT JOIN weighings w ON w.id=p.weighing_id`;
