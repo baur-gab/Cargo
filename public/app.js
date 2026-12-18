@@ -737,7 +737,7 @@ VIEWS.issue = async (el) => {
       const r = await api('POST', '/issue/scan', { track: t, client_id: st?.client.id });
       if (!st) { if (!(await open(String(r.owner_code)))) return false; }
       if (st.done.has(r.track)) { msg($('#scm'), `Повторное сканирование: ${r.track} уже отмечен`, 'wr'); return true; }
-      st.done.add(r.track); paint(); $('#scm').innerHTML = `<div class="msg ok">Клиент EXPO${r.owner_code} · ${esc(r.track)} проверен</div>`; return true;
+      st.done.add(r.track); st.last = r.track; paint(); $('#scm').innerHTML = `<div class="msg ok">Клиент EXPO${r.owner_code} · ${esc(r.track)} проверен</div>`; return true;
     } catch (err) { if (st) msg($('#scm'), err.message, 'er'); else msg($('#sm'), err.message); return false; }
   };
   $('#iph').onchange = act(async () => {
@@ -749,31 +749,60 @@ VIEWS.issue = async (el) => {
     if (!st) { const c = r.rows.find((x) => x.client_code); if (c) await open(c.client_code); else msg($('#sm'), ''); }
     for (const x of r.rows) if (x.track) await scanTrack(x.track);
   });
+  // звук для ручного сканера: короткий высокий — принято, низкий двойной — ошибка/повтор
+  const beep = (ok) => { try {
+    const C = beep.ctx || (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
+    (ok ? [[880, 0]] : [[220, 0], [220, 0.16]]).forEach(([f, t]) => { const o = C.createOscillator(), g = C.createGain(); o.frequency.value = f; o.type = ok ? 'sine' : 'square'; g.gain.value = 0.08; o.connect(g); g.connect(C.destination); o.start(C.currentTime + t); o.stop(C.currentTime + t + 0.12); });
+  } catch {} };
+  const norm = (t) => String(t || '').replace(/\s+/g, '').toUpperCase();
+  // сканы идут очередью: сканер «печатает» быстро, ни один код не теряется
+  const queue = []; let busy = false;
+  const pump = async () => {
+    if (busy) return; busy = true;
+    try {
+      while (queue.length && st) {
+        const t = queue.shift(), k = norm(t);
+        const own = st.parcels.find((p) => norm(p.track) === k);
+        if (own && st.done.has(own.track)) { beep(false); msg($('#scm'), `Повтор: ${own.track} уже отмечен`, 'wr'); continue; }
+        if (own) { st.done.add(own.track); st.last = own.track; beep(true); paint(); $('#scm').innerHTML = `<div class="msg ok">✓ ${esc(own.track)} — отмечен</div>`; continue; }
+        const before = st.done.size; const ok = await scanTrack(t);
+        beep(ok && st && st.done.size > before);
+      }
+    } finally { busy = false; }
+  };
+  // клик по пустому месту возвращает курсор в поле скана, чтобы сканер всегда «печатал» туда
+  el.onclick = (e) => {
+    if (!st || !$('#sc') || e.target.closest('input,select,textarea,button,a,label,summary,form')) return;
+    $('#sc').focus();
+  };
   const paint = () => {
     if (!st) return;
     const left = st.parcels.filter((p) => !st.done.has(p.track));
     const ok = left.length === 0 && st.parcels.length > 0;
-    $('#body').innerHTML = `<div class="card"><h3>Клиент ${st.client.code} · ${esc(st.client.first_name)}</h3>
-      <div class="kpis"><div class="kpi"><div class="l">Всего к выдаче</div><div class="big">${st.parcels.length}</div></div><div class="kpi"><div class="l">Отсканировано</div><div class="big" style="color:var(--ok)">${st.done.size}</div></div><div class="kpi"><div class="l">Осталось найти</div><div class="big" style="color:${left.length ? 'var(--er)' : 'var(--ok)'}">${left.length}</div></div>${debtBox(st)}</div>
-      <div class="bar" style="margin:14px 0" role="progressbar" aria-valuenow="${st.done.size}" aria-valuemax="${st.parcels.length}"><i style="width:${st.parcels.length ? (st.done.size / st.parcels.length) * 100 : 0}%"></i></div>
-      <div class="scanbox"><input id="sc" placeholder="Сканируйте или введите трек-код" autocomplete="off" aria-label="Трек-код"></div><div id="scm" style="margin:10px 0"></div>
-      <div class="list">${st.parcels.map((p) => `<div class="li ${st.done.has(p.track) ? 'done' : 'miss'}"><span class="mono" style="flex:1">${esc(p.track)}</span>${st.done.has(p.track) ? '<span class="tag ok">проверен</span>' : '<span class="tag wr">не найден</span>'}</div>`).join('') || '<div class="empty">На складе нет товаров этого клиента</div>'}</div>
+    if (!$('#sc') || $('#body').dataset.cid !== String(st.client.id)) {
+      $('#body').dataset.cid = st.client.id;
+      $('#body').innerHTML = `<div class="card"><h3>Клиент ${st.client.code} · ${esc(st.client.first_name)}</h3><div id="ikpi"></div>
+        <div class="scanbox"><input id="sc" placeholder="Сканируйте штрих-коды сканером или введите трек-код и Enter" autocomplete="off" aria-label="Трек-код"></div><div id="scm" style="margin:10px 0"></div><div id="idyn"></div></div>`;
+      $('#sc').onkeydown = (e) => {
+        if (e.key !== 'Enter') return; e.preventDefault(); const t = $('#sc').value.trim(); $('#sc').value = ''; if (!t) return;
+        queue.push(t); pump();
+      };
+      $('#sc').focus();
+    }
+    $('#ikpi').innerHTML = `<div class="kpis"><div class="kpi"><div class="l">Всего к выдаче</div><div class="big">${st.parcels.length}</div></div><div class="kpi"><div class="l">Отсканировано</div><div class="big" style="color:var(--ok)">${st.done.size}</div></div><div class="kpi"><div class="l">Осталось найти</div><div class="big" style="color:${left.length ? 'var(--er)' : 'var(--ok)'}">${left.length}</div></div>${debtBox(st)}</div>
+      <div class="bar" style="margin:14px 0" role="progressbar" aria-valuenow="${st.done.size}" aria-valuemax="${st.parcels.length}"><i style="width:${st.parcels.length ? (st.done.size / st.parcels.length) * 100 : 0}%"></i></div>`;
+    $('#idyn').innerHTML = `<div class="list">${st.parcels.map((p) => `<div class="li ${st.done.has(p.track) ? 'done' : 'miss'}${st.last === p.track ? ' just' : ''}"><span class="mono" style="flex:1">${esc(p.track)}</span>${st.done.has(p.track) ? '<span class="tag ok">проверен</span>' : '<span class="tag wr">не найден</span>'}</div>`).join('') || '<div class="empty">На складе нет товаров этого клиента</div>'}</div>
       <div class="form" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))"><label class="f">Оплата при выдаче, ₸<input id="pa" inputmode="decimal" value="${esc(st.pay.amount)}" placeholder="0 — без оплаты"></label>
         <label class="f">Способ<select id="pm">${Object.entries(st.methods).map(([k, v]) => `<option value="${k}" ${st.pay.method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
-      <div class="row" style="margin-top:14px"><button class="btn" id="fin" ${ok ? '' : 'disabled'}>Завершить выдачу</button>${!ok && st.done.size ? (['owner', 'branch_admin'].includes(S.user.role) ? `<button class="btn sec" id="part">Выдать только отсканированные (${st.done.size} из ${st.parcels.length})</button>` : '<button class="btn sec" id="ovr">Завершить с разрешением администратора</button>') : ''}</div><div id="fm" style="margin-top:10px"></div></div>`;
+      <div class="row" style="margin-top:14px"><button class="btn" id="fin" ${ok ? '' : 'disabled'}>✅ Выдать${st.done.size ? ` (${st.done.size})` : ''}</button>${!ok && st.done.size ? (['owner', 'branch_admin'].includes(S.user.role) ? `<button class="btn sec" id="part">Выдать только отсканированные (${st.done.size} из ${st.parcels.length})</button>` : '<button class="btn sec" id="ovr">Завершить с разрешением администратора</button>') : ''}</div><div id="fm" style="margin-top:10px"></div>`;
     $('#pa').oninput = () => { st.pay.amount = $('#pa').value; };
     $('#pm').onchange = () => { st.pay.method = $('#pm').value; };
-    $('#sc').focus();
-    $('#sc').onkeydown = act(async (e) => {
-      if (e.key !== 'Enter') return; e.preventDefault(); const t = $('#sc').value.trim(); if (!t) return;
-      await scanTrack(t); if ($('#sc')) { $('#sc').value = ''; $('#sc').focus(); }
-    });
     const finish = async (override) => {
       const paid = Number(String(st.pay.amount || '').replace(',', '.').replace(/\s/g, '')) || 0;
       if (st.debt > 0 && paid < st.debt && !confirm(`Клиент должен ${tg(st.debt)}, а оплата ${tg(paid)}. Остаток ${tg(st.debt - paid)} останется долгом. Выдать?`)) return;
       try {
         const r = await api('POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], override, payment: paid > 0 ? { amount: paid, method: st.pay.method } : undefined });
-        $('#body').innerHTML = `<div class="msg ok">Выдача завершена: выдано ${r.issued}${r.left ? `, оставлено ${r.left}` : ''}. Статус «Выдано» сохранён.${paid > 0 ? ` Оплата ${tg(paid)} записана.` : ''} ${r.debt > 0 ? `<br><b>Долг клиента: ${tg(r.debt)}</b>` : 'Долга нет.'}</div>`; st = null;
+        $('#body').innerHTML = `<div class="msg ok">Выдача завершена: выдано ${r.issued}${r.left ? `, оставлено ${r.left}` : ''}. Статус «Выдано» сохранён.${paid > 0 ? ` Оплата ${tg(paid)} записана.` : ''} ${r.debt > 0 ? `<br><b>Долг клиента: ${tg(r.debt)}</b>` : 'Долга нет.'}</div>`; st = null; delete $('#body').dataset.cid; $('#q').value = ''; $('#q').focus();
       } catch (err) { msg($('#fm'), err.message + (err.missing ? ': ' + err.missing.join(', ') : '')); }
     };
     $('#fin').onclick = act(() => finish());
@@ -784,6 +813,7 @@ VIEWS.issue = async (el) => {
     };
   };
   $('#sf').onsubmit = act(async (e) => { e.preventDefault(); st = null; await open($('#q').value.trim()); });
+  $('#q').focus();
 };
 
 VIEWS.finance = async (el) => {
