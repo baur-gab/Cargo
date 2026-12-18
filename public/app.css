@@ -183,3 +183,4 @@ textarea{width:100%;border:1px solid #c4cde0;border-radius:10px;padding:10px 12p
 .pp-grid button.sel{background:var(--blue);color:#fff}
 .pp-hint{font-size:12px;color:var(--mut);margin-top:6px;text-align:center}
 @media (max-width:820px){.pp{left:0!important;right:auto;flex-direction:column}.pp-pre{flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line);padding:0 0 8px}}
+.li.just{outline:2px solid var(--ok);outline-offset:-2px}
