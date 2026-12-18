@@ -13,7 +13,9 @@ async function getAll() {
   return { ...DEFAULTS, ...Object.fromEntries(rows.map((x) => [x.key, x.value])) };
 }
 
-r.use(staff, roles('owner'));
+// вкладка «Telegram» — главный администратор и администратор филиала; копии базы и приёмка — только главный
+r.use(staff, roles('owner', 'branch_admin'));
+const ownerOnly = (req) => { if (req.user.role !== 'owner') throw new HttpError(403, 'FORBIDDEN', 'Это может менять только главный администратор'); };
 
 r.get('/auto', wrap(async (req, res) => {
   const s = await getAll();
@@ -46,6 +48,7 @@ r.put('/auto', wrap(async (req, res) => {
     if (!m || +m[1] > 23 || +m[2] > 59) throw new HttpError(400, 'VALIDATION', 'Время в виде 21:00');
     set.report_time = `${m[1].padStart(2, '0')}:${m[2]}`;
   }
+  if ((b.backup_keep != null || b.receive_require_import != null) && req.user.role !== 'owner') ownerOnly(req);
   if (b.backup_keep != null) {
     const n = Number(b.backup_keep);
     if (!(n >= 3 && n <= 365)) throw new HttpError(400, 'VALIDATION', 'Хранить можно от 3 до 365 копий');
@@ -57,6 +60,7 @@ r.put('/auto', wrap(async (req, res) => {
 }));
 
 r.post('/backup-now', wrap(async (req, res) => {
+  ownerOnly(req);
   try { res.json({ name: await backup.make('manual') }); } catch (e) { throw new HttpError(500, 'BACKUP', 'Копия не сделана: ' + e.message); }
 }));
 
