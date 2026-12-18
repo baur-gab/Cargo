@@ -10,6 +10,7 @@ async function recognize(file) {
     fd.append('file', new Blob([file.buffer], { type: file.mimetype || 'image/jpeg' }), file.originalname || 'photo.jpg');
     const res = await fetch(`${SCANNER_URL}/scan`, { method: 'POST', body: fd, signal: AbortSignal.timeout(120000) });
     data = await res.json();
+    if (!res.ok) console.error('Сканер: ошибка распознавания:', data?.error || res.status);
     if (!res.ok) return { ok: false, error: 'OCR_FAILED', message: 'Не удалось распознать фото. Введите коды вручную.' };
   } catch {
     return { ok: false, error: 'OCR_UNAVAILABLE', message: 'Сервис распознавания не запущен. Введите коды вручную.' };
