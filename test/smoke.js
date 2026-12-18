@@ -32,7 +32,11 @@ const call = async (m, p, body, tok = T) => {
 
   // 3. приёмка
   const c1 = res[0].j.code, c2 = res[1].j.code;
-  assert.strictEqual((await call('POST', '/receive', { track: 'NOPE12345', client_code: c1, branch_id: 1 })).j.error, 'TRACK_NOT_FOUND');
+  // проверка «трек есть в импорте» включается в настройках; по умолчанию выключена — новый трек заводится при приёмке
+  await call('PUT', '/settings/auto', { receive_require_import: true });
+  assert.strictEqual((await call('POST', '/receive', { track: 'NOPE' + Date.now(), client_code: c1, branch_id: 1 })).j.error, 'TRACK_NOT_FOUND');
+  await call('PUT', '/settings/auto', { receive_require_import: false });
+  assert.strictEqual((await call('POST', '/receive', { track: 'NOIMP' + Date.now(), client_code: c1, branch_id: 1 })).j.status, 'on_stock');
   assert.strictEqual((await call('POST', '/receive', { track: tr[0], client_code: 99999, branch_id: 1 })).j.error, 'CLIENT_NOT_FOUND');
   for (let i = 0; i < 4; i++) assert.strictEqual((await call('POST', '/receive', { track: tr[i], client_code: c1, branch_id: 1 })).s, 200);
   assert.strictEqual((await call('POST', '/receive', { track: tr[0], client_code: c1, branch_id: 1 })).j.error, 'DUPLICATE_SCAN');

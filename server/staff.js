@@ -481,8 +481,18 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
   const branch = await needBranch(req, req.body.branch_id);
   if (!track) throw new HttpError(400, 'VALIDATION', 'Введите трек-код');
   const out = await tx(async (c) => {
-    const p = (await c.query('SELECT * FROM parcels WHERE track=$1 FOR UPDATE', [track])).rows[0];
-    if (!p) throw new HttpError(404, 'TRACK_NOT_FOUND', 'Трек-код отсутствует в базе. Проверьте импорт из Китая');
+    let p = (await c.query('SELECT * FROM parcels WHERE track=$1 FOR UPDATE', [track])).rows[0];
+    // проверка «трек есть в Импорте отправлений» — включается в «Настройки» (receive_require_import=1).
+    // Пока она выключена, неизвестный трек заводится в базу прямо при приёмке.
+    let noImport = false;
+    if (!p) {
+      const need = (await c.query("SELECT value FROM app_settings WHERE key='receive_require_import'")).rows[0]?.value === '1';
+      if (need) throw new HttpError(404, 'TRACK_NOT_FOUND', 'Трек-код отсутствует в базе. Проверьте импорт из Китая');
+      if (!/^[A-Z0-9-]{6,40}$/.test(track)) throw new HttpError(400, 'VALIDATION', 'Проверьте трек-код');
+      p = (await c.query(`INSERT INTO parcels(track,status) VALUES ($1,'in_transit') ON CONFLICT (track) DO NOTHING RETURNING *`, [track])).rows[0]
+        || (await c.query('SELECT * FROM parcels WHERE track=$1 FOR UPDATE', [track])).rows[0];
+      noImport = true;
+    }
     let cl = (await c.query('SELECT id,code,first_name,last_name,active FROM clients WHERE code=$1', [code])).rows[0];
     // первый скан: кода EXPO ещё нет в базе, но на наклейке есть телефон — создаём клиента сразу
     const autoPhone = normPhone(req.body.phone);
@@ -504,7 +514,7 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
     }
     await c.query(`UPDATE parcels SET status='on_stock',client_id=$2,branch_id=$3,received_at=now(),received_by=$4 WHERE id=$1`, [p.id, cl.id, branch, req.user.id]);
     await photos.link(c, Number(req.body.photo_id) || null, p.id, track);
-    await audit(c, req.user.id, 'parcel.receive', 'parcel', track, { client_code: cl.code, branch_id: branch });
+    await audit(c, req.user.id, 'parcel.receive', 'parcel', track, { client_code: cl.code, branch_id: branch, ...(noImport ? { no_import: true } : {}) });
     const br = (await c.query('SELECT name FROM branches WHERE id=$1', [branch])).rows[0];
     return { track, client_code: cl.code, client_name: cl.first_name || 'без имени', client_created: created, status: 'on_stock', branch: br.name };
   });
