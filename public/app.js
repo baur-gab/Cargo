@@ -738,7 +738,24 @@ VIEWS.issue = async (el) => {
       if (!st) { if (!(await open(String(r.owner_code)))) return false; }
       if (st.done.has(r.track)) { msg($('#scm'), `Повторное сканирование: ${r.track} уже отмечен`, 'wr'); return true; }
       st.done.add(r.track); st.last = r.track; paint(); $('#scm').innerHTML = `<div class="msg ok">Клиент EXPO${r.owner_code} · ${esc(r.track)} проверен</div>`; return true;
-    } catch (err) { if (st) msg($('#scm'), err.message, 'er'); else msg($('#sm'), err.message); return false; }
+    } catch (err) {
+      if (!st) { msg($('#sm'), err.message); return false; }
+      msg($('#scm'), err.message, 'er');
+      // товар записан на другого клиента: администратор может перенести его на открытого клиента
+      if (err.error === 'FOREIGN' && ['owner', 'branch_admin'].includes(S.user.role)) {
+        $('#scm').insertAdjacentHTML('beforeend', `<button class="btn sec" id="rea" style="margin-top:8px">Перенести этот товар клиенту EXPO${st.client.code}</button>`);
+        $('#rea').onclick = act(async () => {
+          const reason = prompt(`Перенести трек ${err.track} с клиента EXPO${err.owner_code} на EXPO${st.client.code}?\nПричина (необязательно):`, 'при приёмке неверно прочитан код клиента');
+          if (reason === null) return;
+          try {
+            await api('POST', `/parcels/${encodeURIComponent(err.track)}/reassign`, { client_id: st.client.id, reason });
+            const keep = st.done; await open(String(st.client.code)); keep.forEach((t) => st.done.add(t)); st.done.add(err.track); st.last = err.track; paint();
+            msg($('#scm'), `Перенесён и отмечен: ${err.track}`, 'ok');
+          } catch (e2) { msg($('#scm'), e2.message); }
+        });
+      }
+      return false;
+    }
   };
   $('#iph').onchange = act(async () => {
     const f = $('#iph').files[0]; if (!f) return; $('#iph').value = '';
@@ -754,7 +771,7 @@ VIEWS.issue = async (el) => {
     const C = beep.ctx || (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
     (ok ? [[880, 0]] : [[220, 0], [220, 0.16]]).forEach(([f, t]) => { const o = C.createOscillator(), g = C.createGain(); o.frequency.value = f; o.type = ok ? 'sine' : 'square'; g.gain.value = 0.08; o.connect(g); g.connect(C.destination); o.start(C.currentTime + t); o.stop(C.currentTime + t + 0.12); });
   } catch {} };
-  const norm = (t) => String(t || '').replace(/\s+/g, '').toUpperCase();
+  const norm = (t) => String(t || '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9-]/g, '');
   // сканы идут очередью: сканер «печатает» быстро, ни один код не теряется
   const queue = []; let busy = false;
   const pump = async () => {
@@ -884,6 +901,7 @@ function auditText(a) {
     case 'weighing.correct': return { t: 'Исправлен вес', o: a.weighing_client ? `взвешивание клиента EXPO${a.weighing_client}` : 'взвешивание', d: `${kg(d.old)} → ${kg(d.new)}` };
     case 'parcel.issue': return { t: 'Выдача товара', o: trk(), d: 'выдан клиенту' };
     case 'issue.complete': return { t: 'Выдача клиенту завершена', o: cli(), d: `выдано ${n(d.scanned)} из ${n(d.expected)}${d.override_by ? ' (неполная выдача с разрешения администратора)' : ''}` };
+    case 'parcel.reassign': return { t: 'Товар перенесён на другого клиента', o: trk(), d: `с EXPO${d.from_code ?? '—'} на EXPO${d.to_code}${d.reason ? `. Причина: ${d.reason}` : ''}` };
     case 'parcel.correct': return { t: 'Ручное исправление товара', o: trk(), d: (d.unlink ? 'отвязан от клиента, снова «В пути»' : `статус изменён на ${STATUS_RU[d.status] || d.status}`) + (d.reason ? `. Причина: ${d.reason}` : '') };
     case 'import.create': return { t: 'Импорт отправлений из Китая', o: d.file ? `файл «${d.file}»` : 'файл', d: `добавлено трек-кодов: ${n(d.ok)}${d.dups ? `, дублей: ${n(d.dups)}` : ''}${d.errors ? `, ошибок: ${n(d.errors)}` : ''}` };
     case 'import.manual': return { t: 'Трек-код добавлен вручную', o: trk(), d: d.client_code ? `для клиента EXPO${d.client_code}` : 'без клиента' };
