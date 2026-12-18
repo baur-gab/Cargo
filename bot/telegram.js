@@ -269,7 +269,7 @@ async function issuePhoto(msg, link, fileId) {
 async function issueText(msg, link, text) {
   const chat = msg.chat.id;
   const t = text.replace(/\s+/g, '');
-  if (/^(EXP[OО0]?)?\d{1,5}$/i.test(t) || /^(\+?7|8)\d{10}$/.test(t)) {
+  if (/^(EXP[OО0]?)?\d{1,5}$/i.test(t) || /^((\+?7|8)\d{10}|7\d{9})$/.test(t)) {
     try { return await issueOpen(chat, link, t); } catch (e) { return send(chat, `🔴 ${esc(e.message)}`); }
   }
   if (/^[A-Za-z0-9-]{6,40}$/.test(t)) {
