@@ -583,13 +583,57 @@ VIEWS.photos = async (el) => {
   await load();
 };
 
+// маленький календарь для выбора периода: первый клик — начало, второй — конец; слева быстрые варианты
+const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+function periodPicker(btn, state, onChange) {
+  const fmtD = (s) => { const [y, m, d] = s.split('-'); return `${d}.${m}.${y}`; };
+  const label = () => { btn.innerHTML = `📅 ${state.from || state.to ? `${state.from ? fmtD(state.from) : '…'} — ${state.to ? fmtD(state.to) : '…'}` : 'Весь период'}`; };
+  label();
+  let pop = null, view, pick;
+  const close = () => { if (pop) { pop.remove(); pop = null; document.removeEventListener('mousedown', outside, true); } };
+  const outside = (e) => { if (pop && !pop.contains(e.target) && e.target !== btn) close(); };
+  const apply = (f, t) => { state.from = f || ''; state.to = t || ''; label(); close(); onChange(); };
+  const draw = () => {
+    const y = view.getFullYear(), m = view.getMonth(), first = (new Date(y, m, 1).getDay() + 6) % 7, n = new Date(y, m + 1, 0).getDate(), today = ymd(new Date());
+    const a = pick ?? state.from, b = pick ? '' : state.to;
+    let cells = '<span></span>'.repeat(first);
+    for (let d = 1; d <= n; d++) {
+      const k = ymd(new Date(y, m, d));
+      const cls = [k === a || k === b ? 'sel' : '', a && b && k > a && k < b ? 'in' : '', k === today ? 'today' : ''].filter(Boolean).join(' ');
+      cells += `<button type="button" data-d="${k}" class="${cls}">${d}</button>`;
+    }
+    pop.innerHTML = `<div class="pp-pre">${PRESETS.map(([id, name]) => `<button type="button" data-p="${id}">${name}</button>`).join('')}<button type="button" data-p="all">Весь период</button></div>
+      <div class="pp-cal"><div class="pp-head"><button type="button" data-nav="-1" aria-label="Предыдущий месяц">‹</button><b>${MONTHS[m]} ${y}</b><button type="button" data-nav="1" aria-label="Следующий месяц">›</button></div>
+      <div class="pp-grid pp-wd"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span></div><div class="pp-grid">${cells}</div>
+      <div class="pp-hint">${pick ? 'Теперь выберите конец периода' : 'Выберите начало периода'}</div></div>`;
+    pop.querySelectorAll('[data-nav]').forEach((x) => (x.onclick = () => { view = new Date(y, m + Number(x.dataset.nav), 1); draw(); }));
+    pop.querySelectorAll('[data-d]').forEach((x) => (x.onclick = () => {
+      const k = x.dataset.d;
+      if (!pick) { pick = k; draw(); return; }
+      const [f, t] = k < pick ? [k, pick] : [pick, k]; pick = null; apply(f, t);
+    }));
+    pop.querySelectorAll('[data-p]').forEach((x) => (x.onclick = () => {
+      if (x.dataset.p === 'all') return apply('', '');
+      const [f, t] = PRESETS.find((p) => p[0] === x.dataset.p)[2](); apply(ymd(f), ymd(t));
+    }));
+  };
+  btn.onclick = () => {
+    if (pop) return close();
+    pick = null; view = state.from ? new Date(state.from + 'T00:00') : new Date(); view = new Date(view.getFullYear(), view.getMonth(), 1);
+    pop = document.createElement('div'); pop.className = 'pp'; btn.parentElement.style.position = 'relative'; btn.after(pop);
+    pop.style.left = btn.offsetLeft + 'px'; pop.style.top = btn.offsetTop + btn.offsetHeight + 6 + 'px';
+    draw(); document.addEventListener('mousedown', outside, true);
+  };
+  return { label };
+}
+
 VIEWS.parcels = async (el) => {
   head('Все трек-коды', 'Поиск по трек-коду или личному коду клиента');
   el.innerHTML = `<div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Трек-код или код клиента" style="flex:1;min-width:220px"><select id="st"><option value="">Все статусы</option><option value="in_transit">В пути</option><option value="on_stock">На складе</option><option value="issued">Выдано</option></select><button class="btn sec" id="px">⬇ Excel</button></div>
-    <div class="row" style="margin:-4px 0 12px;gap:8px;align-items:center"><span class="hint" style="margin:0">Период</span><select id="pdb"><option value="received">по дате приёмки</option><option value="shipped">по дате отправки</option><option value="issued">по дате выдачи</option></select><input type="date" id="pfrom" aria-label="с"><span>—</span><input type="date" id="pto" aria-label="по"><button class="btn sec" id="pclr" type="button">Сбросить</button></div>
+    <div class="row" style="margin:-4px 0 12px;gap:8px;align-items:center"><span class="hint" style="margin:0">Период</span><select id="pdb"><option value="received">по дате приёмки</option><option value="shipped">по дате отправки</option><option value="issued">по дате выдачи</option></select><button class="btn sec" id="pper" type="button">📅 Весь период</button></div>
     <div id="pn" class="hint" style="margin:0 0 8px"></div><div class="tbl" id="tb"></div><div id="pmore" style="margin-top:12px;text-align:center"></div><div id="pxm"></div></div><div id="hist"></div>`;
-  const PAGE = 100; let rows = [], total = 0, seq = 0;
-  const qs = () => `q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}` + ($('#pfrom').value || $('#pto').value ? `&date_by=${$('#pdb').value}&from=${$('#pfrom').value}&to=${$('#pto').value}` : '');
+  const PAGE = 100; let rows = [], total = 0, seq = 0; const per = { from: '', to: '' };
+  const qs = () => `q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}` + (per.from || per.to ? `&date_by=${$('#pdb').value}&from=${per.from}&to=${per.to}` : '');
   const row = (p) => `<tr><td><a href="#" data-h="${esc(p.track)}" class="mono">${esc(p.track)}</a></td><td>${stTag(p.status, p.branch)}</td><td>${p.client_code ?? '—'}</td><td>${dd(p.shipped_at)}</td><td>${dd(p.received_at)}</td><td>${dd(p.issued_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '—'}${p.photo_id && S.user.role !== 'warehouse' ? ` <button class="btn sec" data-ph="${p.photo_id}" style="min-height:32px;padding:0 8px" title="Фото накладной">📷</button>` : ''}</td></tr>`;
   const paint = () => {
     $('#pn').textContent = total ? `Найдено: ${total.toLocaleString('ru-RU')}${rows.length < total ? `, показано ${rows.length}` : ''}` : '';
@@ -620,8 +664,8 @@ VIEWS.parcels = async (el) => {
   });
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(act(() => list()), 250); }; // выбрали статус «Выдано» — период удобнее считать по дате выдачи, «На складе» — по дате приёмки
   $('#st').onchange = act(() => { if ($('#st').value === 'issued') $('#pdb').value = 'issued'; else if ($('#st').value === 'on_stock') $('#pdb').value = 'received'; return list(); });
-  for (const id of ['#pdb', '#pfrom', '#pto']) $(id).onchange = act(() => list());
-  $('#pclr').onclick = act(() => { $('#pfrom').value = ''; $('#pto').value = ''; return list(); });
+  $('#pdb').onchange = act(() => list());
+  periodPicker($('#pper'), per, act(() => list()));
   await list();
 };
 
