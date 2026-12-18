@@ -190,3 +190,9 @@ ALTER TABLE parcels ADD COLUMN IF NOT EXISTS photo_id int REFERENCES photos(id) 
 CREATE INDEX IF NOT EXISTS parcels_photo_idx ON parcels(photo_id);
 -- через какого бота клиент подключил Telegram: NULL/'main' — общий бот, 'client' — отдельный бот для клиентов
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS telegram_bot text;
+
+-- трек-коды без лишних символов (пробелы, невидимые символы из Excel): приводим к A-Z 0-9 -, если такой трек ещё не занят
+WITH x AS (
+  SELECT DISTINCT ON (n) id, n FROM (SELECT id, track, upper(regexp_replace(track, '[^A-Za-z0-9-]', '', 'g')) n FROM parcels) t
+   WHERE track <> n AND n <> '' ORDER BY n, id)
+UPDATE parcels p SET track = x.n FROM x WHERE p.id = x.id AND NOT EXISTS (SELECT 1 FROM parcels q WHERE q.track = x.n);

@@ -11,7 +11,8 @@ const photos = require('./photos');
 const r = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-const normTrack = (s) => String(s ?? '').replace(/\s+/g, '').toUpperCase();
+// трек-код: только латиница, цифры и дефис (пробелы, невидимые символы, кавычки из Excel убираются)
+const normTrack = (s) => String(s ?? '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9-]/g, '');
 const OWNER = 'owner', BA = 'branch_admin', WH = 'warehouse';
 const genPassword = () => crypto.randomBytes(4).toString('hex');
 
@@ -758,14 +759,37 @@ r.get('/issue/client', wrap(async (req, res) => {
 // владелец определяется по сохранённой привязке, личный код вводить не нужно
 r.post('/issue/scan', roles(OWNER, BA, WH), wrap(async (req, res) => {
   const track = normTrack(req.body.track);
-  const p = (await pool.query(`SELECT p.id,p.track,p.status,p.branch_id,p.client_id,c.code owner_code FROM parcels p LEFT JOIN clients c ON c.id=p.client_id WHERE p.track=$1`, [track])).rows[0];
-  if (!p) throw new HttpError(404, 'TRACK_NOT_FOUND', 'Трек-код отсутствует в базе');
   const cur = Number(req.body.client_id) || null;
-  const out = { track, owner_code: p.owner_code, status: p.status, foreign: !!(cur && p.client_id !== cur) };
+  // сравниваем без учёта лишних символов; если такой трек есть у открытого клиента — он и берётся
+  const p = (await pool.query(`SELECT p.id,p.track,p.status,p.branch_id,p.client_id,c.code owner_code FROM parcels p LEFT JOIN clients c ON c.id=p.client_id
+      WHERE p.track=$1 OR upper(regexp_replace(p.track,'[^A-Za-z0-9-]','','g'))=$1
+      ORDER BY (p.client_id IS NOT DISTINCT FROM $2::int AND p.status='on_stock') DESC, (p.track=$1) DESC LIMIT 1`, [track, cur])).rows[0];
+  if (!p) throw new HttpError(404, 'TRACK_NOT_FOUND', `Трек-код ${track} отсутствует в базе`);
+  const out = { track: p.track, typed: track, owner_code: p.owner_code, status: p.status, foreign: !!(cur && p.client_id !== cur) };
   if (!p.client_id) throw new HttpError(409, 'NOT_RECEIVED', 'Товар не принят на склад', out);
   if (p.status === 'issued') throw new HttpError(409, 'ALREADY_ISSUED', 'Товар уже выдан', out);
   if (p.status !== 'on_stock') throw new HttpError(409, 'NOT_ON_STOCK', 'Товар не на складе', out);
-  if (out.foreign) throw new HttpError(409, 'FOREIGN', `Товар клиента ${p.owner_code}, не этого клиента`, out);
+  if (out.foreign) throw new HttpError(409, 'FOREIGN', `Трек ${p.track} записан на клиента EXPO${p.owner_code}, не на этого клиента`, out);
+  res.json(out);
+}));
+
+// перенести товар на складе на другого клиента (например, при приёмке код клиента прочитали неверно).
+// Главный администратор и администратор филиала; причина пишется в историю.
+r.post('/parcels/:track/reassign', roles(OWNER, BA), wrap(async (req, res) => {
+  const t = normTrack(req.params.track);
+  const out = await tx(async (c) => {
+    const p = (await c.query(`SELECT * FROM parcels WHERE track=$1 OR upper(regexp_replace(track,'[^A-Za-z0-9-]','','g'))=$1 ORDER BY (track=$1) DESC LIMIT 1 FOR UPDATE`, [t])).rows[0];
+    if (!p) throw new HttpError(404, 'TRACK_NOT_FOUND', 'Трек-код не найден');
+    if (p.status !== 'on_stock') throw new HttpError(409, 'NOT_ON_STOCK', 'Перенести можно только товар, который лежит на складе');
+    const to = (await c.query('SELECT id,code FROM clients WHERE id=$1 AND active', [Number(req.body.client_id)])).rows[0];
+    if (!to) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
+    if (to.id === p.client_id) return { ok: true, track: p.track, client_code: to.code };
+    const from = p.client_id ? (await c.query('SELECT code FROM clients WHERE id=$1', [p.client_id])).rows[0] : null;
+    if (p.weighing_id) throw new HttpError(409, 'WEIGHED', 'Товар уже взвешен на прежнего клиента. Сначала исправьте взвешивание');
+    await c.query('UPDATE parcels SET client_id=$2 WHERE id=$1', [p.id, to.id]);
+    await audit(c, req.user.id, 'parcel.reassign', 'parcel', p.track, { from_code: from?.code ?? null, to_code: to.code, reason: String(req.body.reason || '').slice(0, 300) });
+    return { ok: true, track: p.track, client_code: to.code, from_code: from?.code ?? null };
+  });
   res.json(out);
 }));
 
@@ -778,8 +802,8 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
       `SELECT * FROM parcels WHERE client_id=$1 AND status='on_stock' AND ($2::int IS NULL OR branch_id=$2) FOR UPDATE`, [clientId, b])).rows;
     if (!ps.length) throw new HttpError(409, 'NOTHING', 'Нет товаров к выдаче');
     const set = new Set(tracks);
-    const missing = ps.filter((p) => !set.has(p.track));
-    if (tracks.some((t) => !ps.find((p) => p.track === t))) throw new HttpError(409, 'FOREIGN', 'В списке есть товары, которые нельзя выдать этому клиенту');
+    const missing = ps.filter((p) => !set.has(normTrack(p.track)));
+    if (tracks.some((t) => !ps.find((p) => normTrack(p.track) === t))) throw new HttpError(409, 'FOREIGN', 'В списке есть товары, которые нельзя выдать этому клиенту');
     let overrideBy = null;
     if (missing.length) {
       // выдать не всё могут главный администратор и администратор филиала; кладовщик — с их логином и паролем
@@ -791,7 +815,7 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
         overrideBy = u.id;
       } else throw new HttpError(409, 'MISSING', `Не отсканировано: ${missing.length}. Нужно разрешение администратора`, { missing: missing.map((p) => p.track) });
     }
-    const issuedPs = ps.filter((p) => set.has(p.track));
+    const issuedPs = ps.filter((p) => set.has(normTrack(p.track)));
     const branch = ps[0].branch_id;
     const iss = (await c.query('INSERT INTO issues(client_id,branch_id,user_id,expected,scanned,override_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
       [clientId, branch, req.user.id, ps.length, issuedPs.length, overrideBy])).rows[0];
@@ -813,7 +837,7 @@ const AUDIT_WORDS = {
   'оплат': ['finance.payment', 'finance.payment_cancel'], 'тариф': ['finance.tariff'], 'клиент': ['client.create', 'client.update', 'client.delete', 'client.import'],
   'удал': ['client.delete', 'import.delete_parcels', 'photo.delete', 'finance.payment_cancel'], 'сотрудник': ['user.create', 'user.update', 'telegram.login'],
   'импорт': ['import.create', 'import.manual', 'import.delete_parcels', 'client.import'], 'telegram': ['settings.client_bot', 'settings.client_bot_off', 'client.telegram_link', 'client.telegram_link_self', 'client.telegram_unlink_self', 'client.telegram_linked', 'telegram.login', 'telegram.mailing'],
-  'рассыл': ['telegram.mailing'], 'копи': ['backup.create'], 'настрой': ['settings.update', 'settings.client_bot', 'settings.client_bot_off'], 'фото': ['photo.delete'], 'исправ': ['parcel.correct', 'weighing.correct'],
+  'рассыл': ['telegram.mailing'], 'копи': ['backup.create'], 'настрой': ['settings.update', 'settings.client_bot', 'settings.client_bot_off'], 'фото': ['photo.delete'], 'исправ': ['parcel.correct', 'weighing.correct', 'parcel.reassign'], 'перен': ['parcel.reassign'],
 };
 const actionsByWord = (q) => { const l = q.toLowerCase(); return l.length < 3 ? [] : Object.entries(AUDIT_WORDS).filter(([k]) => k.startsWith(l) || l.startsWith(k)).flatMap(([, v]) => v); };
 r.get('/audit', roles(OWNER, BA), wrap(async (req, res) => {
