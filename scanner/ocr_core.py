@@ -8,6 +8,7 @@
    (b) коды вида EXPO208 / EXPO1435 (3 или 4 цифры после EXPO).
 4. Каждому номеру подбираем ближайший EXPO (по расстоянию на фото).
 """
+import sys
 import re
 import math
 import difflib
@@ -183,39 +184,83 @@ def _similar(a: str, b: str) -> bool:
 NUM_LINE_RE = re.compile(r"^[0-9\s\-]+$")
 
 
+MAX_UPSCALED = 2400   # увеличенная копия для мелкого текста — не больше этой стороны (память на сервере 2 ГБ)
+
+
+def _safe_ocr(img):
+    """Один проход OCR. Сбой одного прохода (например, не хватило памяти) не роняет всё распознавание."""
+    try:
+        return _ocr_raw(img)
+    except Exception as e:  # noqa: BLE001
+        print("OCR pass failed:", repr(e), img.shape, file=sys.stderr, flush=True)
+        return []
+
+
+def _add_lines(lines, res, k, Minv):
+    for box, text, conf in res:
+        c = (sum(p[0] for p in box) / 4 / k, sum(p[1] for p in box) / 4 / k)
+        lines.append({"text": text, "conf": float(conf), "center": _map_back(c, Minv)})
+
+
+def _add_barcodes(bcs, img, Minv):
+    # штрих-коды: на повёрнутом (выпрямленном) изображении читаются лучше
+    variants = [(img, 1.0)]
+    k = min(1.5, MAX_UPSCALED / max(img.shape[:2]))
+    if k >= 1.2:
+        variants.append((cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC), k))
+    for v, k in variants:
+        try:
+            found = _barcodes(v)
+        except Exception as e:  # noqa: BLE001
+            print("barcode pass failed:", repr(e), file=sys.stderr, flush=True)
+            continue
+        for b in found:
+            cx, cy = b["center"]
+            b["center"] = _map_back((cx / k, cy / k), Minv)
+            bcs.append(b)
+
+
+def _complete(out):
+    """Есть строка, где всё найдено надёжно: штрих-код, код EXPO и телефон."""
+    return any(r["source"] == "barcode" and r["expo_code"] and r["phone"] and r["status"] == "ok" for r in out["rows"])
+
+
 def process(data: bytes) -> dict:
     img = load_image(data)
 
-    # 1) первый проход OCR без поворота -> определяем наклон накладных
-    res0 = _ocr_raw(img)
+    # 1) быстрый проход: фото как есть. Если всё нашлось — дальше не читаем (на 2 ядрах это в разы быстрее).
+    res0 = _safe_ocr(img)
+    lines, bcs = [], []
+    _add_lines(lines, res0, 1.0, None)
+    _add_barcodes(bcs, img, None)
+    out = _analyze(lines, bcs, [0])
+    if _complete(out):
+        out["debug"]["fast"] = True
+        return out
+
+    # 2) полный разбор: выпрямляем по наклону текста и читаем ещё увеличенную копию
     angles = [0]
     for a in _dominant_angles(res0):
         if a not in angles:
             angles.append(a)
     if len(angles) > 1 and 0 in angles and sum(1 for _ in res0) and angles[1:] and abs(angles[1]) < 10:
         angles = [0]
-
-    bcs, lines = [], []
     for a in angles:
         rot, Minv = _rotate(img, a) if a else (img, None)
-        res = res0 if a == 0 else _ocr_raw(rot)
-        passes = [(res, 1.0)]
-        if max(rot.shape[:2]) < 2400:
-            up = cv2.resize(rot, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-            passes.append((_ocr_raw(up), 2.0))
-        for pres, k in passes:
-            for box, text, conf in pres:
-                c = (sum(p[0] for p in box) / 4 / k, sum(p[1] for p in box) / 4 / k)
-                lines.append({"text": text, "conf": float(conf), "center": _map_back(c, Minv)})
-        # штрих-коды: на повёрнутом (выпрямленном) изображении читаются лучше
-        variants = [rot, cv2.resize(rot, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)]
-        for vi, v in enumerate(variants):
-            k = 1.0 if vi == 0 else 1.5
-            for b in _barcodes(v):
-                cx, cy = b["center"]
-                b["center"] = _map_back((cx / k, cy / k), Minv)
-                bcs.append(b)
+        if a:
+            _add_lines(lines, _safe_ocr(rot), 1.0, Minv)
+            _add_barcodes(bcs, rot, Minv)
+        k = min(2.0, MAX_UPSCALED / max(rot.shape[:2]))
+        if k >= 1.3:
+            up = cv2.resize(rot, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
+            _add_lines(lines, _safe_ocr(up), k, Minv)
+            del up
+    if not lines and not bcs:
+        raise RuntimeError("распознавание не дало результата")
+    return _analyze(lines, bcs, angles)
 
+
+def _analyze(lines, bcs, angles) -> dict:
     # --- EXPO-коды ---
     exps = []
     for ln in lines:
