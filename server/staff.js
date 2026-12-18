@@ -782,13 +782,14 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
     if (tracks.some((t) => !ps.find((p) => p.track === t))) throw new HttpError(409, 'FOREIGN', 'В списке есть товары, которые нельзя выдать этому клиенту');
     let overrideBy = null;
     if (missing.length) {
-      if (req.user.role === OWNER) overrideBy = req.user.id;
+      // выдать не всё могут главный администратор и администратор филиала; кладовщик — с их логином и паролем
+      if (req.user.role === OWNER || req.user.role === BA) overrideBy = req.user.id;
       else if (req.body.override?.login) {
-        const u = (await c.query("SELECT * FROM users WHERE login=$1 AND role='owner' AND active", [req.body.override.login])).rows[0];
+        const u = (await c.query("SELECT * FROM users WHERE login=$1 AND role IN ('owner','branch_admin') AND active", [req.body.override.login])).rows[0];
         if (!u || !bcrypt.compareSync(String(req.body.override.password || ''), u.password_hash))
-          throw new HttpError(403, 'OVERRIDE_DENIED', 'Неверные данные главного администратора');
+          throw new HttpError(403, 'OVERRIDE_DENIED', 'Неверный логин или пароль администратора');
         overrideBy = u.id;
-      } else throw new HttpError(409, 'MISSING', `Не отсканировано: ${missing.length}. Нужно разрешение главного администратора`, { missing: missing.map((p) => p.track) });
+      } else throw new HttpError(409, 'MISSING', `Не отсканировано: ${missing.length}. Нужно разрешение администратора`, { missing: missing.map((p) => p.track) });
     }
     const issuedPs = ps.filter((p) => set.has(p.track));
     const branch = ps[0].branch_id;
