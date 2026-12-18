@@ -838,7 +838,7 @@ const sw = (id, on) => `<label class="row" style="gap:8px;font-weight:600"><inpu
 
 VIEWS.telegram = async (el) => {
   head('Telegram', 'Бот для клиентов и склада, напоминания и вечерний отчёт');
-  if (S.user.role !== 'owner') { el.innerHTML = '<div class="card"><div class="empty">Настройки Telegram меняет главный администратор</div></div>'; return; }
+  if (!['owner', 'branch_admin'].includes(S.user.role)) { el.innerHTML = '<div class="card"><div class="empty">Настройки Telegram меняет администратор</div></div>'; return; }
   const s = await autoSettings();
   const link = s.bot ? `https://t.me/${s.bot}` : '';
   const cbot = s.client_bot || s.bot, clink = cbot ? `https://t.me/${cbot}` : '';
