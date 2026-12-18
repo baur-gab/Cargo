@@ -221,7 +221,8 @@ async function issueStatus(chat, link, note = '') {
     (st.debt > 0 ? `💰 К оплате: <b>${tenge0(st.debt)}</b>\n` : '💰 Долга нет\n') +
     (all ? 'Все товары найдены — можно выдавать.' : 'Сканируйте остальные: фото наклейки или трек-код текстом.');
   const btn = [];
-  if (st.done.size && (all || link.role === 'owner')) {
+  const canPartial = ['owner', 'branch_admin'].includes(link.role);
+  if (st.done.size && (all || canPartial)) {
     const n = st.done.size;
     if (st.debt > 0) {
       btn.push([{ text: `💵 Оплачено наличными ${tenge0(st.debt)} — выдать ${n}`, callback_data: 'i:cash' }]);
@@ -230,7 +231,7 @@ async function issueStatus(chat, link, note = '') {
     } else btn.push([{ text: `✅ Выдать ${n} шт.`, callback_data: 'i:none' }]);
   }
   btn.push([{ text: '✖️ Отменить выдачу', callback_data: 'i:cancel' }]);
-  return send(chat, text + (!all && st.done.size && link.role !== 'owner' ? '\n\nВыдать не всё может только главный администратор (на сайте).' : ''), kb(btn));
+  return send(chat, text + (!all && st.done.size && !canPartial ? '\n\nВыдать не всё может только администратор (главный или филиала).' : ''), kb(btn));
 }
 // отметить трек-код; если клиент ещё не открыт — открыть владельца этого товара
 async function issueScan(chat, link, track) {

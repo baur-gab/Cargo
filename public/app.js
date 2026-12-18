@@ -760,7 +760,7 @@ VIEWS.issue = async (el) => {
       <div class="list">${st.parcels.map((p) => `<div class="li ${st.done.has(p.track) ? 'done' : 'miss'}"><span class="mono" style="flex:1">${esc(p.track)}</span>${st.done.has(p.track) ? '<span class="tag ok">проверен</span>' : '<span class="tag wr">не найден</span>'}</div>`).join('') || '<div class="empty">На складе нет товаров этого клиента</div>'}</div>
       <div class="form" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))"><label class="f">Оплата при выдаче, ₸<input id="pa" inputmode="decimal" value="${esc(st.pay.amount)}" placeholder="0 — без оплаты"></label>
         <label class="f">Способ<select id="pm">${Object.entries(st.methods).map(([k, v]) => `<option value="${k}" ${st.pay.method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
-      <div class="row" style="margin-top:14px"><button class="btn" id="fin" ${ok ? '' : 'disabled'}>Завершить выдачу</button>${!ok && st.done.size ? '<button class="btn sec" id="ovr">Завершить с разрешением главного администратора</button>' : ''}</div><div id="fm" style="margin-top:10px"></div></div>`;
+      <div class="row" style="margin-top:14px"><button class="btn" id="fin" ${ok ? '' : 'disabled'}>Завершить выдачу</button>${!ok && st.done.size ? (['owner', 'branch_admin'].includes(S.user.role) ? `<button class="btn sec" id="part">Выдать только отсканированные (${st.done.size} из ${st.parcels.length})</button>` : '<button class="btn sec" id="ovr">Завершить с разрешением администратора</button>') : ''}</div><div id="fm" style="margin-top:10px"></div></div>`;
     $('#pa').oninput = () => { st.pay.amount = $('#pa').value; };
     $('#pm').onchange = () => { st.pay.method = $('#pm').value; };
     $('#sc').focus();
@@ -777,8 +777,9 @@ VIEWS.issue = async (el) => {
       } catch (err) { msg($('#fm'), err.message + (err.missing ? ': ' + err.missing.join(', ') : '')); }
     };
     $('#fin').onclick = act(() => finish());
+    if ($('#part')) $('#part').onclick = act(() => (confirm(`Выдать ${st.done.size} из ${st.parcels.length}? Остальные ${st.parcels.length - st.done.size} останутся на складе.`) ? finish() : null));
     if ($('#ovr')) $('#ovr').onclick = () => {
-      $('#fm').innerHTML = `<form class="form" id="of"><label class="f">Логин главного администратора<input id="ol" required></label><label class="f">Пароль<input id="op" type="password" required></label><button class="btn dng">Подтвердить</button></form>`;
+      $('#fm').innerHTML = `<form class="form" id="of"><label class="f">Логин администратора<input id="ol" required></label><label class="f">Пароль<input id="op" type="password" required></label><button class="btn dng">Подтвердить</button></form>`;
       $('#of').onsubmit = act((e) => { e.preventDefault(); return finish({ login: $('#ol').value, password: $('#op').value }); });
     };
   };
@@ -1096,7 +1097,7 @@ VIEWS.reports = async (el) => {
         ${d.staff.map((u) => `<tr><td><b>${esc(u.full_name)}</b></td><td>${fmt(u.received)}</td><td>${fmt(u.weighings)}</td><td>${kgs(u.kg)}</td><td>${fmt(u.issued)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">За период операций не было</td></tr>'}</tbody></table></div></div>
     </div>
     <div class="card"><h3>Контроль</h3><p class="hint">Операции, на которые стоит обратить внимание</p><div class="ctl">
-      ${[['Неполные выдачи', d.control.partial_issues, 'выдано не всё, с разрешением главного администратора'], ['Правки веса', d.control.weight_edits, 'вес меняли после взвешивания'], ['Ручные исправления', d.control.corrections, 'статус или привязку трека исправляли вручную'], ['Не приняты больше 30 дней', d.control.lost, 'загружены из Китая, но так и не пришли на склад (сейчас)']]
+      ${[['Неполные выдачи', d.control.partial_issues, 'выдано не всё, с разрешения администратора'], ['Правки веса', d.control.weight_edits, 'вес меняли после взвешивания'], ['Ручные исправления', d.control.corrections, 'статус или привязку трека исправляли вручную'], ['Не приняты больше 30 дней', d.control.lost, 'загружены из Китая, но так и не пришли на склад (сейчас)']]
         .map(([t, n, s]) => `<div class="kpi"><div class="l">${t}</div><div class="big" style="color:${n ? 'var(--er)' : 'var(--ok)'}">${fmt(n)}</div><small style="color:var(--mut)">${s}</small></div>`).join('')}</div></div>`;
     document.querySelectorAll('[data-top]').forEach((b) => (b.onclick = () => { R.top = b.dataset.top; load(); }));
     $('#stale').onchange = () => { R.stale = +$('#stale').value; load(); };
