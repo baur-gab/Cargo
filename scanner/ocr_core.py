@@ -41,9 +41,21 @@ _D = r"[0-9OОILБ]"
 # конец кода: не цифра, либо сразу приклеенный телефон (китайский 1XXXXXXXXXX или казахстанский 87/77...),
 # как на наклейках J&T: «砂EXP00615147091119» = EXPO06 + телефон 15147091119
 _END = r"(?:(?!" + _D + r")|(?=(?:1[3-9]\d{9}|\+?[78]7\d{9})(?!\d)))"
-# Буквы префикса: E бывает напечатана/прочитана как F (на наклейках J&T встречается «FXP01184»),
-# а также кириллицей (Е, Х, Р).
-EXPO_RE = re.compile(r"[EFЕ]\s*[XХ]\s*[PР]\s*(?>[OО0]?)\s*(" + _D + r"{1,4})" + _END)
+# Префикс EXPO с поправкой на нечёткую печать и ошибки распознавания. Каждая буква может прочитаться
+# похожей латинской или русской буквой:
+#   E: E F B Е З Ё     X: X K Х Ж Y     P: P R Р     O: O 0 D Q C С О Ө
+# Между буквами допускаются пробелы, точки, дефисы. Одна буква может потеряться (XPO, EPO, EXO),
+# но тогда O обязательна и перед кодом не должно стоять другой буквы (REPO12 — не код). Вокруг могут быть приклеены китайские иероглифы — это не мешает.
+# После префикса обязательно 1-4 цифры, поэтому обычный текст (EXPRESS, BOX и т. п.) не подходит.
+_SEP = r"[\s.·,\-_]*"
+_E, _X, _P, _O = r"[EFBЕЗЁ]", r"[XKХЖY]", r"[PRР]", r"[OО0DQCСӨ]"
+_PRE = (r"(?:" + _E + _SEP + _X + _SEP + _P + _SEP + r"(?>(?:" + _O + _SEP + r")?)"   # EXP / EXPO
+        r"|(?<![A-ZА-Я])" + _X + _SEP + _P + _SEP + _O + _SEP +                                        # XPO (без E)
+        r"|(?<![A-ZА-Я])" + _E + _SEP + _P + _SEP + _O + _SEP +                                        # EPO (без X)
+        r"|(?<![A-ZА-Я])" + _E + _SEP + _X + _SEP + _O + _SEP + r")")                                  # EXO (без P)
+EXPO_RE = re.compile(r"(?P<pre>" + _PRE + r")(" + _D + r"{1,4})" + _END)
+# точное написание: если на фото есть такой код, неточные совпадения не берём
+EXACT_PRE_RE = re.compile(r"^EXP[OО0]?$")
 CODE_DIGITS = (1, 2, 3, 4)
 
 # Телефон получателя: 8 7XX XXX XX XX, +7 7XX... или 7XX... без 8. Приводим к виду 87XXXXXXXXX.
@@ -209,11 +221,14 @@ def process(data: bytes) -> dict:
     for ln in lines:
         txt = ln["text"].upper().replace(" ", "")
         for m in EXPO_RE.finditer(txt):
-            digits = m.group(1).translate(DIGIT_FIX)
+            digits = m.group(2).translate(DIGIT_FIX)
             if not digits.isdigit() or len(digits) not in CODE_DIGITS or int(digits) == 0:
                 continue
             raw = "EXPO" + digits
-            exps.append({"raw": raw, "code": digits, "center": ln["center"], "conf": ln["conf"]})
+            exact = bool(EXACT_PRE_RE.match(re.sub(r"[\s.·,\-_]", "", m.group("pre"))))
+            exps.append({"raw": raw, "code": digits, "center": ln["center"], "conf": ln["conf"], "exact": exact})
+    if any(e["exact"] for e in exps):
+        exps = [e for e in exps if e["exact"]]
     uniq = []
     for e in exps:
         if not any(e["raw"] == u["raw"] and _dist(e["center"], u["center"]) < 150 for u in uniq):
