@@ -877,9 +877,12 @@ r.post('/parcels/:track/reassign', roles(OWNER, BA), wrap(async (req, res) => {
   const out = await tx(async (c) => {
     const p = (await c.query(`SELECT * FROM parcels WHERE track=$1 OR upper(regexp_replace(track,'[^A-Za-z0-9-]','','g'))=$1 ORDER BY (track=$1) DESC LIMIT 1 FOR UPDATE`, [t])).rows[0];
     if (!p) throw new HttpError(404, 'TRACK_NOT_FOUND', 'Трек-код не найден');
-    if (p.status !== 'on_stock') throw new HttpError(409, 'NOT_ON_STOCK', 'Перенести можно только товар, который лежит на складе');
-    const to = (await c.query('SELECT id,code FROM clients WHERE id=$1 AND active', [Number(req.body.client_id)])).rows[0];
-    if (!to) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
+    if (p.status === 'issued') throw new HttpError(409, 'NOT_ON_STOCK', 'Товар уже выдан клиенту, сменить клиента нельзя');
+    // клиент по id (страница выдачи) или по личному коду («Все трек-коды»)
+    const code = req.body.client_code != null ? Number(String(req.body.client_code).replace(/^\s*EXP[OО0]?\s*/i, '').trim()) : null;
+    if (code != null && !Number.isInteger(code)) throw new HttpError(400, 'VALIDATION', 'Введите код клиента цифрами, например 22 или EXPO22');
+    const to = (await c.query(code != null ? 'SELECT id,code FROM clients WHERE code=$1 AND active' : 'SELECT id,code FROM clients WHERE id=$1 AND active', [code ?? Number(req.body.client_id)])).rows[0];
+    if (!to) throw new HttpError(404, 'CLIENT_NOT_FOUND', code != null ? `Клиента EXPO${code} нет в базе` : 'Клиент не найден');
     if (to.id === p.client_id) return { ok: true, track: p.track, client_code: to.code };
     const from = p.client_id ? (await c.query('SELECT code FROM clients WHERE id=$1', [p.client_id])).rows[0] : null;
     if (p.weighing_id) throw new HttpError(409, 'WEIGHED', 'Товар уже взвешен на прежнего клиента. Сначала исправьте взвешивание');

@@ -148,6 +148,18 @@ function offer(chat, track, code, photo = null, phone = null, create = !!phone) 
   for (const [k, v] of pending) if (Date.now() - v.t > 6 * 3600e3) pending.delete(k);
   return id;
 }
+// приёмка одного товара; используется и кнопкой «Принять», и автоприёмом после распознавания
+async function receiveOne(link, p) {
+  try {
+    const r = await site(link, 'POST', '/receive', { track: p.track, client_code: p.code, branch_id: link.branch_id, photo_id: p.photo || undefined, phone: p.phone || undefined, auto_create: !!p.create });
+    return { ok: true, text: `✅ Принято: <code>${esc(r.track)}</code> → клиент EXPO${esc(r.client_code)} (${esc(r.client_name)}) · ${esc(r.branch)}${r.client_created ? `\n🆕 Клиент создан автоматически по коду${p.phone ? ' и телефону' : ''} с наклейки. ${p.phone ? 'Имя' : 'Имя и телефон'} можно добавить на сайте.` : ''}` };
+  } catch (e) {
+    return { ok: false, error: e.error, text: `${e.error === 'DUPLICATE_SCAN' ? '🟡' : '🔴'} <code>${esc(p.track)}</code>: ${esc(e.message)}` };
+  }
+}
+// когда принимать сразу, без кнопки: трек и код уверенно распознаны, клиент найден по коду (или будет создан), повтора нет
+const AUTO_OK = ['match', 'close', 'no_phone', 'new_client'];
+
 const PHONE_ICON = { new_client: '🆕', match: '🟢', close: '🟡', no_phone: '🟡', by_phone: '🟡', phone_many: '🟡', mismatch: '🔴', no_client: '🔴', unknown: '🔴', no_code: '⚪' };
 
 const autoCreate = async () => (await pool.query("SELECT value FROM app_settings WHERE key='receive_auto_create'")).rows[0]?.value === '1';
@@ -172,7 +184,8 @@ async function handlePhoto(msg, link, fileId) {
   }
   const rows = r.rows.slice(0, 6), buttons = [];
   const many = rows.length > 1;
-  const parts = rows.map((x, i) => {
+  const parts = [];
+  for (const [i, x] of rows.entries()) parts.push(await (async () => {
     const n = many ? `<b>${i + 1}.</b> ` : '', nn = many ? ` №${i + 1}` : '';
     const fromPhone = x.code_from === 'phone';
     const lines = [
@@ -185,6 +198,13 @@ async function handlePhoto(msg, link, fileId) {
     if (x.track_read) lines.push(`ℹ️ На фото прочитано <code>${esc(x.track_read)}</code>, в базе этот трек записан как <code>${esc(x.track)}</code>`);
     if (x.already) { lines.push(`🔴 <b>${esc(x.already_text)}</b>`); return lines.join('\n'); }
     const isNew = x.phone_check === 'new_client', phoneNew = isNew ? x.phone || null : null;
+    // принимаем сразу, если всё распознано уверенно (кнопку нажимать не нужно)
+    if (link.branch_id && x.client_code && x.status === 'ok' && AUTO_OK.includes(x.phone_check) && x.code_from !== 'phone') {
+      const res = await receiveOne(link, { track: x.track, code: x.client_code, photo: r.photo_id, phone: phoneNew, create: isNew });
+      if (res.ok) { lines.push(res.text); return lines.join('\n'); }
+      lines.push(res.text);
+      if (res.error === 'DUPLICATE_SCAN') return lines.join('\n');
+    }
     if (x.client_code && x.phone_check !== 'no_client') {
       buttons.push([{ text: `✅ Принять${nn}: ${x.track} → EXPO${x.client_code}`, callback_data: `r:${offer(chat, x.track, x.client_code, r.photo_id, phoneNew, isNew)}` }]);
     }
@@ -204,7 +224,7 @@ async function handlePhoto(msg, link, fileId) {
       if (!x.client_code) lines.push('Клиент не найден: введите код клиента или номер телефона кнопками ниже.');
     }
     return lines.join('\n');
-  });
+  })());
   const head = many ? `На фото несколько накладных (${r.rows.length}):\n\n` : '';
   await tg('editMessageText', { chat_id: chat, message_id: wait.message_id, parse_mode: 'HTML',
     text: head + parts.join('\n\n') + (buttons.length ? '\n\nПроверьте и нажмите кнопку.' : ''), ...kb(buttons) });
@@ -724,17 +744,10 @@ async function handleCallback(q) {
     const p = pending.get(data.slice(2));
     if (!p || p.chat !== chat) return answer('Кнопка устарела, пришлите фото ещё раз');
     if (!link.branch_id) { await answer('Сначала выберите филиал'); return askBranch(chat); }
-    let text;
-    try {
-      const r = await site(link, 'POST', '/receive', { track: p.track, client_code: p.code, branch_id: link.branch_id, photo_id: p.photo || undefined, phone: p.phone || undefined, auto_create: !!p.create });
-      pending.delete(data.slice(2));
-      text = `✅ Принято: <code>${esc(r.track)}</code> → клиент EXPO${esc(r.client_code)} (${esc(r.client_name)}) · ${esc(r.branch)}${r.client_created ? `\n🆕 Клиент создан автоматически по коду${p.phone ? ' и телефону' : ''} с наклейки. ${p.phone ? 'Имя' : 'Имя и телефон'} можно добавить на сайте.` : ''}`;
-      await answer('Принято');
-    } catch (e) {
-      if (e.error === 'DUPLICATE_SCAN') pending.delete(data.slice(2));
-      text = `${e.error === 'DUPLICATE_SCAN' ? '🟡' : '🔴'} <code>${esc(p.track)}</code>: ${esc(e.message)}`;
-      await answer(e.error === 'DUPLICATE_SCAN' ? 'Уже принят' : 'Ошибка');
-    }
+    const r = await receiveOne(link, p);
+    if (r.ok || r.error === 'DUPLICATE_SCAN') pending.delete(data.slice(2));
+    const text = r.text;
+    await answer(r.ok ? 'Принято' : r.error === 'DUPLICATE_SCAN' ? 'Уже принят' : 'Ошибка');
     // убираем нажатую кнопку, остальные (если на фото несколько накладных) оставляем
     const rest = (q.message.reply_markup?.inline_keyboard || []).filter((row) => row[0]?.callback_data !== data);
     await tg('editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: rest } }).catch(() => {});

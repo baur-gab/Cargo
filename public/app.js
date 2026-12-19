@@ -752,14 +752,25 @@ VIEWS.parcels = async (el) => {
     <div class="row" style="margin:-4px 0 12px;gap:8px;align-items:center"><span class="hint" style="margin:0">Период</span><select id="pdb"><option value="received">по дате приёмки</option><option value="shipped">по дате отправки</option><option value="issued">по дате выдачи</option></select><button class="btn sec" id="pper" type="button">📅 Весь период</button></div>
     <div id="pn" class="hint" style="margin:0 0 8px"></div><div class="tbl" id="tb"></div><div id="pmore" style="margin-top:12px;text-align:center"></div><div id="pxm"></div></div><div id="hist"></div>`;
   const PAGE = 100; let rows = [], total = 0, seq = 0; const per = { from: '', to: '' };
+  const canMove = ['owner', 'branch_admin'].includes(S.user.role);
   const qs = () => `q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}` + (per.from || per.to ? `&date_by=${$('#pdb').value}&from=${per.from}&to=${per.to}` : '');
-  const row = (p) => `<tr><td><a href="#" data-h="${esc(p.track)}" class="mono">${esc(p.track)}</a></td><td>${stTag(p.status, p.branch)}</td><td>${p.client_code ?? '—'}</td><td>${dd(p.shipped_at)}</td><td>${dd(p.received_at)}</td><td>${dd(p.issued_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '—'}${p.photo_id && S.user.role !== 'warehouse' ? ` <button class="btn sec" data-ph="${p.photo_id}" style="min-height:32px;padding:0 8px" title="Фото накладной">📷</button>` : ''}</td></tr>`;
+  const row = (p) => `<tr><td><a href="#" data-h="${esc(p.track)}" class="mono">${esc(p.track)}</a></td><td>${stTag(p.status, p.branch)}</td><td class="nw">${p.client_code ?? '—'}${canMove && p.status !== 'issued' ? ` <button class="btn sec" data-mv="${esc(p.track)}" data-cc="${p.client_code ?? ''}" style="min-height:28px;padding:0 6px" title="Сменить клиента">✏️</button>` : ''}</td><td>${dd(p.shipped_at)}</td><td>${dd(p.received_at)}</td><td>${dd(p.issued_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '—'}${p.photo_id && S.user.role !== 'warehouse' ? ` <button class="btn sec" data-ph="${p.photo_id}" style="min-height:32px;padding:0 8px" title="Фото накладной">📷</button>` : ''}</td></tr>`;
   const paint = () => {
     $('#pn').textContent = total ? `Найдено: ${total.toLocaleString('ru-RU')}${rows.length < total ? `, показано ${rows.length}` : ''}` : '';
     $('#tb').innerHTML = `<table><thead><tr><th>Трек-код</th><th>Статус</th><th>Клиент</th><th>Отправлен</th><th>Принят</th><th>Выдан</th><th>Вес</th></tr></thead><tbody>${rows.map(row).join('') || '<tr><td colspan="7" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
     $('#pmore').innerHTML = rows.length < total ? `<button class="btn sec" id="pm">Показать ещё ${Math.min(PAGE, total - rows.length)}</button>` : '';
     if ($('#pm')) $('#pm').onclick = act(() => list(true));
     document.querySelectorAll('[data-ph]').forEach((b) => (b.onclick = () => showPhoto(b.dataset.ph)));
+    document.querySelectorAll('[data-mv]').forEach((b) => (b.onclick = act(async () => {
+      const cur = b.dataset.cc, v = prompt(`Трек ${b.dataset.mv}${cur ? `, сейчас клиент EXPO${cur}` : ''}.\nНовый код клиента:`, cur);
+      if (v == null || !v.trim() || v.trim() === cur) return;
+      const reason = prompt('Причина (необязательно), например «код прочитан неверно»:', '') ?? '';
+      try {
+        const r = await api('POST', `/parcels/${encodeURIComponent(b.dataset.mv)}/reassign`, { client_code: v.trim(), reason });
+        const it = rows.find((x) => x.track === b.dataset.mv); if (it) it.client_code = r.client_code;
+        paint(); msg($('#pxm'), `Трек ${r.track}: клиент ${r.from_code != null ? `EXPO${r.from_code} → ` : ''}EXPO${r.client_code}`, 'ok');
+      } catch (e) { msg($('#pxm'), e.message); }
+    })));
     document.querySelectorAll('[data-h]').forEach((a) => (a.onclick = act(async (e) => {
       e.preventDefault(); const h = await api('GET', `/parcels/${encodeURIComponent(a.dataset.h)}/history`);
       $('#hist').innerHTML = `<div class="card"><h3>История ${esc(a.dataset.h)}</h3><div class="list">${h.map((x) => `<div class="li"><b>${esc(x.action)}</b><span style="flex:1;color:var(--mut)">${esc(JSON.stringify(x.details))}</span><small>${dt(x.created_at)} · ${esc(x.user_name || '')}</small></div>`).join('') || '<div class="empty">Событий нет</div>'}</div></div>`;
