@@ -806,7 +806,7 @@ VIEWS.parcels = async (el) => {
   const PAGE = 100; let rows = [], total = 0, seq = 0; const per = { from: '', to: '' };
   const canMove = ['owner', 'branch_admin'].includes(S.user.role);
   const qs = () => `q=${encodeURIComponent($('#q').value)}&status=${$('#st').value}` + (per.from || per.to ? `&date_by=${$('#pdb').value}&from=${per.from}&to=${per.to}` : '');
-  const row = (p) => `<tr><td><a href="#" data-h="${esc(p.track)}" class="mono">${esc(p.track)}</a></td><td>${stTag(p.status, p.branch)}</td><td class="nw">${p.client_code ?? '—'}${canMove && p.status !== 'issued' ? ` <button class="btn sec" data-mv="${esc(p.track)}" data-cc="${p.client_code ?? ''}" style="min-height:28px;padding:0 6px" title="Сменить клиента">✏️</button>` : ''}</td><td>${dd(p.shipped_at)}</td><td>${dd(p.received_at)}</td><td>${dd(p.issued_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '—'}${p.photo_id && S.user.role !== 'warehouse' ? ` <button class="btn sec" data-ph="${p.photo_id}" style="min-height:32px;padding:0 8px" title="Фото накладной">📷</button>` : ''}</td></tr>`;
+  const row = (p) => `<tr><td><a href="#" data-h="${esc(p.track)}" class="mono">${esc(p.track)}</a></td><td>${stTag(p.status, p.branch)}</td><td class="nw">${p.client_code ?? '—'}${canMove && p.status !== 'issued' ? ` <button class="btn sec" data-mv="${esc(p.track)}" data-cc="${p.client_code ?? ''}" style="min-height:28px;padding:0 6px" title="Сменить клиента">✏️</button>` : ''}${canMove && p.status !== 'issued' && !p.weighing_id ? ` <button class="btn sec" data-del="${esc(p.track)}" style="min-height:28px;padding:0 6px" title="Удалить трек-код">🗑</button>` : ''}</td><td>${dd(p.shipped_at)}</td><td>${dd(p.received_at)}</td><td>${dd(p.issued_at)}</td><td>${p.weight_kg ? kg(p.weight_kg) : '—'}${p.photo_id && S.user.role !== 'warehouse' ? ` <button class="btn sec" data-ph="${p.photo_id}" style="min-height:32px;padding:0 8px" title="Фото накладной">📷</button>` : ''}</td></tr>`;
   const paint = () => {
     $('#pn').textContent = total ? `Найдено: ${total.toLocaleString('ru-RU')}${rows.length < total ? `, показано ${rows.length}` : ''}` : '';
     $('#tb').innerHTML = `<table><thead><tr><th>Трек-код</th><th>Статус</th><th>Клиент</th><th>Отправлен</th><th>Принят</th><th>Выдан</th><th>Вес</th></tr></thead><tbody>${rows.map(row).join('') || '<tr><td colspan="7" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
@@ -821,6 +821,18 @@ VIEWS.parcels = async (el) => {
         const r = await api('POST', `/parcels/${encodeURIComponent(b.dataset.mv)}/reassign`, { client_code: v.trim(), reason });
         const it = rows.find((x) => x.track === b.dataset.mv); if (it) it.client_code = r.client_code;
         paint(); msg($('#pxm'), `Трек ${r.track}: клиент ${r.from_code != null ? `EXPO${r.from_code} → ` : ''}EXPO${r.client_code}`, 'ok');
+      } catch (e) { msg($('#pxm'), e.message); }
+    })));
+    document.querySelectorAll('[data-del]').forEach((b) => (b.onclick = act(async () => {
+      const t = b.dataset.del, tail = t.slice(-4);
+      const v = prompt(`Удалить трек ${t}? Восстановить его будет нельзя.\nДля подтверждения введите последние 4 символа трека (${tail}):`, '');
+      if (v == null) return;
+      if (v.trim().toUpperCase() !== tail.toUpperCase()) return msg($('#pxm'), 'Не подтверждено, трек не удалён');
+      const reason = prompt('Причина (необязательно), например «ошибочный трек»:', '') ?? '';
+      try {
+        await api('DELETE', `/parcels/${encodeURIComponent(t)}`, { reason });
+        rows = rows.filter((x) => x.track !== t); total = Math.max(0, total - 1);
+        paint(); msg($('#pxm'), `Трек ${t} удалён`, 'ok');
       } catch (e) { msg($('#pxm'), e.message); }
     })));
     document.querySelectorAll('[data-h]').forEach((a) => (a.onclick = act(async (e) => {
@@ -1095,6 +1107,7 @@ function auditText(a) {
     case 'weighing.correct': return { t: 'Исправлен вес', o: a.weighing_client ? `взвешивание клиента EXPO${a.weighing_client}` : 'взвешивание', d: `${kg(d.old)} → ${kg(d.new)}` };
     case 'parcel.issue': return { t: 'Выдача товара', o: trk(), d: 'выдан клиенту' };
     case 'issue.complete': return { t: 'Выдача клиенту завершена', o: cli(), d: `выдано ${n(d.scanned)} из ${n(d.expected)}${d.override_by ? ' (неполная выдача с разрешения администратора)' : ''}` };
+    case 'parcel.delete': return { t: 'Удалён трек-код', o: trk(), d: `${d.client_code != null ? `клиент EXPO${d.client_code}, ` : ''}был: ${STATUS_RU[d.status] || d.status}${d.reason ? `. Причина: ${d.reason}` : ''}` };
     case 'parcel.reassign': return { t: 'Товар перенесён на другого клиента', o: trk(), d: `с EXPO${d.from_code ?? '—'} на EXPO${d.to_code}${d.reason ? `. Причина: ${d.reason}` : ''}` };
     case 'parcel.correct': return { t: 'Ручное исправление товара', o: trk(), d: (d.unlink ? 'отвязан от клиента, снова «В пути»' : `статус изменён на ${STATUS_RU[d.status] || d.status}`) + (d.reason ? `. Причина: ${d.reason}` : '') };
     case 'import.create': return { t: 'Импорт отправлений из Китая', o: d.file ? `файл «${d.file}»` : 'файл', d: `добавлено трек-кодов: ${n(d.ok)}${d.dups ? `, дублей: ${n(d.dups)}` : ''}${d.errors ? `, ошибок: ${n(d.errors)}` : ''}` };
