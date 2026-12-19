@@ -8,6 +8,9 @@ const kg = (n) => Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 3 }
 const ST = { in_transit: ['В пути', 'in'], on_stock: ['На складе', 'wr'], issued: ['Выдано', 'ok'] };
 const stTag = (s) => `<span class="tag ${ST[s][1]}">${ST[s][0]}</span>`;
 
+// тема: светлая (по умолчанию) или тёмная «стеклянная»; выбор хранится в браузере
+const setTheme = (t) => { document.documentElement.dataset.theme = t; localStorage.setItem('theme', t); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t === 'dark' ? '#0b0d1a' : '#16296b'; };
+setTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 const S = { token: localStorage.getItem('tok'), user: JSON.parse(localStorage.getItem('usr') || 'null'), branches: [], days: 30 };
 
 async function api(method, path, body, isForm) {
@@ -69,6 +72,7 @@ function render() {
       <div class="sidefoot"><b>Техподдержка</b><br><a href="tel:+77756879197" style="color:inherit">8 775 687 91 97</a><button class="btn" id="sup" type="button" style="width:100%;margin-top:8px;min-height:38px">Обратиться</button></div></aside><div class="scrim" id="scrim"></div>
     <div class="main"><header class="top"><button class="menu-btn" id="menu" aria-label="Меню">☰</button><div><h1 id="h1"></h1><div class="sub" id="sub"></div></div><div class="sp"></div>
       <div id="topctl" class="row"></div>
+      <button class="btn sec theme-btn" id="thm" type="button" aria-label="Сменить тему" title="Светлая / тёмная тема"></button>
       <div class="chip user"><span class="avatar">${esc(S.user.name[0])}</span><span><b>${esc(S.user.name)}</b><br><small style="color:var(--mut)">${{ owner: 'Главный администратор', branch_admin: 'Администратор филиала', warehouse: 'Сотрудник' }[S.user.role]}</small></span>
       <button class="btn sec" id="out" style="min-height:36px;padding:0 10px">Выйти</button></div></header>
       <main class="content" id="view"></main></div></div>`;
@@ -76,6 +80,9 @@ function render() {
   $('#scrim').onclick = () => $('#side').classList.remove('open');
   $('#side').onclick = (e) => { if (e.target.closest('a') || e.target === $('#side')) $('#side').classList.remove('open'); };
   $('#out').onclick = logout;
+  const thIco = () => { $('#thm').textContent = document.documentElement.dataset.theme === 'dark' ? '☀️' : '🌙'; };
+  thIco();
+  $('#thm').onclick = () => { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); thIco(); };
   $('#sup').onclick = supportDialog;
   const v = VIEWS[cur] || VIEWS[''];
   Promise.resolve(v($('#view'))).catch((e) => { $('#view').innerHTML = `<div class="msg er">${esc(e.message)}</div>`; });
@@ -1180,8 +1187,8 @@ function heatmap(cells) {
   const at = (d, h) => cells.find((c) => c.dow === d && c.h === h)?.n || 0;
   const hours = Array.from({ length: h1 - h0 + 1 }, (_, i) => h0 + i);
   return `<div class="heat" style="grid-template-columns:28px repeat(${hours.length},1fr)"><span></span>${hours.map((h) => `<span class="hh">${h % 2 === 0 ? h : ''}</span>`).join('')}
-    ${DOW.map((dn, di) => `<span class="hd">${dn}</span>${hours.map((h) => { const v = at(di + 1, h); return `<span class="hc" style="background:${v ? `color-mix(in srgb, ${C_IN} ${Math.round(15 + (v / max) * 85)}%, #fff)` : '#f1f4fa'}" data-tip="<b>${dn}, ${h}:00–${h + 1}:00</b><br>Принято: <b>${fmt(v)}</b>"></span>`; }).join('')}`).join('')}</div>
-    <div class="row" style="justify-content:flex-end;gap:6px;margin-top:8px;font-size:12px;color:var(--mut)">меньше<span class="hc" style="width:16px;height:12px;background:color-mix(in srgb, ${C_IN} 15%, #fff)"></span><span class="hc" style="width:16px;height:12px;background:color-mix(in srgb, ${C_IN} 55%, #fff)"></span><span class="hc" style="width:16px;height:12px;background:${C_IN}"></span>больше</div>`;
+    ${DOW.map((dn, di) => `<span class="hd">${dn}</span>${hours.map((h) => { const v = at(di + 1, h); return `<span class="hc" style="background:${v ? `color-mix(in srgb, ${C_IN} ${Math.round(15 + (v / max) * 85)}%, var(--mixbg))` : 'var(--cellbg)'}" data-tip="<b>${dn}, ${h}:00–${h + 1}:00</b><br>Принято: <b>${fmt(v)}</b>"></span>`; }).join('')}`).join('')}</div>
+    <div class="row" style="justify-content:flex-end;gap:6px;margin-top:8px;font-size:12px;color:var(--mut)">меньше<span class="hc" style="width:16px;height:12px;background:color-mix(in srgb, ${C_IN} 15%, var(--mixbg))"></span><span class="hc" style="width:16px;height:12px;background:color-mix(in srgb, ${C_IN} 55%, var(--mixbg))"></span><span class="hc" style="width:16px;height:12px;background:${C_IN}"></span>больше</div>`;
 }
 
 const delta = (v, lowerIsBetter) => v == null ? '<span style="color:var(--mut)">нет данных за прошлый период</span>'
