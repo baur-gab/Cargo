@@ -202,7 +202,8 @@ async function handlePhoto(msg, link, fileId) {
     if (x.already) { lines.push(`🔴 <b>${esc(x.already_text)}</b>`); return lines.join('\n'); }
     const isNew = x.phone_check === 'new_client', phoneNew = isNew ? x.phone || null : null;
     // принимаем сразу, если всё распознано уверенно (кнопку нажимать не нужно)
-    if (autoOk(x)) {
+    // на фото несколько «накладных», а эта распознана неуверенно — скорее всего это не трек (телефон, номер заказа): не принимаем сама
+    if (autoOk(x) && !(many && x.status !== 'ok')) {
       const res = await receiveOne(link, { track: x.track, code: x.client_code, photo: r.photo_id, phone: phoneNew, create: isNew });
       if (res.ok) { lines.push(res.text); return lines.join('\n'); }
       lines.push(res.text);
