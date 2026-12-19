@@ -44,6 +44,13 @@ r.post('/report', staff, wrap(async (req, res) => {
 
 r.use(staff, roles('owner'));
 
+// реестр доработок: ведётся в репозитории (db/improvements.json) и пополняется с каждой доработкой
+r.get('/improvements', wrap(async (req, res) => {
+  const fs = require('fs'), path = require('path');
+  const list = JSON.parse(fs.readFileSync(path.join(__dirname, '../db/improvements.json'), 'utf8'));
+  res.json(list.sort((a, b) => b.n - a.n));
+}));
+
 async function tgStatus() {
   const { rows } = await pool.query("SELECT key,value FROM app_settings WHERE key IN ('errors_chat_id','errors_chat_name','telegram_bot_username')");
   const s = Object.fromEntries(rows.map((x) => [x.key, x.value]));

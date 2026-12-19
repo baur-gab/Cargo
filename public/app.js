@@ -557,11 +557,25 @@ VIEWS.errors = async (el) => {
   head('Ошибки', 'Сбои сайта, сканера и Telegram-бота. Одинаковые ошибки собираются в одну строку');
   if (S.user.role !== 'owner') { el.innerHTML = '<div class="card"><div class="empty">Раздел доступен главному администратору</div></div>'; return; }
   let resolved = false;
-  el.innerHTML = `<div class="card"><h3 style="margin-top:0">Уведомления в Telegram</h3><div id="et"></div><div id="etm"></div></div>
+  el.innerHTML = `<div class="row" style="gap:8px;margin-bottom:12px"><button class="btn" id="tbe">🐞 Ошибки</button><button class="btn sec" id="tbi">🛠 Реестр доработок</button></div>
+    <div id="pe"><div class="card"><h3 style="margin-top:0">Уведомления в Telegram</h3><div id="et"></div><div id="etm"></div></div>
     <div class="card"><div class="row" style="gap:10px;flex-wrap:wrap;justify-content:space-between">
       <div class="row" style="gap:8px"><button class="btn" id="eo">Открытые</button><button class="btn sec" id="er">Решённые</button></div>
       <div class="row" style="gap:8px"><button class="btn sec" id="ea">Отметить все решёнными</button><button class="btn dng" id="ed" hidden>Очистить решённые</button></div></div>
-      <div id="em"></div><div id="el" class="list" style="margin-top:12px"></div></div>`;
+      <div id="em"></div><div id="el" class="list" style="margin-top:12px"></div></div></div>
+    <div id="pi" hidden><div class="card"><p class="hint" style="margin-top:0">Все доработки и исправления системы по порядку: что было не так и что сделано. Реестр ведёт Claude и пополняет его с каждым обновлением.</p><div id="il" class="tbl"></div></div></div>`;
+  const KIND = { fix: ['исправление', 'er'], feature: ['доработка', 'ok'] };
+  const tab = async (imp) => {
+    $('#pe').hidden = imp; $('#pi').hidden = !imp; $('#tbe').className = imp ? 'btn sec' : 'btn'; $('#tbi').className = imp ? 'btn' : 'btn sec';
+    if (!imp) return;
+    const list = await api('GET', '/errors/improvements');
+    $('#il').innerHTML = `<table><thead><tr><th>№</th><th>Дата</th><th>Тип</th><th>Что было</th><th>Что сделано</th></tr></thead><tbody>${list.map((x) => `<tr>
+      <td><b>${x.n}</b></td><td class="nw">${dd(x.date)}</td><td><span class="tag ${KIND[x.kind]?.[1] || ''}">${KIND[x.kind]?.[0] || esc(x.kind)}</span></td>
+      <td>${x.problem ? esc(x.problem) : '<span style="color:var(--mut)">—</span>'}${(x.errors || []).length ? `<br><small style="color:var(--mut)">ошибки ${x.errors.map((e) => '#' + e).join(', ')}</small>` : ''}</td>
+      <td><b>${esc(x.title)}</b><br><span style="color:var(--mut)">${esc(x.desc)}</span></td></tr>`).join('')}</tbody></table>`;
+  };
+  $('#tbe').onclick = () => tab(false);
+  $('#tbi').onclick = () => tab(true);
   const LV = { error: ['ошибка', 'er'], warn: ['предупреждение', 'wr'] };
   const drawTg = (t) => {
     $('#et').innerHTML = t.linked
@@ -831,7 +845,13 @@ VIEWS.issue = async (el) => {
     const C = beep.ctx || (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
     (ok ? [[880, 0]] : [[220, 0], [220, 0.16]]).forEach(([f, t]) => { const o = C.createOscillator(), g = C.createGain(); o.frequency.value = f; o.type = ok ? 'sine' : 'square'; g.gain.value = 0.08; o.connect(g); g.connect(C.destination); o.start(C.currentTime + t); o.stop(C.currentTime + t + 0.12); });
   } catch {} };
-  const norm = (t) => String(t || '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  // как на сервере: скан в русской раскладке (ОЕ… → JT…) и похожие кириллические буквы
+  const RU = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', EN = 'QWERTYUIOPASDFGHJKLZXCVBNM', HO = { А: 'A', В: 'B', Е: 'E', Ё: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J' };
+  const norm = (t) => {
+    t = String(t || '').normalize('NFKC').toUpperCase();
+    if (/[А-ЯЁІЈ]/.test(t) && /\d/.test(t)) { const mx = /[A-Z]/.test(t); t = [...t].map((ch) => (mx ? HO[ch] : EN[RU.indexOf(ch)]) ?? ch).join(''); }
+    return t.replace(/[^A-Z0-9-]/g, '');
+  };
   // сканы идут очередью: сканер «печатает» быстро, ни один код не теряется
   const queue = []; let busy = false;
   const pump = async () => {
