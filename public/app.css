@@ -267,3 +267,25 @@ html[data-theme=dark] svg .hit:hover{fill:rgba(155,123,255,.08)}
 /* цветные точки легенд (заданы в разметке) — в тон графикам тёмной темы */
 html[data-theme=dark] [style*="color:#2f6bff"]{color:#9b7bff!important}html[data-theme=dark] [style*="color:#12a37a"]{color:#2ee6c5!important}html[data-theme=dark] [style*="color:#f5b44a"]{color:#ff9fd0!important}
 html[data-theme=dark] i[style*="background:#2f6bff"]{background:#9b7bff!important}html[data-theme=dark] i[style*="background:#12a37a"]{background:#2ee6c5!important}html[data-theme=dark] i[style*="background:#f5b44a"]{background:#ff9fd0!important}
+
+/* ================= анимации ================= */
+@keyframes vin{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes pop{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+.content.vin>*{animation:vin .38s cubic-bezier(.2,.7,.2,1) both}
+.content.vin>*:nth-child(2){animation-delay:.06s}.content.vin>*:nth-child(3){animation-delay:.12s}.content.vin>*:nth-child(4){animation-delay:.18s}.content.vin>*:nth-child(n+5){animation-delay:.24s}
+.content.vin .cards>.stat{animation:pop .5s cubic-bezier(.2,.7,.2,1) both}
+.content.vin .cards>.stat:nth-child(2){animation-delay:.07s}.content.vin .cards>.stat:nth-child(3){animation-delay:.14s}.content.vin .cards>.stat:nth-child(4){animation-delay:.21s}.content.vin .cards>.stat:nth-child(5){animation-delay:.28s}.content.vin .cards>.stat:nth-child(6){animation-delay:.35s}
+.stat,.card,.kpi{transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}
+.stat:hover{transform:translateY(-3px);box-shadow:0 12px 30px rgba(20,40,100,.12)}
+html[data-theme=dark] .stat:hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 18px 44px rgba(0,0,0,.45),0 0 0 1px rgba(160,140,255,.25)}
+.stat .spark rect{transform-box:fill-box;transform-origin:bottom;animation:grow .7s cubic-bezier(.2,.7,.2,1) both}
+.stat .spark rect:nth-child(2){animation-delay:.05s}.stat .spark rect:nth-child(3){animation-delay:.1s}.stat .spark rect:nth-child(4){animation-delay:.15s}.stat .spark rect:nth-child(5){animation-delay:.2s}.stat .spark rect:nth-child(6){animation-delay:.25s}
+@keyframes grow{from{transform:scaleY(0)}to{transform:none}}
+.nav a{transition:background .2s ease,color .2s ease,box-shadow .2s ease,transform .15s ease}
+.nav a:active{transform:scale(.98)}
+.seg button{transition:background .25s ease,color .25s ease,box-shadow .25s ease}
+.btn{transition:filter .15s ease,transform .12s ease,box-shadow .2s ease,background .2s ease}
+.btn:active:not(:disabled){transform:scale(.97)}
+.li{transition:background .25s ease,border-color .25s ease}
+.tbl tbody tr{animation:vin .3s ease both}
+@media (prefers-reduced-motion:reduce){.content.vin>*,.content.vin .cards>.stat,.stat .spark rect,.tbl tbody tr{animation:none!important}.stat:hover{transform:none}}
