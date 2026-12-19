@@ -35,6 +35,8 @@ async def scan(file: UploadFile = File(...)):
 
 
 if __name__ == "__main__":
-    get_ocr()  # прогрев модели, чтобы первое фото не ждало загрузки
+    # прогрев: загружаем модель и один раз прогоняем пустую картинку, чтобы первое фото не ждало
+    import numpy as np
+    get_ocr()(np.full((120, 360, 3), 255, dtype=np.uint8))
     uvicorn.run(app, host=os.environ.get("SCANNER_HOST", "127.0.0.1"),
                 port=int(os.environ.get("SCANNER_PORT", "8100")))
