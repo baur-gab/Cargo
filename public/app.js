@@ -1330,8 +1330,8 @@ VIEWS.reports = async (el) => {
     <div class="cards c6">
       ${tile('s1', C_IN, 'box', 'Принято', fmt(k.received), delta(x.received))}
       ${tile('s2', C_OUT, 'check', 'Выдано', fmt(k.issued), delta(x.issued))}
-      ${tile('s3', '#7a5af8', 'scale', 'Взвешено', kgs(k.kg), delta(x.kg))}
-      ${tile('s1', C_IN, 'users', 'Клиентов с посылками', fmt(k.active_clients), `новых за период: <b>${fmt(k.new_clients)}</b>`)}
+      ${tile('s3', '#7a5af8', 'scale', 'Взвешено при выдаче', kgs(k.kg), delta(x.kg))}
+      ${tile('s1', C_IN, 'users', 'Количество клиентов в базе', fmt(k.total_clients), `новых за период: <b>${fmt(k.new_clients)}</b>`)}
       ${tile('s5', '#e08a00', 'hist', 'Среднее время до выдачи', days1(k.avg_pickup), delta(x.avg_pickup, true))}
       ${tile('s5', '#e08a00', 'store', 'На складе сейчас', fmt(d.now.on_stock), `дольше ${d.stale} дн.: <b style="color:${d.now.stale ? 'var(--er)' : 'inherit'}">${fmt(d.now.stale)}</b>`)}
     </div>
