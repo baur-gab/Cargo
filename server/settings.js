@@ -6,7 +6,7 @@ const backup = require('./backup');
 
 const r = express.Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-const DEFAULTS = { reminders_enabled: '1', reminder_days: '3,7,14', report_enabled: '1', report_time: '21:00', backup_keep: '30', receive_require_import: '0', receive_auto_create: '0' };
+const DEFAULTS = { reminders_enabled: '1', reminder_days: '3,7,14', report_enabled: '1', report_time: '21:00', backup_keep: '30', receive_require_import: '0', receive_auto_create: '1' };
 
 async function getAll() {
   const { rows } = await pool.query('SELECT key,value FROM app_settings');

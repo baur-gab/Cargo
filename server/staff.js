@@ -691,7 +691,7 @@ r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   res.json(out);
 }));
 
-// автосоздание клиента при приёмке, если его нет в базе — «Настройки» (receive_auto_create, по умолчанию выключено)
+// автосоздание клиента при приёмке, если его нет в базе — «Настройки» (receive_auto_create, по умолчанию включено)
 const autoCreateOn = async (c = pool) => (await c.query("SELECT value FROM app_settings WHERE key='receive_auto_create'")).rows[0]?.value === '1';
 const NO_CLIENT_HINT = 'Создайте клиента на сайте в «Клиенты» и примите товар снова';
 

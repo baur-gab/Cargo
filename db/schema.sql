@@ -216,3 +216,8 @@ CREATE TABLE IF NOT EXISTS error_log (
   resolved_at timestamptz
 );
 CREATE UNIQUE INDEX IF NOT EXISTS error_log_open_fp ON error_log(fp) WHERE resolved_at IS NULL;
+
+-- 19.12.2026: владелец попросил снова включить автосоздание клиента при приёмке. Разовая миграция:
+-- включаем один раз (по метке), дальше настройку можно выключить в «Настройки», и при перезапуске она не перезапишется
+WITH m AS (INSERT INTO app_settings(key,value) VALUES ('migr_auto_create_on_20261219','1') ON CONFLICT (key) DO NOTHING RETURNING 1)
+INSERT INTO app_settings(key,value) SELECT 'receive_auto_create','1' FROM m ON CONFLICT (key) DO UPDATE SET value='1';
