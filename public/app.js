@@ -85,7 +85,8 @@ function render() {
   $('#thm').onclick = () => { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); thIco(); };
   $('#sup').onclick = supportDialog;
   const v = VIEWS[cur] || VIEWS[''];
-  Promise.resolve(v($('#view'))).catch((e) => { $('#view').innerHTML = `<div class="msg er">${esc(e.message)}</div>`; });
+  const vw = $('#view'); vw.classList.remove('vin'); void vw.offsetWidth; vw.classList.add('vin'); // плавное появление раздела
+  Promise.resolve(v(vw)).catch((e) => { $('#view').innerHTML = `<div class="msg er">${esc(e.message)}</div>`; });
 }
 // техподдержка: «Обратиться» → баг или доработка
 function supportDialog() {
@@ -123,7 +124,33 @@ function labelTables(root = document) {
   });
 }
 let labelQueued = false;
-new MutationObserver(() => { if (labelQueued) return; labelQueued = true; requestAnimationFrame(() => { labelQueued = false; labelTables(); }); })
+// анимация чисел: крупные цифры на карточках «набегают» от 0 до значения (один раз для каждого нового числа)
+const RM = window.matchMedia('(prefers-reduced-motion: reduce)');
+function countUp(root = document) {
+  if (RM.matches) return;
+  root.querySelectorAll('.stat .n').forEach((el) => { // только карточки-плитки: счётчики на выдаче и приёмке не анимируем, чтобы не мешать скану
+    if (el.dataset.cuRun) return; // уже анимируется
+    const tn = [...el.childNodes].find((n) => n.nodeType === 3 && /\d/.test(n.nodeValue));
+    if (!tn || el.dataset.cu === tn.nodeValue) return;
+    const final = tn.nodeValue;
+    el.dataset.cu = final;
+    const m = final.match(/\d+(?:[\s\u00a0\u202f]\d{3})*(?:[.,]\d+)?/);
+    const raw = m[0].trim(), dec = (raw.split(/[.,]/)[1] || '').length;
+    const target = Number(raw.replace(/[\s\u00a0\u202f]/g, '').replace(',', '.'));
+    if (!Number.isFinite(target) || target === 0) return;
+    const pre = final.slice(0, m.index), post = final.slice(m.index + m[0].length);
+    const f = (v) => v.toLocaleString('ru-RU', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    const t0 = performance.now(), dur = Math.min(1400, 700 + Math.log10(target + 1) * 180);
+    el.dataset.cuRun = '1';
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      tn.nodeValue = k < 1 ? pre + f(target * e) + post : final;
+      if (k < 1 && el.isConnected) requestAnimationFrame(step); else { tn.nodeValue = final; delete el.dataset.cuRun; }
+    };
+    requestAnimationFrame(step);
+  });
+}
+new MutationObserver(() => { if (labelQueued) return; labelQueued = true; requestAnimationFrame(() => { labelQueued = false; labelTables(); countUp(); }); })
   .observe(document.body, { childList: true, subtree: true });
 
 function loginView(app) {
