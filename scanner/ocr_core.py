@@ -187,12 +187,17 @@ def _dist(a, b):
 def _similar(a: str, b: str) -> bool:
     if a == b:
         return True
+    # обрезанное чтение того же номера (штрих-код или строка прочитаны не с начала): 469428750036 ⊂ 777469428750036
+    short, long_ = sorted((a, b), key=len)
+    if len(short) >= 8 and short in long_:
+        return True
     if abs(len(a) - len(b)) > 2:
         return False
     return difflib.SequenceMatcher(None, a, b).ratio() >= 0.82
 
 
 NUM_LINE_RE = re.compile(r"^[0-9\s\-]+$")
+TRACK_LINE_RE = re.compile(r"^(JT|YT|SF|ZT|YD|TT|JD|DPK|KYE)(\d+)$")
 
 
 MAX_UPSCALED = 2400   # увеличенная копия для мелкого текста — не больше этой стороны (память на сервере 2 ГБ)
@@ -495,6 +500,12 @@ def _analyze(lines, bcs, angles) -> dict:
             d = _digits(t)
             if 12 <= len(d) <= 20 and not _phone_like(d):
                 cands.append({"value": d, "center": ln["center"], "src": "ocr"})
+        else:
+            # трек с буквами в начале (JT…, YT…, SF…), напечатанный под штрих-кодом: если штрих-код не читается
+            # (перечёркнут маркером, смят), берём его из текста вместе с буквами
+            m = TRACK_LINE_RE.match(t.upper().replace(" ", ""))
+            if m and 10 <= len(m.group(2)) <= 18 and not _phone_like(m.group(2)):
+                cands.append({"value": m.group(1) + m.group(2), "center": ln["center"], "src": "ocr"})
     # штрих-коды как кандидаты (приоритетные)
     for b in bcs:
         v = b["text"].strip()
@@ -522,8 +533,14 @@ def _analyze(lines, bcs, angles) -> dict:
             value = max((x["value"] for x in bar), key=lambda v: cnt[v])
             src = "barcode"
         else:
-            value = max(cnt, key=lambda v: (cnt[v], len(v)))
+            # тот же номер с буквами (JT…) и без них: берём с буквами, так он записан в системах перевозчиков
+            value = max(cnt, key=lambda v: (cnt[v] + sum(c for u, c in cnt.items() if u != v and _digits(u) == _digits(v) and not v.isdigit()), not v.isdigit(), len(v)))
             src = "ocr"
+        # если в группе есть более длинное чтение, которое содержит выбранное, берём полное (обрезанное — частая ошибка)
+        longer = [v for v in cnt if len(_digits(v)) > len(_digits(value)) and _digits(value) in _digits(v)
+                  and (not bar or any(x["value"] == v for x in bar))]
+        if longer:
+            value = max(longer, key=lambda v: (cnt[v], len(v)))
         n_ocr = sum(1 for x in g if x["src"] == "ocr")
         cx = sum(x["center"][0] for x in g) / len(g)
         cy = sum(x["center"][1] for x in g) / len(g)
@@ -533,6 +550,10 @@ def _analyze(lines, bcs, angles) -> dict:
 
     # Если штрих-код прочитан, одиночные «номера» из OCR, не подтверждённые
     # повтором, - обычно мусор (куски других чисел на накладной).
+    # номер, который целиком входит в другой найденный номер, — это его обрезанное чтение, а не вторая накладная
+    numbers = [n for n in numbers if not any(len(_digits(m["value"])) > len(_digits(n["value"])) >= 8
+                                             and _digits(n["value"]) in _digits(m["value"]) for m in numbers)]
+
     # Если штрих-код прочитан, номера только из текста не берём совсем: это телефоны, номера заказов и т. п.
     # (на наклейке Yunda «马**18033253337» — телефон отправителя — читался как трек 818033253337)
     if any(n["source"] == "barcode" for n in numbers):

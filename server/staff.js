@@ -720,6 +720,10 @@ async function trackCheck(row) {
   let { rows } = await pool.query(q + 'p.track=$1', [t]);
   // по индексу parcels_track_digits_idx: трек, который отличается только буквами в начале
   if (!rows.length && /^[0-9]{10,}$/.test(t)) rows = (await pool.query(q + `regexp_replace(p.track, '^[A-Z]{1,3}', '')=$1 AND p.track<>$1 ORDER BY p.id LIMIT 1`, [t])).rows;
+  // и трек, у которого сканер не прочитал первые цифры (7469428750036 вместо 777469428750036): совпадение по концу номера
+  if (!rows.length && /^[0-9]{10,}$/.test(t)) rows = (await pool.query(q + `reverse(p.track) LIKE reverse($1) || '%' AND p.track<>$1 ORDER BY p.id LIMIT 1`, [t])).rows;
+  // …или не прочитал последние цифры (465931105691 вместо 465931105691082): совпадение по началу номера
+  if (!rows.length && /^[0-9]{10,}$/.test(t)) rows = (await pool.query(q + `p.track LIKE $1 || '%' AND p.track<>$1 ORDER BY p.id LIMIT 1`, [t])).rows;
   const p = rows[0];
   if (!p) return {};
   const fixed = p.track !== t ? { track: p.track, track_read: t } : {};
