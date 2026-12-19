@@ -99,7 +99,8 @@ def _barcodes(img):
         cx = sum(x for x, _ in pts) / 4
         cy = sum(y for _, y in pts) / 4
         ang = math.degrees(math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]))
-        out.append({"text": r.text, "format": str(r.format), "center": (cx, cy), "angle": ang})
+        out.append({"text": r.text, "format": str(r.format), "center": (cx, cy), "angle": ang,
+                    "width": math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1])})
     return out
 
 
@@ -218,6 +219,7 @@ def _add_barcodes(bcs, img, Minv):
         for b in found:
             cx, cy = b["center"]
             b["center"] = _map_back((cx / k, cy / k), Minv)
+            b["width"] /= k
             bcs.append(b)
 
 
@@ -227,14 +229,81 @@ def _complete(out):
     return any(r["source"] == "barcode" and r["expo_code"] and r["status"] == "ok" for r in out["rows"])
 
 
+LABEL_SIDE = 1100    # до какой стороны приводим вырезанную наклейку
+TRACK_RE = re.compile(r"[A-Z0-9-]{10,30}")
+
+
+def _is_track(text):
+    """Трек-код, а не ссылка из рекламного QR-кода (в ней тоже бывает много цифр)."""
+    t = text.strip().upper()
+    return bool(TRACK_RE.fullmatch(t)) and len(_digits(t)) >= 10
+
+
+def _label_crop(img, bcs):
+    """Вырез наклейки вокруг трек-штрих-кода, повёрнутый так, чтобы текст был ровным.
+    Штрих-код даёт и место, и наклон, поэтому хватает одного прохода OCR по небольшой картинке.
+    Возвращает (вырез, Minv) или None, если трек-кода нет или на фото несколько разных посылок."""
+    main = [b for b in bcs if _is_track(b["text"]) and b["width"] >= 60]
+    if not main or len({b["text"].strip() for b in main}) > 1:
+        return None
+    b = max(main, key=lambda x: x["width"])
+    w, (cx, cy), a = b["width"], b["center"], math.radians(b["angle"])
+    if "QR" in b["format"].upper():      # QR намного меньше наклейки и стоит где угодно на ней
+        left = right = up = down = 4.5 * w
+    else:       # поля в ширинах штрих-кода: адрес с кодом EXPO печатают под ним, отсюда запас вниз
+        left, right, up, down = 1.0 * w, 1.0 * w, 0.5 * w, 1.6 * w
+    k = min(2.0, LABEL_SIDE / max(left + right, up + down))
+    cos, sin = math.cos(a) * k, math.sin(a) * k
+    M = np.array([[cos, sin, left * k - cos * cx - sin * cy],
+                  [-sin, cos, up * k + sin * cx - cos * cy]])
+    crop = cv2.warpAffine(img, M, (int((left + right) * k), int((up + down) * k)),
+                          flags=cv2.INTER_CUBIC if k >= 1 else cv2.INTER_AREA, borderMode=cv2.BORDER_REPLICATE)
+    return crop, cv2.invertAffineTransform(M)
+
+
+SWEEP = (15, -15, 30, -30)    # штрих-код под наклоном часто читается только на выпрямленном фото
+
+
+def _sweep_barcodes(bcs, img):
+    """Ищем штрих-код на повёрнутых копиях: один поворот в 10 раз дешевле прохода OCR."""
+    for a in SWEEP:
+        rot, Minv = _rotate(img, a)
+        try:
+            found = _barcodes(rot)
+        except Exception as e:  # noqa: BLE001
+            print("barcode sweep failed:", repr(e), file=sys.stderr, flush=True)
+            continue
+        for b in found:
+            if _is_track(b["text"]):
+                b["center"] = _map_back(b["center"], Minv)
+                b["angle"] += a
+                bcs.append(b)
+        if bcs and _is_track(bcs[-1]["text"]):
+            return
+
+
 def process(data: bytes) -> dict:
     img = load_image(data)
 
+    # 0) самый дешёвый проход: штрих-код (сотые доли секунды) показывает, где наклейка и как она повёрнута,
+    #    читаем только её. Не нашлось кода EXPO — идём прежним путём, ничего не теряя.
+    bcs0 = []
+    _add_barcodes(bcs0, img, None)
+    if not any(_is_track(b["text"]) for b in bcs0):
+        _sweep_barcodes(bcs0, img)
+    label = _label_crop(img, bcs0)
+    if label:
+        lines0 = []
+        _add_lines(lines0, _safe_ocr(label[0]), 1.0, label[1])
+        out = _analyze(lines0, bcs0, [0])
+        if _complete(out):
+            out["debug"]["early"] = "label"
+            return out
+
     # 1) быстрый проход: фото как есть. Если всё нашлось — дальше не читаем (на 2 ядрах это в разы быстрее).
     res0 = _safe_ocr(img)
-    lines, bcs = [], []
+    lines, bcs = [], bcs0
     _add_lines(lines, res0, 1.0, None)
-    _add_barcodes(bcs, img, None)
     out = _analyze(lines, bcs, [0])
     if _complete(out):
         out["debug"]["fast"] = True
