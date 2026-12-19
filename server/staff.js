@@ -646,31 +646,64 @@ r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   // фото сохраняем, чтобы привязать к посылкам при приёмке (удалится само после выдачи)
   // фото с выдачи не храним — только фото приёмки
   out.photo_id = req.body?.purpose === 'issue' ? null : await photos.save(req.file, req.user.id, req.body?.source === 'bot' ? 'bot' : 'site');
-  // сверка телефона с накладной и телефона клиента с этим кодом EXPO
+  // сверка телефона с накладной и телефона клиента с этим кодом EXPO;
+  // если код не распознан (или его нет в базе), клиента ищем по телефону с наклейки
+  const bestIdx = out.ok ? Math.max(0, (out.rows || []).findIndex((x) => x.track === out.track && x.client_code === out.client_code)) : -1;
   for (const row of out.rows || []) Object.assign(row, await phoneCheck(row));
   if (out.ok) {
-    const best = out.rows.find((x) => x.track === out.track && x.client_code === out.client_code) || out.rows[0];
-    Object.assign(out, { phone: best.phone, phone_check: best.phone_check, phone_text: best.phone_text });
+    const best = out.rows[bestIdx] || out.rows[0];
+    Object.assign(out, { client_code: best.client_code, phone: best.phone, phone_check: best.phone_check, phone_text: best.phone_text });
   }
   res.json(out);
 }));
 
 // 8 775 123 45 67, +7 775..., 7775... -> 87751234567
 const normPhone = (s) => { let d = String(s ?? '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '7') d = '8' + d.slice(1); if (d.length === 10) d = '8' + d; return d; };
+// активные клиенты с этим телефоном (сравниваем последние 10 цифр)
+async function clientsByPhone(phone) {
+  const d = normPhone(phone);
+  if (d.length !== 11) return [];
+  return (await pool.query(`SELECT code,first_name,phone FROM clients WHERE active AND right(regexp_replace(phone,'\\D','','g'),10)=$1 ORDER BY code LIMIT 5`, [d.slice(-10)])).rows;
+}
+const nm = (c) => c.first_name || 'без имени';
 async function phoneCheck(row) {
-  if (!row.client_code) return { phone_check: 'no_code', phone_text: '' };
+  const ph = row.phone ? normPhone(row.phone) : '';
+  if (!row.client_code) {
+    if (!ph) return { phone_check: 'no_code', phone_text: '' };
+    const by = await clientsByPhone(ph);
+    if (by.length === 1) return { client_code: String(by[0].code), code_from: 'phone', phone_check: 'by_phone', client_name: nm(by[0]),
+      phone_text: `Код клиента не распознан, клиент найден по телефону ${ph}: EXPO${by[0].code} (${nm(by[0])})` };
+    if (by.length > 1) return { phone_check: 'phone_many', candidates: by.map((c) => ({ code: c.code, name: nm(c) })),
+      phone_text: `Код клиента не распознан. Телефон ${ph} есть у нескольких клиентов: ${by.map((c) => `EXPO${c.code}`).join(', ')}` };
+    return { phone_check: 'unknown', phone_text: `Код клиента не распознан, телефона ${ph} нет в базе` };
+  }
   const cl = (await pool.query('SELECT code,first_name,last_name,phone FROM clients WHERE code=$1', [Number(row.client_code)])).rows[0];
-  if (!cl) return row.phone && normPhone(row.phone).length === 11
-    ? { phone_check: 'new_client', phone_text: `Клиента EXPO${row.client_code} нет в базе — при приёмке он будет создан автоматически с телефоном ${normPhone(row.phone)}` }
-    : { phone_check: 'no_client', phone_text: `Клиента с кодом ${row.client_code} нет в базе, а телефон на фото не прочитан — создайте клиента в «Клиенты»` };
+  if (!cl) {
+    if (ph.length !== 11) return { phone_check: 'no_client', phone_text: `Клиента EXPO${row.client_code} нет в базе, а телефон на фото не прочитан` };
+    const by = await clientsByPhone(ph);
+    // кода нет в базе, но телефон уже есть у клиента: скорее всего код прочитан неверно
+    if (by.length) return { client_code: String(by[0].code), code_read: row.client_code, code_from: 'phone', phone_check: 'by_phone', client_name: nm(by[0]),
+      candidates: by.length > 1 ? by.map((c) => ({ code: c.code, name: nm(c) })) : undefined,
+      phone_text: `Клиента EXPO${row.client_code} нет в базе, но телефон ${ph} есть у клиента EXPO${by[0].code} (${nm(by[0])}). Возможно, код прочитан неверно` };
+    return { phone_check: 'new_client', phone_text: `Клиента EXPO${row.client_code} нет в базе — при приёмке он будет создан автоматически с телефоном ${ph}` };
+  }
   const who = `${cl.first_name}`;
   if (!row.phone) return { phone_check: 'no_phone', client_name: who, phone_text: `Клиент ${cl.code}: ${who}. Телефон на фото не прочитан, сверьте вручную: ${cl.phone}` };
-  const a = normPhone(row.phone), b = normPhone(cl.phone);
+  const a = ph, b = normPhone(cl.phone);
   const diff = a.length === b.length ? [...a].filter((ch, i) => ch !== b[i]).length : 99;
   if (diff === 0) return { phone_check: 'match', client_name: who, phone_text: `Телефон совпадает: ${cl.phone} (${who})` };
   if (diff === 1) return { phone_check: 'close', client_name: who, phone_text: `Телефон почти совпадает (1 цифра отличается, возможно плохо прочитано): на накладной ${a}, у клиента ${cl.phone} (${who})` };
-  return { phone_check: 'mismatch', client_name: who, phone_text: `ТЕЛЕФОН НЕ СОВПАДАЕТ: на накладной ${a}, у клиента ${cl.code} ${cl.phone} (${who}). Проверьте код клиента` };
+  const other = (await clientsByPhone(a)).filter((c) => c.code !== cl.code);
+  return { phone_check: 'mismatch', client_name: who, candidates: other.length ? other.map((c) => ({ code: c.code, name: nm(c) })) : undefined,
+    phone_text: `ТЕЛЕФОН НЕ СОВПАДАЕТ: на накладной ${a}, у клиента ${cl.code} ${cl.phone} (${who}).${other.length ? ` Этот телефон у клиента ${other.map((c) => `EXPO${c.code}`).join(', ')}.` : ''} Проверьте код клиента` };
 }
+
+// поиск клиента по телефону — для приёмки, когда код не распознан
+r.get('/clients/by-phone/:phone', wrap(async (req, res) => {
+  const ph = normPhone(req.params.phone);
+  if (ph.length !== 11) throw new HttpError(400, 'VALIDATION', 'Введите телефон полностью, например 87011234567');
+  res.json({ phone: ph, clients: (await clientsByPhone(ph)).map((c) => ({ code: c.code, name: nm(c), phone: c.phone })) });
+}));
 
 // ---------- взвешивание ----------
 r.get('/weighing/client/:code', wrap(async (req, res) => {

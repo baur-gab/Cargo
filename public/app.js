@@ -513,7 +513,7 @@ VIEWS.receive = async (el) => {
     if (!r.ok) return msg($('#om'), r.message, 'wr');
     const pick = (x) => {
       $('#tr').value = x.track; $('#cc').value = x.client_code; $('#cc').focus();
-      msg($('#pc'), x.phone_text, { match: 'ok', close: 'wr', no_phone: 'wr', new_client: 'wr' }[x.phone_check] || 'er');
+      msg($('#pc'), x.phone_text, { match: 'ok', close: 'wr', no_phone: 'wr', new_client: 'wr', by_phone: 'wr' }[x.phone_check] || 'er');
     };
     pick(r);
     const line = (x) => `${x.track || 'трек не найден'} · ${x.expo || 'EXPO не найден'}${x.status === 'ok' ? '' : ' · проверьте'}`;
