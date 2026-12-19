@@ -51,22 +51,30 @@ r.put('/tariff', roles('owner'), wrap(async (req, res) => {
 
 r.get('/summary', roles('owner', 'branch_admin'), wrap(async (req, res) => {
   const b = branchOf(req, req.query.branch_id);
+  // период «с … по …» по времени Казахстана (UTC+5); без параметров — сегодня
+  const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+  const kzToday = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+  const noPer = !('from' in req.query) && !('to' in req.query);
+  const pf = noPer ? kzToday : day(req.query.from), pt = noPer ? kzToday : day(req.query.to);
+  const loc = (col) => `((${col} AT TIME ZONE 'UTC') + interval '5 hours')::date`;
+  const per = (col, f, t) => `(${f}::date IS NULL OR ${loc(col)} >= ${f}::date) AND (${t}::date IS NULL OR ${loc(col)} <= ${t}::date)`;
   const [all, today, pays, tariff] = await Promise.all([
     balances(pool, { branch: b }),
     pool.query(`SELECT
-        (SELECT COALESCE(sum(COALESCE(amount, round(weight_kg*$2))),0)::float FROM weighings WHERE created_at>=current_date AND ($1::int IS NULL OR branch_id=$1)) charged,
-        (SELECT COALESCE(sum(amount),0)::float FROM payments WHERE created_at>=current_date AND ($1::int IS NULL OR branch_id=$1)) paid,
-        (SELECT COALESCE(sum(weight_kg),0)::float FROM weighings WHERE created_at>=current_date AND ($1::int IS NULL OR branch_id=$1)) kg`, [b, await getTariff()]),
+        (SELECT COALESCE(sum(COALESCE(amount, round(weight_kg*$2))),0)::float FROM weighings WHERE ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) charged,
+        (SELECT COALESCE(sum(amount),0)::float FROM payments WHERE ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) paid,
+        (SELECT count(*)::int FROM payments WHERE ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) pay_count,
+        (SELECT COALESCE(sum(weight_kg),0)::float FROM weighings WHERE ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) kg`, [b, await getTariff(), pf, pt]),
     pool.query(`SELECT p.id,p.amount::float,p.method,p.comment,p.created_at,p.issue_id,c.code,c.first_name,c.last_name,u.full_name user_name
         FROM payments p JOIN clients c ON c.id=p.client_id LEFT JOIN users u ON u.id=p.user_id
-       WHERE ($1::int IS NULL OR p.branch_id=$1) ORDER BY p.id DESC LIMIT 30`, [b]),
+       WHERE ($1::int IS NULL OR p.branch_id=$1) AND ${per('p.created_at', '$2', '$3')} ORDER BY p.id DESC LIMIT 300`, [b, pf, pt]),
     getTariff(),
   ]);
   const debtors = all.filter((x) => money(x.debt) > 0).map((x) => ({ ...x, debt: money(x.debt), charged: money(x.charged), paid: money(x.paid) })).sort((a, z) => z.debt - a.debt);
   res.json({
     tariff, debt_total: debtors.reduce((s, x) => s + x.debt, 0), debtors_count: debtors.length,
     overpaid: all.filter((x) => money(x.debt) < 0).map((x) => ({ code: x.code, name: `${x.first_name}`.trim(), amount: -money(x.debt) })),
-    today: { charged: money(today.rows[0].charged), paid: money(today.rows[0].paid), kg: today.rows[0].kg },
+    today: { charged: money(today.rows[0].charged), paid: money(today.rows[0].paid), kg: today.rows[0].kg, pay_count: today.rows[0].pay_count, from: pf, to: pt },
     top: debtors.slice(0, 3), debtors: debtors.slice(0, 200), payments: pays.rows, methods: METHODS,
   });
 }));

@@ -1052,15 +1052,17 @@ VIEWS.issue = async (el) => {
 VIEWS.finance = async (el) => {
   head('Финансы', 'Тариф, долги клиентов и оплаты (в тенге)');
   const owner = S.user.role === 'owner';
-  el.innerHTML = `<div id="fin"><div class="empty">Загрузка…</div></div>`;
+  const t0 = ymd(new Date()), per = { from: t0, to: t0 }; // по умолчанию — сегодня
+  el.innerHTML = `<div class="row" style="margin:0 0 12px;gap:8px;align-items:center;position:relative;z-index:20"><span class="hint" style="margin:0">Период оплат и начислений</span><button class="btn sec" id="fper" type="button"></button></div><div id="fin"><div class="empty">Загрузка…</div></div>`;
   const load = async () => {
-    const d = await api('GET', '/finance/summary' + (brVal('ffb') ? '?branch_id=' + brVal('ffb') : ''));
+    const d = await api('GET', `/finance/summary?from=${per.from}&to=${per.to}` + (brVal('ffb') ? '&branch_id=' + brVal('ffb') : ''));
+    const isToday = per.from === t0 && per.to === t0, pname = isToday ? 'сегодня' : 'за период';
     const medal = ['🥇', '🥈', '🥉'];
     $('#fin').innerHTML = `
     <div class="cards">
       ${tile('s1', '#e5484d', 'chart', 'Должны все клиенты сейчас', tg(d.debt_total), `должников: <b>${fmt(d.debtors_count)}</b>`)}
-      ${tile('s2', '#12a37a', 'check', 'Оплачено сегодня', tg(d.today.paid), 'принято денег за сегодня')}
-      ${tile('s3', '#2f6bff', 'scale', 'Начислено сегодня', tg(d.today.charged), `взвешено сегодня: <b>${kgs(d.today.kg)}</b>`)}
+      ${tile('s2', '#12a37a', 'check', `Оплачено ${pname}`, tg(d.today.paid), `оплат: <b>${fmt(d.today.pay_count)}</b>`)}
+      ${tile('s3', '#2f6bff', 'scale', `Начислено ${pname}`, tg(d.today.charged), `взвешено: <b>${kgs(d.today.kg)}</b>`)}
       ${tile('s4', '#7a5af8', 'gear', 'Тариф за 1 кг', d.tariff ? tg(d.tariff) : 'не задан', owner ? '<a href="#" id="trf">изменить</a>' : 'меняет главный администратор')}
     </div>
     <div class="grid2b">
@@ -1072,8 +1074,8 @@ VIEWS.finance = async (el) => {
     <div class="card"><h3>Все должники</h3><div class="tbl"><table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>На складе</th><th>Начислено</th><th>Оплачено</th><th>Долг</th><th></th></tr></thead><tbody>
       ${d.debtors.map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name)}</td><td class="nw">${esc(c.phone)}</td><td>${fmt(c.on_stock)}</td><td class="nw">${tg(c.charged)}</td><td class="nw">${tg(c.paid)}</td><td class="nw"><b style="color:var(--er)">${tg(c.debt)}</b></td><td><button class="btn sec" data-pay="${c.code}" data-sum="${c.debt}" style="min-height:36px">Оплата</button></td></tr>`).join('') || '<tr><td colspan="8" class="empty">Должников нет</td></tr>'}</tbody></table></div>
       ${d.overpaid.length ? `<p class="hint">Переплата: ${d.overpaid.map((x) => `EXPO${x.code} ${esc(x.name)} — ${tg(x.amount)}`).join('; ')}</p>` : ''}</div>
-    <div class="card"><h3>Последние оплаты</h3><div class="tbl"><table><thead><tr><th>Время</th><th>Клиент</th><th>Сумма</th><th>Способ</th><th>Кто принял</th><th>Комментарий</th>${owner ? '<th></th>' : ''}</tr></thead><tbody>
-      ${d.payments.map((p) => `<tr><td>${dt(p.created_at)}</td><td><b class="mono">EXPO${p.code}</b> ${esc(p.first_name)}</td><td class="nw"><b>${tg(p.amount)}</b></td><td>${esc(d.methods[p.method] || p.method)}</td><td>${esc(p.user_name || '')}</td><td>${p.issue_id ? 'при выдаче ' : ''}${esc(p.comment)}</td>${owner ? `<td><button class="btn sec" data-del="${p.id}" style="min-height:36px">Отменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="empty">Оплат ещё не было</td></tr>'}</tbody></table></div></div>`;
+    <div class="card"><h3>${isToday ? 'Оплаты сегодня' : 'Оплаты за период'}</h3><div class="tbl"><table><thead><tr><th>Время</th><th>Клиент</th><th>Сумма</th><th>Способ</th><th>Кто принял</th><th>Комментарий</th>${owner ? '<th></th>' : ''}</tr></thead><tbody>
+      ${d.payments.map((p) => `<tr><td>${dt(p.created_at)}</td><td><b class="mono">EXPO${p.code}</b> ${esc(p.first_name)}</td><td class="nw"><b>${tg(p.amount)}</b></td><td>${esc(d.methods[p.method] || p.method)}</td><td>${esc(p.user_name || '')}</td><td>${p.issue_id ? 'при выдаче ' : ''}${esc(p.comment)}</td>${owner ? `<td><button class="btn sec" data-del="${p.id}" style="min-height:36px">Отменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="empty">Оплат за этот период нет</td></tr>'}</tbody></table></div></div>`;
     if ($('#trf')) $('#trf').onclick = act(async (e) => {
       e.preventDefault(); const v = prompt('Тариф за 1 кг, тенге. Новый тариф применяется к следующим взвешиваниям, уже взвешенное не пересчитывается.', d.tariff || ''); if (!v) return;
       try { await api('PUT', '/finance/tariff', { tariff: v }); load(); } catch (err) { alert(err.message); }
@@ -1093,6 +1095,7 @@ VIEWS.finance = async (el) => {
     document.querySelectorAll('[data-pay]').forEach((b) => (b.onclick = () => { $('#pc').value = b.dataset.pay; $('#ps').value = b.dataset.sum; findClient(); $('#pf').scrollIntoView({ block: 'center' }); $('#ps').focus(); }));
     document.querySelectorAll('[data-del]').forEach((b) => (b.onclick = act(async () => { if (!confirm('Отменить эту оплату? Долг клиента снова увеличится.')) return; await api('DELETE', '/finance/payments/' + b.dataset.del); load(); })));
   };
+  periodPicker($('#fper'), per, act(load));
   $('#topctl').innerHTML = branchSelect('ffb', true);
   if ($('#ffb')) $('#ffb').onchange = act(load);
   await load();
