@@ -157,8 +157,11 @@ async function receiveOne(link, p) {
     return { ok: false, error: e.error, text: `${e.error === 'DUPLICATE_SCAN' ? '🟡' : '🔴'} <code>${esc(p.track)}</code>: ${esc(e.message)}` };
   }
 }
-// когда принимать сразу, без кнопки: трек и код уверенно распознаны, клиент найден по коду (или будет создан), повтора нет
-const AUTO_OK = ['match', 'close', 'no_phone', 'new_client'];
+// принимаем сразу, без кнопки, всегда, когда есть трек и клиент (по коду, по телефону или новый) и трек не повтор.
+// Кнопки остаются, только когда принять нельзя (нет кода/клиента, трек уже принят, телефон у нескольких клиентов)
+// или когда телефон с наклейки принадлежит ДРУГОМУ клиенту из базы — тогда код, скорее всего, прочитан неверно.
+const autoOk = (x) => !!x.client_code && !['no_client', 'unknown', 'no_code', 'phone_many'].includes(x.phone_check)
+  && !(x.phone_check === 'mismatch' && (x.candidates || []).length);
 
 const PHONE_ICON = { new_client: '🆕', match: '🟢', close: '🟡', no_phone: '🟡', by_phone: '🟡', phone_many: '🟡', mismatch: '🔴', no_client: '🔴', unknown: '🔴', no_code: '⚪' };
 
@@ -199,7 +202,7 @@ async function handlePhoto(msg, link, fileId) {
     if (x.already) { lines.push(`🔴 <b>${esc(x.already_text)}</b>`); return lines.join('\n'); }
     const isNew = x.phone_check === 'new_client', phoneNew = isNew ? x.phone || null : null;
     // принимаем сразу, если всё распознано уверенно (кнопку нажимать не нужно)
-    if (link.branch_id && x.client_code && x.status === 'ok' && AUTO_OK.includes(x.phone_check) && x.code_from !== 'phone') {
+    if (autoOk(x)) {
       const res = await receiveOne(link, { track: x.track, code: x.client_code, photo: r.photo_id, phone: phoneNew, create: isNew });
       if (res.ok) { lines.push(res.text); return lines.join('\n'); }
       lines.push(res.text);
