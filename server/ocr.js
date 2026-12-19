@@ -11,9 +11,9 @@ async function recognize(file) {
     const res = await fetch(`${SCANNER_URL}/scan`, { method: 'POST', body: fd, signal: AbortSignal.timeout(120000) });
     data = await res.json();
     if (!res.ok) console.error('Сканер: ошибка распознавания:', data?.error || res.status);
-    if (!res.ok) return { ok: false, error: 'OCR_FAILED', message: 'Не удалось распознать фото. Введите коды вручную.' };
-  } catch {
-    return { ok: false, error: 'OCR_UNAVAILABLE', message: 'Сервис распознавания не запущен. Введите коды вручную.' };
+    if (!res.ok) return { ok: false, error: 'OCR_FAILED', message: 'Не удалось распознать фото. Введите коды вручную.', detail: String(data?.error || res.status).slice(0, 500) };
+  } catch (e) {
+    return { ok: false, error: 'OCR_UNAVAILABLE', detail: e.message, message: 'Сервис распознавания не запущен. Введите коды вручную.' };
   }
   const rows = (data.rows || []).map((r) => ({
     track: String(r.barcode || '').replace(/\s+/g, '').toUpperCase(),

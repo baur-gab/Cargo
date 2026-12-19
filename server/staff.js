@@ -650,6 +650,11 @@ r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   // если код не распознан (или его нет в базе), клиента ищем по телефону с наклейки
   const bestIdx = out.ok ? Math.max(0, (out.rows || []).findIndex((x) => x.track === out.track && x.client_code === out.client_code)) : -1;
   for (const row of out.rows || []) Object.assign(row, await phoneCheck(row));
+  if (!out.ok) require('./errors').log({ source: 'scanner', level: out.error === 'NOTHING_FOUND' ? 'warn' : 'error',
+    title: out.error === 'NOTHING_FOUND' ? 'Фото не распознано: не найдено ни штрих-кода, ни кода EXPO' : `Сканер: ${out.message}`,
+    details: `${out.error}${out.detail ? ': ' + out.detail : ''}\nФото №${out.photo_id || '—'} (${req.body?.source === 'bot' ? 'бот' : 'сайт'}${req.body?.purpose === 'issue' ? ', выдача' : ''}), сотрудник ${req.user.name}`,
+    ctx: { photo_id: out.photo_id, user: req.user.name } });
+  delete out.detail;
   if (out.ok) {
     const best = out.rows[bestIdx] || out.rows[0];
     Object.assign(out, { client_code: best.client_code, phone: best.phone, phone_check: best.phone_check, phone_text: best.phone_text });

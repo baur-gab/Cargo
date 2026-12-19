@@ -10,6 +10,7 @@ app.use('/api/reports', require('./reports'));
 app.use('/api/finance', require('./finance').router);
 app.use('/api/settings', require('./settings'));
 app.use('/api/photos', require('./photos').router);
+app.use('/api/errors', require('./errors').router);
 app.use('/api', require('./staff'));
 app.use(express.static(path.join(__dirname, '../public')));
 
@@ -17,12 +18,17 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'NOT_FOUND', message
 app.use((err, req, res, next) => {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.code, message: err.message, ...err.extra });
   console.error(err);
+  require('./errors').log({ source: 'site', title: `${req.method} ${req.baseUrl || ''}${req.route?.path || req.path}: ${err.message}`, details: err.stack,
+    ctx: { user: req.user?.name || null, url: req.originalUrl.slice(0, 200) } });
   res.status(500).json({ error: 'SERVER', message: 'Ошибка сервера' });
 });
+
+process.on('unhandledRejection', (e) => { console.error(e); require('./errors').log({ source: 'site', title: `Необработанная ошибка: ${e?.message || e}`, details: e?.stack }); });
 
 const port = process.env.PORT || 3000;
 init().then(() => {
   app.listen(port, () => console.log(`EXPO CARGO AST: http://localhost:${port}`));
   require('./backup').start(); // ежедневная резервная копия базы
   require('./photos').start(); // автоудаление фото выданных посылок
+  require('./errors').start(); // следим, что бот на связи
 }).catch((e) => { console.error(e); process.exit(1); });

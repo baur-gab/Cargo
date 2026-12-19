@@ -11,6 +11,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { pool } = require('../server/db');
 const { sign } = require('../server/auth');
+const errors = require('../server/errors');
 
 const readToken = () => {
   if (process.env.TELEGRAM_TOKEN) return process.env.TELEGRAM_TOKEN.trim();
@@ -643,11 +644,35 @@ async function reportTick(s) {
   for (const o of owners) await send(o.chat_id, text).catch((e) => console.error('Отчёт:', e.message));
   if (due) await setSetting('report_last', localDate());
 }
+// ---------- журнал ошибок → личный Telegram главного администратора ----------
+// Новая ошибка приходит сразу; если та же ошибка повторяется, напоминание о ней — не чаще раза в 6 часов.
+async function errorsTick() {
+  const chat = (await pool.query("SELECT value FROM app_settings WHERE key='errors_chat_id'")).rows[0]?.value;
+  if (!chat) return;
+  const { rows } = await pool.query(
+    `SELECT id,source,level,title,details,count,notified_count,first_at,last_at FROM error_log
+      WHERE resolved_at IS NULL AND (notified_at IS NULL OR (count > notified_count AND notified_at < now() - interval '6 hours'))
+      ORDER BY id LIMIT 5`);
+  for (const e of rows) {
+    const again = e.notified_count > 0;
+    const when = new Date(e.last_at).toLocaleString('ru-RU', { timeZone: 'Asia/Almaty' });
+    const det = String(e.details || '').split('\n').slice(0, 6).join('\n').slice(0, 700);
+    const text = `${again ? '🔁 Ошибка повторяется' : e.level === 'warn' ? '⚠️ Предупреждение' : '🚨 Ошибка системы'} <b>#${e.id}</b> · ${esc(errors.SOURCES[e.source] || e.source)}\n\n` +
+      `<b>${esc(e.title)}</b>\n` +
+      `Когда: ${esc(when)}${e.count > 1 ? ` · всего раз: <b>${e.count}</b>${again ? ` (новых: ${e.count - e.notified_count})` : ''}` : ''}\n` +
+      (det ? `\n<pre>${esc(det)}</pre>\n` : '\n') +
+      'Чтобы исправить, перешлите это сообщение Claude в проект Cargo. Все ошибки: сайт → «Ошибки».';
+    try { await send(Number(chat), text); }
+    catch (x) { console.error('Ошибка не отправлена в Telegram:', x.message); if (x.code === 403) await pool.query("DELETE FROM app_settings WHERE key IN ('errors_chat_id','errors_chat_name')"); return; }
+    await pool.query('UPDATE error_log SET notified_at=now(), notified_count=$2 WHERE id=$1', [e.id, e.count]);
+  }
+}
+
 async function autoLoop() {
   for (;;) {
     try {
       const s = await settings();
-      if (MODE === 'main') { await remindersTick(s); await reportTick(s); } // напоминания ставятся в очередь, а отправляет их бот, через которого клиент подключён
+      if (MODE === 'main') { await remindersTick(s); await reportTick(s); await errorsTick(); } // напоминания ставятся в очередь, а отправляет их бот, через которого клиент подключён
     } catch (e) { console.error('Автозадачи:', e.message); }
     await sleep(60000);
   }
@@ -718,6 +743,17 @@ async function handleMessage(msg) {
   if (st && !/^\/(start|cancel)/.test(text)) return handleLogin(msg, st);
   if (st) loginState.delete(chat);
 
+  const el = text.match(/^\/start\s+e([A-Za-z0-9_-]{6,})$/);
+  if (el) {
+    const v = (await pool.query("SELECT value FROM app_settings WHERE key='errors_link_token'")).rows[0]?.value || '';
+    const [tok, at] = v.split('|');
+    if (!tok || tok !== el[1] || Date.now() - Number(at) > 24 * 3600e3) return send(chat, 'Ссылка устарела. Сделайте новую на сайте: «Ошибки» → «Подключить Telegram».');
+    const name = msg.from?.username ? '@' + msg.from.username : [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' ') || String(chat);
+    for (const [k, val] of [['errors_chat_id', String(chat)], ['errors_chat_name', name]]) await setSetting(k, val);
+    await pool.query("DELETE FROM app_settings WHERE key='errors_link_token'");
+    return send(chat, '✅ Готово: сюда будут приходить ошибки системы EXPO CARGO.\nОдинаковые ошибки группируются, повтор — не чаще раза в 6 часов. Отключить можно на сайте во вкладке «Ошибки».');
+  }
+
   const link = await getLink(chat);
   if (!link) {
     // есть отдельный бот для клиентов: новых клиентов направляем туда; уже подключённые здесь пока продолжают работать
@@ -778,6 +814,7 @@ function startChild(token) {
   me.on('exit', (code) => {
     if (child === me) child = null;
     // неверный токен (код 3) не перезапускаем, пока на сайте не введут новый; остальные сбои — через 15 секунд
+    if (code && code !== 3) errors.log({ source: 'bot', title: `Бот для клиентов остановился с ошибкой (код ${code})`, details: 'Перезапускаю через 15 секунд' });
     if (code !== 3 && childToken === token) setTimeout(() => { if (!child && childToken === token) startChild(token); }, 15000);
   });
 }
@@ -860,6 +897,8 @@ async function main() {
           else await handleCallback(u.callback_query);
         } catch (e) {
           console.error(e);
+          errors.log({ source: 'bot', title: `${MODE === 'client' ? 'Бот для клиентов' : 'Бот сотрудников'}: ${e.message}`, details: e.stack,
+            ctx: { chat, text: String(u.message?.text || u.callback_query?.data || (u.message?.photo ? '[фото]' : '')).slice(0, 100) } });
           send(chat, '⚠️ Что-то пошло не так. Попробуйте ещё раз.').catch(() => {});
         }
       };
@@ -870,4 +909,5 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+process.on('unhandledRejection', (e) => { console.error(e); errors.log({ source: 'bot', title: `Бот: необработанная ошибка: ${e?.message || e}`, details: e?.stack }); });
+main().catch(async (e) => { console.error(e); await errors.log({ source: 'bot', title: `Бот не запустился: ${e.message}`, details: e.stack }); process.exit(1); });

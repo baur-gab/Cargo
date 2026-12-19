@@ -196,3 +196,21 @@ WITH x AS (
   SELECT DISTINCT ON (n) id, n FROM (SELECT id, track, upper(regexp_replace(track, '[^A-Za-z0-9-]', '', 'g')) n FROM parcels) t
    WHERE track <> n AND n <> '' ORDER BY n, id)
 UPDATE parcels p SET track = x.n FROM x WHERE p.id = x.id AND NOT EXISTS (SELECT 1 FROM parcels q WHERE q.track = x.n);
+
+-- журнал ошибок системы: одинаковые ошибки (один отпечаток fp) копятся в одной строке со счётчиком
+CREATE TABLE IF NOT EXISTS error_log (
+  id serial PRIMARY KEY,
+  fp text NOT NULL,
+  source text NOT NULL,            -- site | browser | bot | scanner | backup
+  level text NOT NULL DEFAULT 'error',
+  title text NOT NULL,
+  details text,
+  ctx jsonb,
+  count int NOT NULL DEFAULT 1,
+  first_at timestamptz NOT NULL DEFAULT now(),
+  last_at timestamptz NOT NULL DEFAULT now(),
+  notified_at timestamptz,
+  notified_count int NOT NULL DEFAULT 0,
+  resolved_at timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS error_log_open_fp ON error_log(fp) WHERE resolved_at IS NULL;
