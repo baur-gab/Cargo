@@ -8,6 +8,9 @@ const kg = (n) => Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 3 }
 const ST = { in_transit: ['В пути', 'in'], on_stock: ['На складе', 'wr'], issued: ['Выдано', 'ok'] };
 const stTag = (s) => `<span class="tag ${ST[s][1]}">${ST[s][0]}</span>`;
 
+// тема: светлая (по умолчанию) или тёмная «стеклянная»; выбор хранится в браузере
+const setTheme = (t) => { document.documentElement.dataset.theme = t; localStorage.setItem('theme', t); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t === 'dark' ? '#0b0d1a' : '#16296b'; };
+setTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light');
 const S = { token: localStorage.getItem('tok'), user: JSON.parse(localStorage.getItem('usr') || 'null'), branches: [], days: 30 };
 
 async function api(method, path, body, isForm) {
@@ -69,6 +72,7 @@ function render() {
       <div class="sidefoot"><b>Техподдержка</b><br><a href="tel:+77756879197" style="color:inherit">8 775 687 91 97</a><button class="btn" id="sup" type="button" style="width:100%;margin-top:8px;min-height:38px">Обратиться</button></div></aside><div class="scrim" id="scrim"></div>
     <div class="main"><header class="top"><button class="menu-btn" id="menu" aria-label="Меню">☰</button><div><h1 id="h1"></h1><div class="sub" id="sub"></div></div><div class="sp"></div>
       <div id="topctl" class="row"></div>
+      <button class="btn sec theme-btn" id="thm" type="button" aria-label="Сменить тему" title="Светлая / тёмная тема"></button>
       <div class="chip user"><span class="avatar">${esc(S.user.name[0])}</span><span><b>${esc(S.user.name)}</b><br><small style="color:var(--mut)">${{ owner: 'Главный администратор', branch_admin: 'Администратор филиала', warehouse: 'Сотрудник' }[S.user.role]}</small></span>
       <button class="btn sec" id="out" style="min-height:36px;padding:0 10px">Выйти</button></div></header>
       <main class="content" id="view"></main></div></div>`;
@@ -76,6 +80,9 @@ function render() {
   $('#scrim').onclick = () => $('#side').classList.remove('open');
   $('#side').onclick = (e) => { if (e.target.closest('a') || e.target === $('#side')) $('#side').classList.remove('open'); };
   $('#out').onclick = logout;
+  const thIco = () => { $('#thm').textContent = document.documentElement.dataset.theme === 'dark' ? '☀️' : '🌙'; };
+  thIco();
+  $('#thm').onclick = () => { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); thIco(); };
   $('#sup').onclick = supportDialog;
   const v = VIEWS[cur] || VIEWS[''];
   Promise.resolve(v($('#view'))).catch((e) => { $('#view').innerHTML = `<div class="msg er">${esc(e.message)}</div>`; });
@@ -351,8 +358,14 @@ VIEWS.staff = async (el) => {
     <label class="f">Роль<select id="sr">${roleOpts}</select></label>${branchSelect('sb')}<button class="btn">Добавить</button></form><div id="sm" style="margin-top:12px"></div></div><div class="card tbl" id="tb"></div>`;
   const list = async () => {
     const rows = await api('GET', '/users');
-    $('#tb').innerHTML = `<table><thead><tr><th>Имя</th><th>Логин</th><th>Роль</th><th>Статус</th>${S.user.role === 'owner' ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((u) => `<tr><td>${esc(u.full_name)}</td><td>${esc(u.login)}</td><td>${{ owner: 'Главный админ', branch_admin: 'Админ филиала', warehouse: 'Сотрудник' }[u.role]}</td><td>${u.active ? '<span class="tag ok">активен</span>' : '<span class="tag er">отключён</span>'}</td>${S.user.role === 'owner' ? `<td><button class="btn sec" data-t="${u.id}" data-a="${u.active}" style="min-height:36px">${u.active ? 'Отключить' : 'Включить'}</button></td>` : ''}</tr>`).join('')}</tbody></table>`;
+    $('#tb').innerHTML = `<table><thead><tr><th>Имя</th><th>Логин</th><th>Роль</th><th>Статус</th>${S.user.role === 'owner' ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((u) => `<tr><td>${esc(u.full_name)}</td><td>${esc(u.login)}</td><td>${S.user.role === 'owner' && u.id !== S.user.id ? `<select data-r="${u.id}" aria-label="Роль ${esc(u.login)}" style="min-height:36px">${[['warehouse', 'Сотрудник'], ['branch_admin', 'Админ филиала'], ['owner', 'Главный админ']].map(([v, t]) => `<option value="${v}" ${u.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select>` : { owner: 'Главный админ', branch_admin: 'Админ филиала', warehouse: 'Сотрудник' }[u.role]}</td><td>${u.active ? '<span class="tag ok">активен</span>' : '<span class="tag er">отключён</span>'}</td>${S.user.role === 'owner' ? `<td><button class="btn sec" data-t="${u.id}" data-a="${u.active}" style="min-height:36px">${u.active ? 'Отключить' : 'Включить'}</button></td>` : ''}</tr>`).join('')}</tbody></table>`;
     document.querySelectorAll('[data-t]').forEach((b) => (b.onclick = act(async () => { await api('PATCH', '/users/' + b.dataset.t, { active: b.dataset.a !== 'true' }); list(); })));
+    document.querySelectorAll('[data-r]').forEach((s) => (s.onchange = async () => {
+      const u = rows.find((x) => x.id === +s.dataset.r), t = s.options[s.selectedIndex].text;
+      if (!confirm(`Сделать «${u.full_name}» (${u.login}) — ${t}?`)) { s.value = u.role; return; }
+      try { await api('PATCH', '/users/' + u.id, { role: s.value }); msg($('#sm'), `Роль изменена: ${u.full_name} — ${t}. Новые права действуют после повторного входа на сайт.`, 'ok'); list(); }
+      catch (err) { msg($('#sm'), err.message); s.value = u.role; }
+    }));
   };
   $('#sf').onsubmit = act(async (e) => {
     e.preventDefault();
@@ -1015,14 +1028,14 @@ function auditText(a) {
     case 'finance.tariff': return { t: 'Изменён тариф', o: 'цена за 1 кг', d: `${money(d.old)} → ${money(d.new)}` };
     case 'user.create': return { t: 'Создан сотрудник', o: usr(), d: ROLE_RU[d.role] || d.role || '' };
     case 'user.update': {
-      const ch = []; if ('active' in d) ch.push(d.active ? 'включён' : 'отключён'); if (d.password) ch.push('пароль изменён'); if (d.full_name) ch.push(`имя: ${d.full_name}`); if (d.permissions) ch.push('права изменены');
+      const ch = []; if ('active' in d) ch.push(d.active ? 'включён' : 'отключён'); if (d.password) ch.push('пароль изменён'); if (d.full_name) ch.push(`имя: ${d.full_name}`); if (d.permissions) ch.push('права изменены'); if (d.role) ch.push(`роль: ${ROLE_RU[d.role] || d.role}`);
       return { t: 'Изменён сотрудник', o: usr(), d: ch.join('; ') };
     }
     case 'telegram.login': return { t: 'Сотрудник вошёл в Telegram-бота', o: usr(), d: d.username ? '@' + d.username : '' };
     case 'telegram.mailing': return { t: 'Рассылка клиентам в Telegram', o: 'клиенты', d: `отправлено: ${n(d.clients)}${d.without_tg ? `, без Telegram: ${n(d.without_tg)}` : ''}` };
     case 'settings.update': {
       const ch = []; if ('reminders_enabled' in d) ch.push(`напоминания ${d.reminders_enabled === '1' ? 'включены' : 'выключены'}`); if (d.reminder_days) ch.push(`напоминать через ${d.reminder_days.split(',').join(', ')} дн.`);
-      if ('report_enabled' in d) ch.push(`вечерний отчёт ${d.report_enabled === '1' ? 'включён' : 'выключен'}`); if (d.report_time) ch.push(`время отчёта ${d.report_time}`); if (d.backup_keep) ch.push(`хранить копий: ${d.backup_keep}`); if ('receive_require_import' in d) ch.push(`приёмка ${d.receive_require_import === '1' ? 'только трек-кодов из импорта' : 'любых трек-кодов'}`);
+      if ('report_enabled' in d) ch.push(`вечерний отчёт ${d.report_enabled === '1' ? 'включён' : 'выключен'}`); if (d.report_time) ch.push(`время отчёта ${d.report_time}`); if (d.backup_keep) ch.push(`хранить копий: ${d.backup_keep}`); if ('receive_require_import' in d) ch.push(`приёмка ${d.receive_require_import === '1' ? 'только трек-кодов из импорта' : 'любых трек-кодов'}`); if ('receive_auto_create' in d) ch.push(`автосоздание клиента при приёмке ${d.receive_auto_create === '1' ? 'включено' : 'выключено'}`);
       return { t: 'Изменены настройки', o: 'настройки', d: ch.join('; ') };
     }
     case 'settings.client_bot': return { t: 'Подключён бот для клиентов', o: d.bot ? '@' + d.bot : '', d: '' };
@@ -1174,8 +1187,8 @@ function heatmap(cells) {
   const at = (d, h) => cells.find((c) => c.dow === d && c.h === h)?.n || 0;
   const hours = Array.from({ length: h1 - h0 + 1 }, (_, i) => h0 + i);
   return `<div class="heat" style="grid-template-columns:28px repeat(${hours.length},1fr)"><span></span>${hours.map((h) => `<span class="hh">${h % 2 === 0 ? h : ''}</span>`).join('')}
-    ${DOW.map((dn, di) => `<span class="hd">${dn}</span>${hours.map((h) => { const v = at(di + 1, h); return `<span class="hc" style="background:${v ? `color-mix(in srgb, ${C_IN} ${Math.round(15 + (v / max) * 85)}%, #fff)` : '#f1f4fa'}" data-tip="<b>${dn}, ${h}:00–${h + 1}:00</b><br>Принято: <b>${fmt(v)}</b>"></span>`; }).join('')}`).join('')}</div>
-    <div class="row" style="justify-content:flex-end;gap:6px;margin-top:8px;font-size:12px;color:var(--mut)">меньше<span class="hc" style="width:16px;height:12px;background:color-mix(in srgb, ${C_IN} 15%, #fff)"></span><span class="hc" style="width:16px;height:12px;background:color-mix(in srgb, ${C_IN} 55%, #fff)"></span><span class="hc" style="width:16px;height:12px;background:${C_IN}"></span>больше</div>`;
+    ${DOW.map((dn, di) => `<span class="hd">${dn}</span>${hours.map((h) => { const v = at(di + 1, h); return `<span class="hc" style="background:${v ? `color-mix(in srgb, ${C_IN} ${Math.round(15 + (v / max) * 85)}%, var(--mixbg))` : 'var(--cellbg)'}" data-tip="<b>${dn}, ${h}:00–${h + 1}:00</b><br>Принято: <b>${fmt(v)}</b>"></span>`; }).join('')}`).join('')}</div>
+    <div class="row" style="justify-content:flex-end;gap:6px;margin-top:8px;font-size:12px;color:var(--mut)">меньше<span class="hc" style="width:16px;height:12px;background:color-mix(in srgb, ${C_IN} 15%, var(--mixbg))"></span><span class="hc" style="width:16px;height:12px;background:color-mix(in srgb, ${C_IN} 55%, var(--mixbg))"></span><span class="hc" style="width:16px;height:12px;background:${C_IN}"></span>больше</div>`;
 }
 
 const delta = (v, lowerIsBetter) => v == null ? '<span style="color:var(--mut)">нет данных за прошлый период</span>'
@@ -1261,6 +1274,8 @@ VIEWS.settings = async (el) => {
   el.innerHTML = `<div class="card"><h3>Проверка трек-кода при приёмке</h3>
     <p class="hint">Если включено, принять можно только трек-код, который уже есть в «Импорте отправлений». Если выключено, новый трек-код заводится в базу прямо при приёмке.</p>
     <div class="list"><label class="row" style="gap:8px;font-weight:600"><input type="checkbox" id="ri" ${s.receive_require_import ? 'checked' : ''} style="width:22px;height:22px;min-height:auto">Принимать только трек-коды из импорта</label>
+      <label class="row" style="gap:8px;font-weight:600"><input type="checkbox" id="rac" ${s.receive_auto_create ? 'checked' : ''} style="width:22px;height:22px;min-height:auto">Создавать клиента автоматически, если его нет в базе</label>
+      <p class="hint" style="margin:0">Если выключено, товар на неизвестный код EXPO не принимается: сначала создайте клиента в «Клиенты».</p>
     <div><button class="btn sec" id="rsv">Сохранить</button></div><div id="rim"></div></div></div>
     <div class="card"><h3>Резервные копии базы</h3>
     <p class="hint">Раз в сутки, пока компьютер включён, сайт сам сохраняет копию всей базы (клиенты, посылки, взвешивания, оплаты). Если компьютер был выключен, копия сделается при следующем запуске. Старые копии удаляются, остаются последние.</p>
@@ -1269,7 +1284,7 @@ VIEWS.settings = async (el) => {
     <p class="hint">Папка с копиями: <b class="mono">${esc(s.backup_dir)}</b>. Для надёжности иногда копируйте эту папку на флешку или в облако (Google Диск).</p>
     <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><label class="f">Сколько копий хранить<input id="bk" type="number" min="3" max="365" value="${s.backup_keep}"></label><button class="btn sec" id="bs" style="align-self:end">Сохранить</button><button class="btn" id="bn" style="align-self:end">Сделать копию сейчас</button></div><div id="bm" style="margin-top:10px"></div>
     <div class="tbl" style="margin-top:12px"><table><thead><tr><th>Файл</th><th>Когда</th><th>Размер</th></tr></thead><tbody>${s.backups.map((b) => `<tr><td class="mono">${esc(b.name)}</td><td>${dt(b.at)}</td><td>${mb(b.size)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">Пока нет</td></tr>'}</tbody></table></div></div>`;
-  $('#rsv').onclick = act(async () => { try { await api('PUT', '/settings/auto', { receive_require_import: $('#ri').checked }); msg($('#rim'), 'Сохранено', 'ok'); } catch (e) { msg($('#rim'), e.message); } });
+  $('#rsv').onclick = act(async () => { try { await api('PUT', '/settings/auto', { receive_require_import: $('#ri').checked, receive_auto_create: $('#rac').checked }); msg($('#rim'), 'Сохранено', 'ok'); } catch (e) { msg($('#rim'), e.message); } });
   $('#bs').onclick = act(async () => { try { await api('PUT', '/settings/auto', { backup_keep: $('#bk').value }); msg($('#bm'), 'Сохранено', 'ok'); } catch (e) { msg($('#bm'), e.message); } });
   $('#bn').onclick = act(async () => { $('#bn').disabled = true; msg($('#bm'), 'Сохраняю…', 'wr'); try { await api('POST', '/settings/backup-now'); VIEWS.settings(el); } catch (e) { msg($('#bm'), e.message); $('#bn').disabled = false; } });
 };

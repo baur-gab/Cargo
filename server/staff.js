@@ -106,7 +106,23 @@ r.post('/users', roles(OWNER, BA), wrap(async (req, res) => {
   }
 }));
 r.patch('/users/:id', roles(OWNER), wrap(async (req, res) => {
-  const { full_name, branch_id, active, permissions, password } = req.body;
+  const { full_name, active, permissions, password, role } = req.body;
+  let { branch_id } = req.body;
+  // смена роли: только главный администратор; себе роль не меняем, последнего главного администратора не убираем
+  if (role != null) {
+    if (![OWNER, BA, WH].includes(role)) throw new HttpError(400, 'VALIDATION', 'Неверная роль');
+    if (Number(req.params.id) === req.user.id) throw new HttpError(409, 'SELF_ROLE', 'Свою роль менять нельзя');
+    const u = (await pool.query('SELECT role FROM users WHERE id=$1', [req.params.id])).rows[0];
+    if (!u) throw new HttpError(404, 'NOT_FOUND', 'Сотрудник не найден');
+    if (u.role === OWNER && role !== OWNER) {
+      const n = (await pool.query("SELECT count(*)::int n FROM users WHERE role='owner' AND active AND id<>$1", [req.params.id])).rows[0].n;
+      if (!n) throw new HttpError(409, 'LAST_OWNER', 'Нельзя убрать последнего главного администратора');
+    }
+    if (role !== OWNER && !branch_id) branch_id = (await pool.query('SELECT branch_id FROM users WHERE id=$1', [req.params.id])).rows[0].branch_id || await defaultBranch();
+    await pool.query('UPDATE users SET role=$2, branch_id=$3 WHERE id=$1', [req.params.id, role, role === OWNER ? null : branch_id]);
+    // открытые сессии Telegram-бота с прежней ролью пересоздавать не нужно: бот берёт роль из базы
+  }
+  if (active === false && Number(req.params.id) === req.user.id) throw new HttpError(409, 'SELF_DISABLE', 'Себя отключить нельзя');
   const { rows } = await pool.query(
     `UPDATE users SET full_name=COALESCE($2,full_name), branch_id=COALESCE($3,branch_id), active=COALESCE($4,active),
        permissions=COALESCE($5,permissions), password_hash=COALESCE($6,password_hash) WHERE id=$1
@@ -555,14 +571,14 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
     // первый скан: кода EXPO ещё нет в базе, но на наклейке есть телефон — создаём клиента сразу
     const autoPhone = normPhone(req.body.phone);
     let created = false;
-    if (!cl && req.body.auto_create && code >= 1 && code <= 9999) {
+    if (!cl && req.body.auto_create && code >= 1 && code <= 9999 && await autoCreateOn(c)) {
       cl = (await c.query(`INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,'','',$2,$3,$4)
         ON CONFLICT (code) DO NOTHING RETURNING id,code,first_name,last_name,active`, [code, autoPhone.length === 11 ? autoPhone : '', bcrypt.hashSync(genPassword(), 8), branch])).rows[0]
         || (await c.query('SELECT id,code,first_name,last_name,active FROM clients WHERE code=$1', [code])).rows[0];
       created = true;
       await audit(c, req.user.id, 'client.create', 'client', cl.id, { code, manual_code: true, auto_created: true, phone: autoPhone.length === 11 ? autoPhone : '' });
     }
-    if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', `Личный код ${code || ''} не найден`);
+    if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', `Клиента EXPO${code || ''} нет в базе. ${NO_CLIENT_HINT}`);
     if (!cl.active) throw new HttpError(409, 'CLIENT_DISABLED', 'Клиент отключён');
     if (p.status !== 'in_transit') {
       const owner = p.client_id ? (await c.query('SELECT code FROM clients WHERE id=$1', [p.client_id])).rows[0] : null;
@@ -674,6 +690,10 @@ r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   res.json(out);
 }));
 
+// автосоздание клиента при приёмке, если его нет в базе — «Настройки» (receive_auto_create, по умолчанию выключено)
+const autoCreateOn = async (c = pool) => (await c.query("SELECT value FROM app_settings WHERE key='receive_auto_create'")).rows[0]?.value === '1';
+const NO_CLIENT_HINT = 'Создайте клиента на сайте в «Клиенты» и примите товар снова';
+
 // 8 775 123 45 67, +7 775..., 7775... -> 87751234567
 const normPhone = (s) => { let d = String(s ?? '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '7') d = '8' + d.slice(1); if (d.length === 10) d = '8' + d; return d; };
 // активные клиенты с этим телефоном (сравниваем последние 10 цифр)
@@ -695,6 +715,13 @@ async function phoneCheck(row) {
     return { phone_check: 'unknown', phone_text: `Код клиента не распознан, телефона ${ph} нет в базе` };
   }
   const cl = (await pool.query('SELECT code,first_name,last_name,phone FROM clients WHERE code=$1', [Number(row.client_code)])).rows[0];
+  if (!cl && !(await autoCreateOn())) {
+    const by = ph.length === 11 ? await clientsByPhone(ph) : [];
+    if (by.length) return { client_code: String(by[0].code), code_read: row.client_code, code_from: 'phone', phone_check: 'by_phone', client_name: nm(by[0]), no_create: true,
+      candidates: by.length > 1 ? by.map((c) => ({ code: c.code, name: nm(c) })) : undefined,
+      phone_text: `Клиента EXPO${row.client_code} нет в базе, но телефон ${ph} есть у клиента EXPO${by[0].code} (${nm(by[0])}). Возможно, код прочитан неверно` };
+    return { phone_check: 'no_client', phone_text: `Клиента EXPO${row.client_code} нет в базе. ${NO_CLIENT_HINT}` };
+  }
   if (!cl) {
     // телефона на наклейке нет — приёмка всё равно по коду: новый клиент создаётся без телефона
     if (ph.length !== 11) return { phone_check: 'new_client', phone_text: `Клиента EXPO${row.client_code} нет в базе — при приёмке он будет создан автоматически (без телефона, его можно добавить на сайте)` };
