@@ -463,8 +463,8 @@ VIEWS.receive = async (el) => {
     <button class="btn" id="go">Подтвердить приёмку</button><div id="rm"></div></div></div>
     <div><div class="card"><h3>Лента приёмки</h3><div class="list" id="feed"><div class="empty">Пока пусто</div></div></div>
     <div class="card" style="margin-top:16px"><h3>Сообщить в группу WhatsApp</h3><div class="list">
-      <div class="form" style="grid-template-columns:1fr 1fr"><label class="f">Скан за<input type="date" id="wd"></label><label class="f">Склад работает до, часов<input id="wh" inputmode="numeric" placeholder="например, 19" autocomplete="off"></label></div>
-      <label class="f">Какие посылки включить<select id="wp"><option value="today">Принятые в этот день</option><option value="last">Принятые после прошлого сообщения</option></select></label>
+      <div class="form" style="grid-template-columns:1fr 1fr"><label class="f">Скан за<button class="btn sec" id="wd" type="button" style="justify-content:flex-start"></button></label><label class="f">Склад работает до, часов<input id="wh" inputmode="numeric" placeholder="например, 19" autocomplete="off"></label></div>
+      <label class="f">Какие посылки включить<select id="wp"><option value="today">Принятые за выбранные дни</option><option value="last">Принятые после прошлого сообщения</option></select></label>
       <label class="f">Текст сообщения (можно поправить)<textarea id="wt" rows="8" style="font:inherit;padding:10px;border-radius:10px;border:1px solid #c4cde0"></textarea></label>
       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" id="wa" style="background:#1fa855;border-color:#1fa855;flex:1">Открыть WhatsApp с этим текстом</button><button class="btn sec" id="wcp" type="button">📋 Скопировать</button></div>
       <small style="color:var(--mut)">Откроется WhatsApp: выберите группу и нажмите «Отправить».</small></div></div>
@@ -478,15 +478,18 @@ VIEWS.receive = async (el) => {
         <div id="tgs"></div></details>
       <button class="btn" id="tgo" style="background:#229ed9;border-color:#229ed9">Отправить в Telegram</button><div id="tgm"></div></div></div></div></div>`;
   const WA_KEY = () => 'wa_last_' + (brVal() || 'my');
-  $('#wd').value = ymd(new Date()); $('#wh').value = localStorage.getItem('wa_hours') || '';
-  const waDay = () => new Date(($('#wd').value || ymd(new Date())) + 'T00:00');
+  const wper = { from: ymd(new Date()), to: ymd(new Date()) }; $('#wh').value = localStorage.getItem('wa_hours') || '';
+  // период рассылки: «Весь период» в календаре не нужен — пустые даты считаем сегодняшним днём
+  const waFrom = () => new Date((wper.from || wper.to || ymd(new Date())) + 'T00:00');
+  const waTo = () => new Date((wper.to || wper.from || ymd(new Date())) + 'T00:00');
+  const waDay = waFrom;
   const waSince = () => {
     if ($('#wp').value === 'last' && localStorage.getItem(WA_KEY())) return new Date(localStorage.getItem(WA_KEY()));
     return waDay();
   };
   const waText = async () => {
     const since = waSince(), byDay = !($('#wp').value === 'last' && localStorage.getItem(WA_KEY()));
-    const until = byDay ? new Date(waDay().getTime() + 864e5) : null;
+    const until = byDay ? new Date(waTo().getTime() + 864e5) : null;
     const s = await api('GET', `/receive/summary?since=${encodeURIComponent(since.toISOString())}${until ? '&until=' + encodeURIComponent(until.toISOString()) : ''}${brVal() ? '&branch_id=' + brVal() : ''}`);
     const lastAt = localStorage.getItem(WA_KEY());
     $('#wp').options[1].textContent = 'Принятые после прошлого сообщения' + (lastAt ? ` (${new Date(lastAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})` : ' (ещё не было, берём выбранный день)');
@@ -494,9 +497,10 @@ VIEWS.receive = async (el) => {
     // формат владельца: «Скан за 19.12.2026 завершен.», коды по возрастанию через запятую, короткие — с нулями до 3 цифр
     const codes = s.clients.map((c) => Number(c.code)).sort((x, y) => x - y).map((c) => String(c).padStart(3, '0'));
     const hours = $('#wh').value.trim() || '_____';
-    $('#wt').value = `Скан за ${waDay().toLocaleDateString('ru-RU')} завершен.\nНиже указал ваши коды:\n${codes.join(', ')}\n\n\nТакже хочу уведомить, что сегодня склад будет работать до ${hours} часов.\n@все`;
+    const d1 = waFrom().toLocaleDateString('ru-RU'), d2 = waTo().toLocaleDateString('ru-RU');
+    $('#wt').value = `Скан за ${d1 === d2 ? d1 : `${d1}–${d2}`} завершен.\nНиже указал ваши коды:\n${codes.join(', ')}\n\n\nТакже хочу уведомить, что сегодня склад будет работать до ${hours} часов.\n@все`;
   };
-  $('#wd').onchange = act(waText);
+  periodPicker($('#wd'), wper, act(waText));
   let wht; $('#wh').oninput = () => { localStorage.setItem('wa_hours', $('#wh').value.trim()); clearTimeout(wht); wht = setTimeout(act(waText), 300); };
   $('#wp').onchange = act(waText);
   if ($('#br')) $('#br').addEventListener('change', act(waText));
