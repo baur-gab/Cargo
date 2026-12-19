@@ -58,6 +58,7 @@ EXPO_RE = re.compile(r"(?P<pre>" + _PRE + r")(" + _D + r"{1,4})" + _END)
 # точное написание: если на фото есть такой код, неточные совпадения не берём
 EXACT_PRE_RE = re.compile(r"^EXP[OО0]?$")
 CODE_DIGITS = (1, 2, 3, 4)
+TAIL_ZERO = "DQCСОӨO"   # похожие на 0 буквы сразу после кода
 
 # Телефон получателя: 8 7XX XXX XX XX, +7 7XX... или 7XX... без 8. Приводим к виду 87XXXXXXXXX.
 # Бывает и без 8: 7019512878 / 7771234567 (10 цифр, начинается на 70-78).
@@ -90,6 +91,15 @@ def load_image(data: bytes) -> np.ndarray:
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
 
+K5_RE = re.compile(r"['\"]K5['\"]\s*:\s*['\"]([A-Za-z0-9-]+)['\"]")
+
+
+def _qr_track(text):
+    """QR-код SF Express: MMM={'K1':'020RD',…,'K5':'SF1577367442075',…} — трек-код лежит в поле K5."""
+    m = K5_RE.search(text or "")
+    return m.group(1).upper() if m else text
+
+
 def _barcodes(img):
     out = []
     for r in zxingcpp.read_barcodes(img, try_rotate=True, try_downscale=True, try_invert=False):
@@ -99,7 +109,7 @@ def _barcodes(img):
         cx = sum(x for x, _ in pts) / 4
         cy = sum(y for _, y in pts) / 4
         ang = math.degrees(math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]))
-        out.append({"text": r.text, "format": str(r.format), "center": (cx, cy), "angle": ang,
+        out.append({"text": _qr_track(r.text), "format": str(r.format), "center": (cx, cy), "angle": ang,
                     "width": math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1])})
     return out
 
@@ -451,9 +461,18 @@ def _analyze(lines, bcs, angles) -> dict:
             digits = m.group(2).translate(DIGIT_FIX)
             if not digits.isdigit() or len(digits) not in CODE_DIGITS or int(digits) == 0:
                 continue
+            # сразу за цифрами буква: последний 0 мелкого шрифта часто читается как D/Q/C («EXPO173D库房» = EXPO1730),
+            # а другая буква значит, что код прочитан ненадёжно — такую строку бот не примет сам, без проверки
+            nxt, nxt2 = txt[m.end():m.end() + 1], txt[m.end() + 1:m.end() + 2]
+            unsure = False
+            if nxt and nxt in TAIL_ZERO and len(digits) < 4 and not ("A" <= nxt2 <= "Z" or nxt2.isdigit()):
+                digits += "0"
+                unsure = True
+            elif nxt and ("A" <= nxt <= "Z" or "А" <= nxt <= "Я"):
+                unsure = True
             raw = "EXPO" + digits
             exact = bool(EXACT_PRE_RE.match(re.sub(r"[\s.·,\-_]", "", m.group("pre"))))
-            exps.append({"raw": raw, "code": digits, "center": ln["center"], "conf": ln["conf"], "exact": exact})
+            exps.append({"raw": raw, "code": digits, "center": ln["center"], "conf": ln["conf"], "exact": exact, "unsure": unsure})
     if any(e["exact"] for e in exps):
         exps = [e for e in exps if e["exact"]]
     uniq = []
@@ -473,7 +492,7 @@ def _analyze(lines, bcs, angles) -> dict:
     # штрих-коды как кандидаты (приоритетные)
     for b in bcs:
         v = b["text"].strip()
-        if len(_digits(v)) >= 10:
+        if len(_digits(v)) >= 10 and _is_track(v):
             cands.append({"value": v, "center": b["center"], "src": "barcode"})
 
     # --- группировка похожих значений (один номер напечатан несколько раз) ---
@@ -540,13 +559,19 @@ def _analyze(lines, bcs, angles) -> dict:
         if best:
             r.expo_raw, r.expo_code = best["raw"], best["code"]
         r.phone, r.phone_reads = phone_near(best["center"] if best else n["center"])
+        if not r.phone and not best and len({p["value"] for p in phones}) == 1:
+            # код EXPO не прочитан, а казахстанский телефон на наклейке один — это телефон получателя,
+            # по нему сайт найдёт клиента (китайские номера отправителя под PHONE_RE не подходят)
+            r.phone, r.phone_reads = phones[0]["value"], len(phones)
         notes = []
         if n["source"] == "ocr":
             notes.append(f"номер из OCR (прочитан {n['reads']}x"
                          + ("" if n["consistent"] else ", не подтверждён повтором") + ")")
         if not best:
             notes.append("код EXPO не найден")
-        ok = (n["source"] == "barcode" or (n["reads"] >= 2 and n["consistent"])) and best
+        ok = (n["source"] == "barcode" or (n["reads"] >= 2 and n["consistent"])) and best and not best.get("unsure")
+        if best and best.get("unsure"):
+            notes.append(f"код {best['raw']} прочитан неуверенно")
         r.status = "ok" if ok else "check"
         r.note = "; ".join(notes)
         rows.append(r)
