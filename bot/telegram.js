@@ -258,11 +258,14 @@ async function handleInput(msg, link, a, text) {
 
 async function handleManual(msg, link, track, codeRaw) {
   const chat = msg.chat.id, code = String(Number(codeRaw));
-  let who = '';
-  try { const c = await site(link, 'GET', `/clients/by-code/${code}`); who = `${c.first_name}, тел. ${c.phone}`; }
-  catch (e) { return send(chat, `🔴 ${esc(e.message)}`); }
+  let who = '', isNew = false;
+  try { const c = await site(link, 'GET', `/clients/by-code/${code}`); who = `${c.first_name || 'без имени'}${c.phone ? `, тел. ${c.phone}` : ''}`; }
+  catch (e) {
+    if (e.error !== 'CLIENT_NOT_FOUND' || !Number(code)) return send(chat, `🔴 ${esc(e.message)}`);
+    isNew = true; who = 'нет в базе — будет создан автоматически';
+  }
   await send(chat, `Трек-код: <code>${esc(track)}</code>\nКлиент: <b>EXPO${esc(code)}</b> — ${esc(who)}`,
-    kb([[{ text: `✅ Принять: ${track} → EXPO${code}`, callback_data: `r:${offer(chat, track, code)}` }]]));
+    kb([[{ text: `✅ Принять: ${track} → EXPO${code}${isNew ? ' (новый)' : ''}`, callback_data: `r:${offer(chat, track, code, null, null, isNew)}` }]]));
 }
 
 

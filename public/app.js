@@ -511,8 +511,8 @@ VIEWS.receive = async (el) => {
     const row = fromShot ? shot.rows.find((x) => x.track === track.replace(/\s+/g, '').toUpperCase() && x.client_code === code.replace(/^EXP[OО0]?\s*/i, '')) : null;
     const isNew = !!row && row.phone_check === 'new_client', phone = isNew ? row.phone || undefined : undefined;
     try {
-      const r = await api('POST', '/receive', { track, client_code: code, branch_id: brVal() || undefined, photo_id, phone, auto_create: isNew });
-      msg($('#rm'), `Принято: клиент ${r.client_code} (${r.client_name}) · ${r.branch}${r.client_created ? '. Новый клиент создан автоматически по коду с наклейки' : ''}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
+      const r = await api('POST', '/receive', { track, client_code: code, branch_id: brVal() || undefined, photo_id, phone, auto_create: true }); // клиента с таким кодом нет — сервер создаёт его (и при ручном вводе)
+      msg($('#rm'), `Принято: клиент ${r.client_code} (${r.client_name}) · ${r.branch}${r.client_created ? `. Новый клиент EXPO${r.client_code} создан автоматически${phone ? ' с телефоном с наклейки' : ''}. Имя и телефон можно добавить в «Клиенты»` : ''}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
       $('#tr').value = ''; $('#cc').value = ''; msg($('#om'), ''); msg($('#pc'), ''); $('#tr').focus();
     } catch (err) { msg($('#rm'), err.message, err.error === 'DUPLICATE_SCAN' ? 'wr' : 'er'); feed.unshift({ ok: 0, track, text: err.message, t: new Date().toLocaleTimeString('ru-RU') }); sound(false); }
     draw(); waText().catch(() => {}); tgLoad().catch(() => {});
