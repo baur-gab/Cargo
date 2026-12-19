@@ -49,6 +49,7 @@ function start() {
       if (!last || Date.now() - last.at > 24 * 3600e3) await make('auto');
     } catch (e) {
       console.error('Резервная копия не сделана:', e.message);
+      require('./errors').log({ source: 'backup', title: `Резервная копия базы не сделана: ${e.message}`, details: e.stack });
       await pool.query("INSERT INTO app_settings(key,value) VALUES ('backup_error',$1) ON CONFLICT (key) DO UPDATE SET value=$1", [`${new Date().toISOString()} ${e.message}`]).catch(() => {});
     }
   };

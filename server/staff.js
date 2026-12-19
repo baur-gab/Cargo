@@ -12,7 +12,19 @@ const r = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 // трек-код: только латиница, цифры и дефис (пробелы, невидимые символы, кавычки из Excel убираются)
-const normTrack = (s) => String(s ?? '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+// трек-код: только A-Z 0-9 -. USB-сканер при русской раскладке печатает буквы кириллицей по тем же клавишам
+// (JT… → ОЕ…), поэтому строку целиком на кириллице переводим по раскладке. Если кириллица смешана с латиницей
+// (скопировано из Excel), это похожие буквы: С → C, Т → T и т. д.
+const RU_KEYS = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', EN_KEYS = 'QWERTYUIOPASDFGHJKLZXCVBNM';
+const HOMO = { А: 'A', В: 'B', Е: 'E', Ё: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J' };
+const normTrack = (s) => {
+  let t = String(s ?? '').normalize('NFKC').toUpperCase();
+  if (/[А-ЯЁІЈ]/.test(t) && /\d/.test(t)) { // только похожее на трек-код (с цифрами), не заголовок «Трек-код»
+    const mixed = /[A-Z]/.test(t);
+    t = [...t].map((ch) => (mixed ? HOMO[ch] : EN_KEYS[RU_KEYS.indexOf(ch)]) ?? ch).join('');
+  }
+  return t.replace(/[^A-Z0-9-]/g, '');
+};
 const OWNER = 'owner', BA = 'branch_admin', WH = 'warehouse';
 const genPassword = () => crypto.randomBytes(4).toString('hex');
 
@@ -650,6 +662,11 @@ r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   // если код не распознан (или его нет в базе), клиента ищем по телефону с наклейки
   const bestIdx = out.ok ? Math.max(0, (out.rows || []).findIndex((x) => x.track === out.track && x.client_code === out.client_code)) : -1;
   for (const row of out.rows || []) Object.assign(row, await phoneCheck(row));
+  if (!out.ok) require('./errors').log({ source: 'scanner', level: out.error === 'NOTHING_FOUND' ? 'warn' : 'error',
+    title: out.error === 'NOTHING_FOUND' ? 'Фото не распознано: не найдено ни штрих-кода, ни кода EXPO' : `Сканер: ${out.message}`,
+    details: `${out.error}${out.detail ? ': ' + out.detail : ''}\nФото №${out.photo_id || '—'} (${req.body?.source === 'bot' ? 'бот' : 'сайт'}${req.body?.purpose === 'issue' ? ', выдача' : ''}), сотрудник ${req.user.name}`,
+    ctx: { photo_id: out.photo_id, user: req.user.name } });
+  delete out.detail;
   if (out.ok) {
     const best = out.rows[bestIdx] || out.rows[0];
     Object.assign(out, { client_code: best.client_code, phone: best.phone, phone_check: best.phone_check, phone_text: best.phone_text });

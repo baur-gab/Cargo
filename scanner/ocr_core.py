@@ -202,6 +202,7 @@ def _add_lines(lines, res, k, Minv):
         lines.append({"text": text, "conf": float(conf), "center": _map_back(c, Minv)})
 
 
+
 def _add_barcodes(bcs, img, Minv):
     # штрих-коды: на повёрнутом (выпрямленном) изображении читаются лучше
     variants = [(img, 1.0)]
@@ -246,16 +247,37 @@ def process(data: bytes) -> dict:
             angles.append(a)
     if len(angles) > 1 and 0 in angles and sum(1 for _ in res0) and angles[1:] and abs(angles[1]) < 10:
         angles = [0]
-    for a in angles:
-        rot, Minv = _rotate(img, a) if a else (img, None)
-        if a:
-            _add_lines(lines, _safe_ocr(rot), 1.0, Minv)
-            _add_barcodes(bcs, rot, Minv)
+    # шаги от дешёвых к дорогим: сначала выпрямленные копии в обычном размере, потом увеличенные.
+    # После каждого шага проверяем результат: если всё нашлось, дальше не читаем.
+    def done():
+        o = _analyze(lines, bcs, angles)
+        return o if _complete(o) else None
+
+    rots = {0: (img, None, res0)}
+    for a in angles[1:]:
+        rot, Minv = _rotate(img, a)
+        res_a = _safe_ocr(rot)
+        _add_lines(lines, res_a, 1.0, Minv)
+        _add_barcodes(bcs, rot, Minv)
+        rots[a] = (rot, Minv, res_a)
+        o = done()
+        if o:
+            o["debug"]["early"] = f"rot {a}"
+            return o
+    # увеличенные копии: сначала выпрямленные (на них текст ровный), последней — исходная
+    order = angles[1:] + [0]
+    for i, a in enumerate(order):
+        rot, Minv, res_a = rots[a]
         k = min(2.0, MAX_UPSCALED / max(rot.shape[:2]))
         if k >= 1.3:
             up = cv2.resize(rot, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
             _add_lines(lines, _safe_ocr(up), k, Minv)
             del up
+        if i < len(order) - 1:
+            o = done()
+            if o:
+                o["debug"]["early"] = f"up {a}"
+                return o
     if not lines and not bcs:
         raise RuntimeError("распознавание не дало результата")
     return _analyze(lines, bcs, angles)

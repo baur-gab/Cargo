@@ -32,7 +32,7 @@ const I = {
   scale: '<path d="M5 21h14M12 3v18M5 7h14M5 7l-3 7a3 3 0 006 0zM19 7l-3 7a3 3 0 006 0z"/>', store: '<path d="M3 9l2-5h14l2 5M4 9v11h16V9M9 20v-6h6v6"/>',
   check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>', hist: '<path d="M3 12a9 9 0 109-9 9 9 0 00-7 3.5M3 4v4h4M12 7v5l3 2"/>',
   photo: '<rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="12" cy="12.5" r="3.5"/><path d="M8 5l1.5-2h5L16 5"/>',
-  tg: '<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/>', money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.8"/><path d="M6 9.5v5M18 9.5v5"/>', chart: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+  tg: '<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/>', bug: '<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 11v9M7 12H3M21 12h-4M7 17l-3 2M17 17l3 2M7 8L4 5M17 8l3-3M9.5 7a2.5 2.5 0 015 0"/>', money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.8"/><path d="M6 9.5v5M18 9.5v5"/>', chart: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
 };
 const ico = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 
@@ -53,6 +53,7 @@ const NAV = [
   ['reports', 'Отчёты', 'chart', ['owner', 'branch_admin']],
   ['finance', 'Финансы', 'money', ['owner', 'branch_admin']],
   ['settings', 'Настройки', 'gear', ['owner']],
+  ['errors', 'Ошибки', 'bug', ['owner']],
 ];
 const route = () => (location.hash.replace(/^#\/?/, '') || '').split('?')[0];
 
@@ -97,6 +98,15 @@ function supportDialog() {
 }
 const head = (t, s = '') => { $('#h1').textContent = t; $('#sub').textContent = s; document.title = t + ' · EXPO CARGO AST'; };
 window.addEventListener('hashchange', render);
+// ошибки JavaScript на странице отправляем в журнал ошибок (не больше 5 за загрузку страницы)
+let jsErrs = 0;
+function reportJsError(message, stack) {
+  if (!S.token || jsErrs++ >= 5 || !message) return;
+  fetch('/api/errors/report', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + S.token },
+    body: JSON.stringify({ message: String(message).slice(0, 300), stack: String(stack || '').slice(0, 2500), page: location.hash || '#/' }) }).catch(() => {});
+}
+window.addEventListener('error', (e) => { if (e.message) reportJsError(e.message, e.error?.stack || `${e.filename}:${e.lineno}:${e.colno}`); });
+window.addEventListener('unhandledrejection', (e) => { const r = e.reason; if (r && (r.status || r.error)) return; reportJsError(r?.message || String(r), r?.stack); });
 // на телефоне таблицы показываются карточками: каждой ячейке подписываем название столбца
 function labelTables(root = document) {
   root.querySelectorAll('.tbl table').forEach((t) => {
@@ -542,6 +552,70 @@ async function showPhoto(id, caption = '') {
   try { $('#pb').innerHTML = `<img src="${await photoSrc(id)}" alt="Фото накладной" style="width:100%;border-radius:12px">`; } catch (e) { msg($('#pb'), e.message); }
 }
 const mb = (b) => (b / 1048576).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' МБ';
+// ---------- журнал ошибок (только главный администратор) ----------
+VIEWS.errors = async (el) => {
+  head('Ошибки', 'Сбои сайта, сканера и Telegram-бота. Одинаковые ошибки собираются в одну строку');
+  if (S.user.role !== 'owner') { el.innerHTML = '<div class="card"><div class="empty">Раздел доступен главному администратору</div></div>'; return; }
+  let resolved = false;
+  el.innerHTML = `<div class="row" style="gap:8px;margin-bottom:12px"><button class="btn" id="tbe">🐞 Ошибки</button><button class="btn sec" id="tbi">🛠 Реестр доработок</button></div>
+    <div id="pe"><div class="card"><h3 style="margin-top:0">Уведомления в Telegram</h3><div id="et"></div><div id="etm"></div></div>
+    <div class="card"><div class="row" style="gap:10px;flex-wrap:wrap;justify-content:space-between">
+      <div class="row" style="gap:8px"><button class="btn" id="eo">Открытые</button><button class="btn sec" id="er">Решённые</button></div>
+      <div class="row" style="gap:8px"><button class="btn sec" id="ea">Отметить все решёнными</button><button class="btn dng" id="ed" hidden>Очистить решённые</button></div></div>
+      <div id="em"></div><div id="el" class="list" style="margin-top:12px"></div></div></div>
+    <div id="pi" hidden><div class="card"><p class="hint" style="margin-top:0">Все доработки и исправления системы по порядку: что было не так и что сделано. Реестр ведёт Claude и пополняет его с каждым обновлением.</p><div id="il" class="tbl"></div></div></div>`;
+  const KIND = { fix: ['исправление', 'er'], feature: ['доработка', 'ok'] };
+  const tab = async (imp) => {
+    $('#pe').hidden = imp; $('#pi').hidden = !imp; $('#tbe').className = imp ? 'btn sec' : 'btn'; $('#tbi').className = imp ? 'btn' : 'btn sec';
+    if (!imp) return;
+    const list = await api('GET', '/errors/improvements');
+    $('#il').innerHTML = `<table><thead><tr><th>№</th><th>Дата</th><th>Тип</th><th>Что было</th><th>Что сделано</th></tr></thead><tbody>${list.map((x) => `<tr>
+      <td><b>${x.n}</b></td><td class="nw">${dd(x.date)}</td><td><span class="tag ${KIND[x.kind]?.[1] || ''}">${KIND[x.kind]?.[0] || esc(x.kind)}</span></td>
+      <td>${x.problem ? esc(x.problem) : '<span style="color:var(--mut)">—</span>'}${(x.errors || []).length ? `<br><small style="color:var(--mut)">ошибки ${x.errors.map((e) => '#' + e).join(', ')}</small>` : ''}</td>
+      <td><b>${esc(x.title)}</b><br><span style="color:var(--mut)">${esc(x.desc)}</span></td></tr>`).join('')}</tbody></table>`;
+  };
+  $('#tbe').onclick = () => tab(false);
+  $('#tbi').onclick = () => tab(true);
+  const LV = { error: ['ошибка', 'er'], warn: ['предупреждение', 'wr'] };
+  const drawTg = (t) => {
+    $('#et').innerHTML = t.linked
+      ? `<p style="margin:0 0 10px">Ошибки приходят в Telegram: <b>${esc(t.name || 'подключено')}</b>. Новая ошибка приходит сразу, повтор той же ошибки не чаще раза в 6 часов.</p>
+         <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sec" id="ett">Отправить тестовую ошибку</button><button class="btn sec" id="etl">Подключить другой Telegram</button><button class="btn dng" id="etx">Отключить</button></div>`
+      : `<p style="margin:0 0 10px">Нажмите кнопку, откройте ссылку на телефоне или в Telegram на компьютере под своим личным аккаунтом и нажмите «Старт» (Start). После этого бот будет присылать вам новые ошибки.</p>
+         <button class="btn" id="etl">Подключить Telegram</button>`;
+    $('#etl').onclick = async () => {
+      try {
+        const r = await api('POST', '/errors/telegram');
+        $('#etm').innerHTML = `<div class="msg ok">Ссылка действует сутки: <a href="${esc(r.url)}" target="_blank" rel="noopener"><b>${esc(r.url)}</b></a><br>Откройте её и нажмите «Старт». Потом обновите эту страницу.</div>`;
+        window.open(r.url, '_blank', 'noopener');
+      } catch (e) { msg($('#etm'), e.message); }
+    };
+    if ($('#etx')) $('#etx').onclick = async () => { if (!confirm('Отключить уведомления об ошибках в Telegram?')) return; await api('DELETE', '/errors/telegram'); load(); };
+    if ($('#ett')) $('#ett').onclick = async () => { await api('POST', '/errors/test'); msg($('#etm'), 'Тестовая запись создана, сообщение придёт в Telegram в течение минуты.', 'ok'); load(); };
+  };
+  const load = async () => {
+    const d = await api('GET', `/errors${resolved ? '?resolved=1' : ''}`);
+    drawTg(d.telegram);
+    $('#eo').className = resolved ? 'btn sec' : 'btn'; $('#er').className = resolved ? 'btn' : 'btn sec';
+    $('#eo').textContent = `Открытые (${d.open})`;
+    $('#ea').hidden = resolved || !d.rows.length; $('#ed').hidden = !resolved || !d.rows.length;
+    $('#el').innerHTML = d.rows.map((e) => `<div class="card" style="margin:0;padding:12px 14px">
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><div><b>#${e.id}</b> <span class="tag ${LV[e.level]?.[1] || 'er'}">${LV[e.level]?.[0] || e.level}</span> <span class="tag">${esc(e.source_name)}</span>${e.count > 1 ? ` <span class="tag wr">×${fmt(e.count)}</span>` : ''}</div>
+        <div class="row" style="gap:6px">${e.ctx?.photo_id ? `<button class="btn sec" data-ph="${e.ctx.photo_id}" style="min-height:34px">📷 Фото</button>` : ''}${resolved ? '' : `<button class="btn sec" data-ok="${e.id}" style="min-height:34px">✓ Решено</button>`}</div></div>
+      <div style="margin:8px 0 4px;font-weight:600;word-break:break-word">${esc(e.title)}</div>
+      <div class="hint" style="margin:0">Первый раз: ${dt(e.first_at)} · последний: ${dt(e.last_at)}${e.notified_at ? ' · отправлено в Telegram' : ''}${e.resolved_at ? ' · решено ' + dt(e.resolved_at) : ''}</div>
+      ${e.details ? `<details style="margin-top:6px"><summary style="cursor:pointer;color:var(--mut)">Подробности</summary><pre style="white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:300px;overflow:auto;margin:6px 0 0">${esc(e.details)}</pre></details>` : ''}
+    </div>`).join('') || `<div class="empty">${resolved ? 'Решённых ошибок нет' : 'Ошибок нет 🎉'}</div>`;
+    el.querySelectorAll('[data-ok]').forEach((b) => (b.onclick = async () => { await api('POST', `/errors/${b.dataset.ok}/resolve`); load(); }));
+    el.querySelectorAll('[data-ph]').forEach((b) => (b.onclick = () => showPhoto(b.dataset.ph)));
+  };
+  $('#eo').onclick = () => { resolved = false; load(); };
+  $('#er').onclick = () => { resolved = true; load(); };
+  $('#ea').onclick = async () => { if (!confirm('Отметить все открытые ошибки решёнными?')) return; await api('POST', '/errors/resolve-all'); load(); };
+  $('#ed').onclick = async () => { if (!confirm('Удалить все решённые ошибки из журнала?')) return; await api('DELETE', '/errors/resolved'); load(); };
+  await load();
+};
+
 VIEWS.photos = async (el) => {
   head('Фото накладных', 'Фото с приёмки. Удаляются сами, когда клиент забрал все посылки с фото');
   if (S.user.role !== 'owner') { el.innerHTML = '<div class="card"><div class="empty">Галерея доступна главному администратору</div></div>'; return; }
@@ -771,7 +845,13 @@ VIEWS.issue = async (el) => {
     const C = beep.ctx || (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
     (ok ? [[880, 0]] : [[220, 0], [220, 0.16]]).forEach(([f, t]) => { const o = C.createOscillator(), g = C.createGain(); o.frequency.value = f; o.type = ok ? 'sine' : 'square'; g.gain.value = 0.08; o.connect(g); g.connect(C.destination); o.start(C.currentTime + t); o.stop(C.currentTime + t + 0.12); });
   } catch {} };
-  const norm = (t) => String(t || '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  // как на сервере: скан в русской раскладке (ОЕ… → JT…) и похожие кириллические буквы
+  const RU = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', EN = 'QWERTYUIOPASDFGHJKLZXCVBNM', HO = { А: 'A', В: 'B', Е: 'E', Ё: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J' };
+  const norm = (t) => {
+    t = String(t || '').normalize('NFKC').toUpperCase();
+    if (/[А-ЯЁІЈ]/.test(t) && /\d/.test(t)) { const mx = /[A-Z]/.test(t); t = [...t].map((ch) => (mx ? HO[ch] : EN[RU.indexOf(ch)]) ?? ch).join(''); }
+    return t.replace(/[^A-Z0-9-]/g, '');
+  };
   // сканы идут очередью: сканер «печатает» быстро, ни один код не теряется
   const queue = []; let busy = false;
   const pump = async () => {
