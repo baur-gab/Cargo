@@ -197,6 +197,7 @@ def _similar(a: str, b: str) -> bool:
 
 
 NUM_LINE_RE = re.compile(r"^[0-9\s\-]+$")
+TRACK_LINE_RE = re.compile(r"^(JT|YT|SF|ZT|YD|TT|JD|DPK|KYE)(\d+)$")
 
 
 MAX_UPSCALED = 2400   # увеличенная копия для мелкого текста — не больше этой стороны (память на сервере 2 ГБ)
@@ -499,6 +500,12 @@ def _analyze(lines, bcs, angles) -> dict:
             d = _digits(t)
             if 12 <= len(d) <= 20 and not _phone_like(d):
                 cands.append({"value": d, "center": ln["center"], "src": "ocr"})
+        else:
+            # трек с буквами в начале (JT…, YT…, SF…), напечатанный под штрих-кодом: если штрих-код не читается
+            # (перечёркнут маркером, смят), берём его из текста вместе с буквами
+            m = TRACK_LINE_RE.match(t.upper().replace(" ", ""))
+            if m and 10 <= len(m.group(2)) <= 18 and not _phone_like(m.group(2)):
+                cands.append({"value": m.group(1) + m.group(2), "center": ln["center"], "src": "ocr"})
     # штрих-коды как кандидаты (приоритетные)
     for b in bcs:
         v = b["text"].strip()
@@ -526,7 +533,8 @@ def _analyze(lines, bcs, angles) -> dict:
             value = max((x["value"] for x in bar), key=lambda v: cnt[v])
             src = "barcode"
         else:
-            value = max(cnt, key=lambda v: (cnt[v], len(v)))
+            # тот же номер с буквами (JT…) и без них: берём с буквами, так он записан в системах перевозчиков
+            value = max(cnt, key=lambda v: (cnt[v] + sum(c for u, c in cnt.items() if u != v and _digits(u) == _digits(v) and not v.isdigit()), not v.isdigit(), len(v)))
             src = "ocr"
         # если в группе есть более длинное чтение, которое содержит выбранное, берём полное (обрезанное — частая ошибка)
         longer = [v for v in cnt if len(_digits(v)) > len(_digits(value)) and _digits(value) in _digits(v)
