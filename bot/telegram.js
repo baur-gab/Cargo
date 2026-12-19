@@ -150,6 +150,9 @@ function offer(chat, track, code, photo = null, phone = null, create = !!phone) 
 }
 const PHONE_ICON = { new_client: '🆕', match: '🟢', close: '🟡', no_phone: '🟡', by_phone: '🟡', phone_many: '🟡', mismatch: '🔴', no_client: '🔴', unknown: '🔴', no_code: '⚪' };
 
+const autoCreate = async () => (await pool.query("SELECT value FROM app_settings WHERE key='receive_auto_create'")).rows[0]?.value === '1';
+const NO_CLIENT = 'Создайте клиента на сайте в «Клиенты» и примите товар снова.';
+
 async function handlePhoto(msg, link, fileId) {
   const chat = msg.chat.id;
   const wait = await send(chat, '⏳ Распознаю фото…');
@@ -189,7 +192,7 @@ async function handlePhoto(msg, link, fileId) {
       buttons.push([{ text: `👤 Принять${nn} → EXPO${c.code} (${c.name})`.slice(0, 60), callback_data: `r:${offer(chat, x.track, String(c.code), r.photo_id)}` }]);
     }
     // код с фото есть, но в базе нет, а телефон принадлежит другому клиенту — можно всё же завести нового
-    if (fromPhone && x.code_read) {
+    if (fromPhone && x.code_read && !x.no_create) {
       buttons.push([{ text: `🆕 Новый клиент EXPO${x.code_read}${nn}`, callback_data: `r:${offer(chat, x.track, x.code_read, r.photo_id, x.phone)}` }]);
     }
     // клиент не найден уверенно — даём ввести код или телефон вручную
@@ -221,6 +224,7 @@ async function handleInput(msg, link, a, text) {
   asking.delete(chat);
   if (!p) return send(chat, 'Данные устарели, пришлите фото ещё раз');
   const again = (kind) => [{ text: kind === 'code' ? '⌨️ Ввести код клиента' : '📞 Ввести телефон', callback_data: `${kind === 'code' ? 'k' : 'p'}:${a.id}` }];
+  const canCreate = await autoCreate();
   const accept = (code, c, phone = null) => [{ text: `✅ Принять: ${p.track} → EXPO${code}${c ? ` (${c})` : ''}`.slice(0, 60), callback_data: `r:${offer(chat, p.track, String(code), p.photo, phone)}` }];
   if (a.kind === 'code') {
     const m = text.trim().toUpperCase().match(/^(?:EXP[OО0]?\s*)?(\d{1,4})$/);
@@ -233,6 +237,7 @@ async function handleInput(msg, link, a, text) {
       if (e.error !== 'CLIENT_NOT_FOUND') return send(chat, `🔴 ${esc(e.message)}`);
     }
     p.code = code;
+    if (!canCreate) return send(chat, `Клиента EXPO${code} нет в базе. ${NO_CLIENT}`, kb([again('code'), again('phone')]));
     if (normPhone(p.phone).length === 11) {
       return send(chat, `Клиента EXPO${code} нет в базе. Создать его с телефоном ${esc(normPhone(p.phone))} и принять товар?`,
         kb([[{ text: `🆕 Создать EXPO${code} и принять`, callback_data: `r:${offer(chat, p.track, code, p.photo, normPhone(p.phone))}` }], again('phone'), again('code')]));
@@ -249,6 +254,7 @@ async function handleInput(msg, link, a, text) {
     return send(chat, `Трек-код: <code>${esc(p.track)}</code>\nТелефон ${esc(ph)}: ${r.clients.map((c) => `EXPO${c.code} — ${esc(c.name)}`).join(', ')}`,
       kb(r.clients.map((c) => accept(c.code, c.name))));
   }
+  if (!canCreate) return send(chat, `Телефона ${esc(ph)} нет в базе. ${NO_CLIENT}`, kb([again('code'), again('phone')]));
   if (p.code) {
     return send(chat, `Телефона ${esc(ph)} нет в базе. Создать клиента EXPO${esc(p.code)} с этим телефоном и принять товар?`,
       kb([[{ text: `🆕 Создать EXPO${p.code} и принять`, callback_data: `r:${offer(chat, p.track, p.code, p.photo, ph)}` }], again('code')]));

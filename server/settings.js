@@ -6,7 +6,7 @@ const backup = require('./backup');
 
 const r = express.Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-const DEFAULTS = { reminders_enabled: '1', reminder_days: '3,7,14', report_enabled: '1', report_time: '21:00', backup_keep: '30', receive_require_import: '0' };
+const DEFAULTS = { reminders_enabled: '1', reminder_days: '3,7,14', report_enabled: '1', report_time: '21:00', backup_keep: '30', receive_require_import: '0', receive_auto_create: '0' };
 
 async function getAll() {
   const { rows } = await pool.query('SELECT key,value FROM app_settings');
@@ -24,7 +24,7 @@ r.get('/auto', wrap(async (req, res) => {
   const linked = (await pool.query('SELECT count(*)::int n FROM clients WHERE telegram_chat_id IS NOT NULL AND active')).rows[0].n;
   res.json({
     reminders_enabled: s.reminders_enabled === '1', reminder_days: s.reminder_days, report_enabled: s.report_enabled === '1', report_time: s.report_time,
-    receive_require_import: s.receive_require_import === '1',
+    receive_require_import: s.receive_require_import === '1', receive_auto_create: s.receive_auto_create === '1',
     report_last: s.report_last || null, backup_keep: Number(s.backup_keep), backup_last: s.backup_last || null, backup_error: s.backup_error || null,
     bot: s.telegram_bot_username || null, bot_alive: !!s.telegram_bot_seen && Date.now() - new Date(s.telegram_bot_seen) < 3 * 60e3,
     client_bot: s.telegram_client_token ? (s.telegram_client_bot_username || null) : null,
@@ -42,13 +42,14 @@ r.put('/auto', wrap(async (req, res) => {
     set.reminder_days = days.join(',');
   }
   if (b.receive_require_import != null) set.receive_require_import = b.receive_require_import ? '1' : '0';
+  if (b.receive_auto_create != null) set.receive_auto_create = b.receive_auto_create ? '1' : '0';
   if (b.report_enabled != null) set.report_enabled = b.report_enabled ? '1' : '0';
   if (b.report_time != null) {
     const m = String(b.report_time).match(/^(\d{1,2})[:.](\d{2})$/);
     if (!m || +m[1] > 23 || +m[2] > 59) throw new HttpError(400, 'VALIDATION', 'Время в виде 21:00');
     set.report_time = `${m[1].padStart(2, '0')}:${m[2]}`;
   }
-  if ((b.backup_keep != null || b.receive_require_import != null) && req.user.role !== 'owner') ownerOnly(req);
+  if ((b.backup_keep != null || b.receive_require_import != null || b.receive_auto_create != null) && req.user.role !== 'owner') ownerOnly(req);
   if (b.backup_keep != null) {
     const n = Number(b.backup_keep);
     if (!(n >= 3 && n <= 365)) throw new HttpError(400, 'VALIDATION', 'Хранить можно от 3 до 365 копий');

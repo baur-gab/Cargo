@@ -1028,7 +1028,7 @@ function auditText(a) {
     case 'telegram.mailing': return { t: 'Рассылка клиентам в Telegram', o: 'клиенты', d: `отправлено: ${n(d.clients)}${d.without_tg ? `, без Telegram: ${n(d.without_tg)}` : ''}` };
     case 'settings.update': {
       const ch = []; if ('reminders_enabled' in d) ch.push(`напоминания ${d.reminders_enabled === '1' ? 'включены' : 'выключены'}`); if (d.reminder_days) ch.push(`напоминать через ${d.reminder_days.split(',').join(', ')} дн.`);
-      if ('report_enabled' in d) ch.push(`вечерний отчёт ${d.report_enabled === '1' ? 'включён' : 'выключен'}`); if (d.report_time) ch.push(`время отчёта ${d.report_time}`); if (d.backup_keep) ch.push(`хранить копий: ${d.backup_keep}`); if ('receive_require_import' in d) ch.push(`приёмка ${d.receive_require_import === '1' ? 'только трек-кодов из импорта' : 'любых трек-кодов'}`);
+      if ('report_enabled' in d) ch.push(`вечерний отчёт ${d.report_enabled === '1' ? 'включён' : 'выключен'}`); if (d.report_time) ch.push(`время отчёта ${d.report_time}`); if (d.backup_keep) ch.push(`хранить копий: ${d.backup_keep}`); if ('receive_require_import' in d) ch.push(`приёмка ${d.receive_require_import === '1' ? 'только трек-кодов из импорта' : 'любых трек-кодов'}`); if ('receive_auto_create' in d) ch.push(`автосоздание клиента при приёмке ${d.receive_auto_create === '1' ? 'включено' : 'выключено'}`);
       return { t: 'Изменены настройки', o: 'настройки', d: ch.join('; ') };
     }
     case 'settings.client_bot': return { t: 'Подключён бот для клиентов', o: d.bot ? '@' + d.bot : '', d: '' };
@@ -1267,6 +1267,8 @@ VIEWS.settings = async (el) => {
   el.innerHTML = `<div class="card"><h3>Проверка трек-кода при приёмке</h3>
     <p class="hint">Если включено, принять можно только трек-код, который уже есть в «Импорте отправлений». Если выключено, новый трек-код заводится в базу прямо при приёмке.</p>
     <div class="list"><label class="row" style="gap:8px;font-weight:600"><input type="checkbox" id="ri" ${s.receive_require_import ? 'checked' : ''} style="width:22px;height:22px;min-height:auto">Принимать только трек-коды из импорта</label>
+      <label class="row" style="gap:8px;font-weight:600"><input type="checkbox" id="rac" ${s.receive_auto_create ? 'checked' : ''} style="width:22px;height:22px;min-height:auto">Создавать клиента автоматически, если его нет в базе</label>
+      <p class="hint" style="margin:0">Если выключено, товар на неизвестный код EXPO не принимается: сначала создайте клиента в «Клиенты».</p>
     <div><button class="btn sec" id="rsv">Сохранить</button></div><div id="rim"></div></div></div>
     <div class="card"><h3>Резервные копии базы</h3>
     <p class="hint">Раз в сутки, пока компьютер включён, сайт сам сохраняет копию всей базы (клиенты, посылки, взвешивания, оплаты). Если компьютер был выключен, копия сделается при следующем запуске. Старые копии удаляются, остаются последние.</p>
@@ -1275,7 +1277,7 @@ VIEWS.settings = async (el) => {
     <p class="hint">Папка с копиями: <b class="mono">${esc(s.backup_dir)}</b>. Для надёжности иногда копируйте эту папку на флешку или в облако (Google Диск).</p>
     <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><label class="f">Сколько копий хранить<input id="bk" type="number" min="3" max="365" value="${s.backup_keep}"></label><button class="btn sec" id="bs" style="align-self:end">Сохранить</button><button class="btn" id="bn" style="align-self:end">Сделать копию сейчас</button></div><div id="bm" style="margin-top:10px"></div>
     <div class="tbl" style="margin-top:12px"><table><thead><tr><th>Файл</th><th>Когда</th><th>Размер</th></tr></thead><tbody>${s.backups.map((b) => `<tr><td class="mono">${esc(b.name)}</td><td>${dt(b.at)}</td><td>${mb(b.size)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">Пока нет</td></tr>'}</tbody></table></div></div>`;
-  $('#rsv').onclick = act(async () => { try { await api('PUT', '/settings/auto', { receive_require_import: $('#ri').checked }); msg($('#rim'), 'Сохранено', 'ok'); } catch (e) { msg($('#rim'), e.message); } });
+  $('#rsv').onclick = act(async () => { try { await api('PUT', '/settings/auto', { receive_require_import: $('#ri').checked, receive_auto_create: $('#rac').checked }); msg($('#rim'), 'Сохранено', 'ok'); } catch (e) { msg($('#rim'), e.message); } });
   $('#bs').onclick = act(async () => { try { await api('PUT', '/settings/auto', { backup_keep: $('#bk').value }); msg($('#bm'), 'Сохранено', 'ok'); } catch (e) { msg($('#bm'), e.message); } });
   $('#bn').onclick = act(async () => { $('#bn').disabled = true; msg($('#bm'), 'Сохраняю…', 'wr'); try { await api('POST', '/settings/backup-now'); VIEWS.settings(el); } catch (e) { msg($('#bm'), e.message); $('#bn').disabled = false; } });
 };
