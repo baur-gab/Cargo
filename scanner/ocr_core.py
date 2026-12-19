@@ -221,8 +221,9 @@ def _add_barcodes(bcs, img, Minv):
 
 
 def _complete(out):
-    """Есть строка, где всё найдено надёжно: штрих-код, код EXPO и телефон."""
-    return any(r["source"] == "barcode" and r["expo_code"] and r["phone"] and r["status"] == "ok" for r in out["rows"])
+    """Есть строка, где надёжно найдены штрих-код и код EXPO. Телефона на наклейке может и не быть
+    (бывает только маска ******1119) — приёмка идёт по коду, поэтому ради телефона полный разбор не запускаем."""
+    return any(r["source"] == "barcode" and r["expo_code"] and r["status"] == "ok" for r in out["rows"])
 
 
 def process(data: bytes) -> dict:

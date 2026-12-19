@@ -141,9 +141,9 @@ const help = (chat, link) => send(chat,
 
 // ---------- приёмка ----------
 const pending = new Map(); // id -> { chat, track, code, photo, phone, t }
-function offer(chat, track, code, photo = null, phone = null) {
+function offer(chat, track, code, photo = null, phone = null, create = !!phone) {
   const id = crypto.randomBytes(5).toString('hex');
-  pending.set(id, { chat, track, code, photo, phone, t: Date.now() });
+  pending.set(id, { chat, track, code, photo, phone, create, t: Date.now() });
   for (const [k, v] of pending) if (Date.now() - v.t > 6 * 3600e3) pending.delete(k);
   return id;
 }
@@ -178,9 +178,9 @@ async function handlePhoto(msg, link, fileId) {
     ];
     if (x.status !== 'ok') lines.push('⚠️ Распознано неуверенно, сверьте с наклейкой');
     if (!x.track) { lines.push('Трек-код не найден: введите вручную <code>трек-код код-клиента</code>'); return lines.join('\n'); }
-    const phoneNew = x.phone_check === 'new_client' ? x.phone : null;
+    const isNew = x.phone_check === 'new_client', phoneNew = isNew ? x.phone || null : null;
     if (x.client_code && x.phone_check !== 'no_client') {
-      buttons.push([{ text: `✅ Принять${nn}: ${x.track} → EXPO${x.client_code}`, callback_data: `r:${offer(chat, x.track, x.client_code, r.photo_id, phoneNew)}` }]);
+      buttons.push([{ text: `✅ Принять${nn}: ${x.track} → EXPO${x.client_code}`, callback_data: `r:${offer(chat, x.track, x.client_code, r.photo_id, phoneNew, isNew)}` }]);
     }
     // другие клиенты с этим телефоном — можно принять на них одним нажатием
     for (const c of x.candidates || []) {
@@ -192,7 +192,7 @@ async function handlePhoto(msg, link, fileId) {
       buttons.push([{ text: `🆕 Новый клиент EXPO${x.code_read}${nn}`, callback_data: `r:${offer(chat, x.track, x.code_read, r.photo_id, x.phone)}` }]);
     }
     // клиент не найден уверенно — даём ввести код или телефон вручную
-    if (!['match', 'close', 'no_phone', 'by_phone'].includes(x.phone_check)) {
+    if (!['match', 'close', 'no_phone', 'by_phone'].includes(x.phone_check) && !(isNew && x.phone)) {
       const ctx = offer(chat, x.track, ['no_client', 'new_client'].includes(x.phone_check) ? x.client_code : x.code_read || null, r.photo_id, x.phone || null);
       buttons.push([{ text: `⌨️ Ввести код клиента${nn}`, callback_data: `k:${ctx}` }, { text: `📞 Ввести телефон${nn}`, callback_data: `p:${ctx}` }]);
       if (!x.client_code) lines.push('Клиент не найден: введите код клиента или номер телефона кнопками ниже.');
@@ -692,9 +692,9 @@ async function handleCallback(q) {
     if (!link.branch_id) { await answer('Сначала выберите филиал'); return askBranch(chat); }
     let text;
     try {
-      const r = await site(link, 'POST', '/receive', { track: p.track, client_code: p.code, branch_id: link.branch_id, photo_id: p.photo || undefined, phone: p.phone || undefined, auto_create: !!p.phone });
+      const r = await site(link, 'POST', '/receive', { track: p.track, client_code: p.code, branch_id: link.branch_id, photo_id: p.photo || undefined, phone: p.phone || undefined, auto_create: !!p.create });
       pending.delete(data.slice(2));
-      text = `✅ Принято: <code>${esc(r.track)}</code> → клиент EXPO${esc(r.client_code)} (${esc(r.client_name)}) · ${esc(r.branch)}${r.client_created ? '\n🆕 Клиент создан автоматически по коду и телефону с наклейки. Имя можно добавить на сайте.' : ''}`;
+      text = `✅ Принято: <code>${esc(r.track)}</code> → клиент EXPO${esc(r.client_code)} (${esc(r.client_name)}) · ${esc(r.branch)}${r.client_created ? `\n🆕 Клиент создан автоматически по коду${p.phone ? ' и телефону' : ''} с наклейки. ${p.phone ? 'Имя' : 'Имя и телефон'} можно добавить на сайте.` : ''}`;
       await answer('Принято');
     } catch (e) {
       if (e.error === 'DUPLICATE_SCAN') pending.delete(data.slice(2));
