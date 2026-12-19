@@ -241,3 +241,9 @@ BEGIN
     END IF;
   END IF;
 END $$;
+
+-- 19.12.2026: ложная посылка 818033253337 (это телефон отправителя с наклейки Yunda, сканер принял его за трек
+-- и бот принял на EXPO744). Удаляем, только если она на складе, не взвешена, не выдана и не из импорта.
+WITH d AS (DELETE FROM parcels WHERE track='818033253337' AND status='on_stock' AND weighing_id IS NULL AND issue_id IS NULL AND import_id IS NULL
+             AND client_id IN (SELECT id FROM clients WHERE code=744) RETURNING track)
+INSERT INTO audit_log(user_id,action,entity,entity_id,details) SELECT NULL,'parcel.correct','parcel',track,'{"deleted":true,"reason":"телефон отправителя распознан как трек"}' FROM d;

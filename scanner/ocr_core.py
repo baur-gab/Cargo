@@ -452,6 +452,12 @@ def process(data: bytes) -> dict:
     return out
 
 
+def _phone_like(d):
+    """Цифры похожи на телефон (китайский 1[3-9]XXXXXXXXX или казахстанский 87/77…), возможно с 1–2 лишними
+    цифрами от звёздочек и иероглифов рядом: такой номер — не трек-код."""
+    return len(d) <= 14 and bool(re.search(r"1[3-9]\d{9}$|^1[3-9]\d{9}|[78]7\d{9}", d))
+
+
 def _analyze(lines, bcs, angles) -> dict:
     # --- EXPO-коды ---
     exps = []
@@ -487,7 +493,7 @@ def _analyze(lines, bcs, angles) -> dict:
         t = ln["text"].strip()
         if NUM_LINE_RE.match(t):
             d = _digits(t)
-            if 12 <= len(d) <= 20:
+            if 12 <= len(d) <= 20 and not _phone_like(d):
                 cands.append({"value": d, "center": ln["center"], "src": "ocr"})
     # штрих-коды как кандидаты (приоритетные)
     for b in bcs:
@@ -527,8 +533,10 @@ def _analyze(lines, bcs, angles) -> dict:
 
     # Если штрих-код прочитан, одиночные «номера» из OCR, не подтверждённые
     # повтором, - обычно мусор (куски других чисел на накладной).
+    # Если штрих-код прочитан, номера только из текста не берём совсем: это телефоны, номера заказов и т. п.
+    # (на наклейке Yunda «马**18033253337» — телефон отправителя — читался как трек 818033253337)
     if any(n["source"] == "barcode" for n in numbers):
-        numbers = [n for n in numbers if n["source"] == "barcode" or n["consistent"]]
+        numbers = [n for n in numbers if n["source"] == "barcode"]
 
     # --- телефоны получателя (Казахстан): 87XXXXXXXXX или +77XXXXXXXXX ---
     phones = []
