@@ -3,6 +3,6 @@ uvicorn
 python-multipart
 opencv-python-headless
 zxing-cpp
-rapidocr-onnxruntime
+rapidocr-onnxruntime==1.4.4
 pillow
 numpy

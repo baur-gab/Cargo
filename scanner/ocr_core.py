@@ -229,7 +229,6 @@ def _complete(out):
     return any(r["source"] == "barcode" and r["expo_code"] and r["status"] == "ok" for r in out["rows"])
 
 
-LABEL_SIDE = 1100    # до какой стороны приводим вырезанную наклейку
 TRACK_RE = re.compile(r"[A-Z0-9-]{10,30}")
 
 
@@ -239,117 +238,208 @@ def _is_track(text):
     return bool(TRACK_RE.fullmatch(t)) and len(_digits(t)) >= 10
 
 
-def _label_crop(img, bcs):
-    """Вырез наклейки вокруг трек-штрих-кода, повёрнутый так, чтобы текст был ровным.
-    Штрих-код даёт и место, и наклон, поэтому хватает одного прохода OCR по небольшой картинке.
-    Возвращает (вырез, Minv) или None, если трек-кода нет или на фото несколько разных посылок."""
-    main = [b for b in bcs if _is_track(b["text"]) and b["width"] >= 60]
-    if not main or len({b["text"].strip() for b in main}) > 1:
-        return None
-    b = max(main, key=lambda x: x["width"])
-    w, (cx, cy), a = b["width"], b["center"], math.radians(b["angle"])
-    if "QR" in b["format"].upper():      # QR намного меньше наклейки и стоит где угодно на ней
-        left = right = up = down = 4.5 * w
-    else:       # поля в ширинах штрих-кода: адрес с кодом EXPO печатают под ним, отсюда запас вниз
-        left, right, up, down = 1.0 * w, 1.0 * w, 0.5 * w, 1.6 * w
-    k = min(2.0, LABEL_SIDE / max(left + right, up + down))
-    cos, sin = math.cos(a) * k, math.sin(a) * k
-    M = np.array([[cos, sin, left * k - cos * cx - sin * cy],
-                  [-sin, cos, up * k + sin * cx - cos * cy]])
-    crop = cv2.warpAffine(img, M, (int((left + right) * k), int((up + down) * k)),
-                          flags=cv2.INTER_CUBIC if k >= 1 else cv2.INTER_AREA, borderMode=cv2.BORDER_REPLICATE)
-    return crop, cv2.invertAffineTransform(M)
-
-
+# Где на наклейке стоит строка с кодом EXPO. Посчитано по сохранённым фото приёмки (декабрь 2026).
+# Система координат привязана к штрих-коду: начало в его центре, ось u вдоль него, v вниз, единица — его ширина.
+# Строка таблицы: вес, среднее (u, v, длина строки), разброс (u, v, длина строки).
+EXPO_PLACE = np.array([
+    (0.098, 0.274, 0.704, 0.091, 0.097, 0.189, 0.112),
+    (0.037, -0.268, 0.096, 0.409, 0.291, 0.67, 0.35),
+    (0.093, -0.453, -0.388, 1.483, 0.092, 0.067, 0.16),
+    (0.673, -0.015, 0.678, 0.786, 0.108, 0.109, 0.158),
+    (0.099, -0.222, 0.694, 0.551, 0.096, 0.182, 0.222),
+])
+NEAR_LINES = 10      # сколько соседних с кодом строк читать в поисках телефона
 SWEEP = (15, -15, 30, -30)    # штрих-код под наклоном часто читается только на выпрямленном фото
 
 
 def _sweep_barcodes(bcs, img):
-    """Ищем штрих-код на повёрнутых копиях: один поворот в 10 раз дешевле прохода OCR."""
+    """Ищем штрих-код на повёрнутых копиях: один поворот во много раз дешевле прохода OCR."""
     for a in SWEEP:
         rot, Minv = _rotate(img, a)
         try:
-            found = _barcodes(rot)
+            found = [b for b in _barcodes(rot) if _is_track(b["text"])]
         except Exception as e:  # noqa: BLE001
             print("barcode sweep failed:", repr(e), file=sys.stderr, flush=True)
             continue
         for b in found:
-            if _is_track(b["text"]):
-                b["center"] = _map_back(b["center"], Minv)
-                b["angle"] += a
-                bcs.append(b)
-        if bcs and _is_track(bcs[-1]["text"]):
+            b["center"] = _map_back(b["center"], Minv)
+            b["angle"] += a
+            bcs.append(b)
+        if found:
             return
+
+
+def _main_barcode(bcs):
+    """Штрих-код трека, от которого отсчитываем место строк. Линейный надёжнее: QR стоит где угодно."""
+    tr = [b for b in bcs if _is_track(b["text"])]
+    return max(tr, key=lambda b: ("QR" not in b["format"].upper(), b["width"]), default=None)
+
+
+def _has_code(text):
+    return any(EXACT_PRE_RE.match(re.sub(r"[\s.·,\-_]", "", m.group("pre")))
+               and int(re.sub(r"\D", "", m.group(2).translate(DIGIT_FIX)) or 0)
+               for m in EXPO_RE.finditer(text.upper().replace(" ", "")))
+
+
+def _has_phone(text):
+    return bool(PHONE_RE.search(re.sub(r"[\s\-()]", "", text).translate(DIGIT_FIX_PHONE)))
+
+
+class _Page:
+    """Фото, на котором строки уже найдены, но ещё не прочитаны. Чтение — 80% времени распознавания,
+    поэтому читаем по одной строке, начиная с самых вероятных, и только сколько нужно."""
+
+    def __init__(self, img, k=1.0, Minv=None):
+        self.todo, self.lines, self.boxes = [], [], []
+        try:
+            o = get_ocr()
+            small, rh, rw = o.preprocess(img)
+            boxes, _ = o.auto_text_det(small)
+            if boxes is None:
+                return
+            self.crops = o.get_crop_img_list(small, boxes)
+            for b in boxes:
+                self.boxes.append([_map_back((x * rw / k, y * rh / k), Minv) for x, y in b])
+            self.todo = list(range(len(self.boxes)))
+        except Exception as e:  # noqa: BLE001
+            print("OCR pass failed:", repr(e), img.shape, file=sys.stderr, flush=True)
+
+    def center(self, i):
+        return (sum(p[0] for p in self.boxes[i]) / 4, sum(p[1] for p in self.boxes[i]) / 4)
+
+    def order(self, bar):
+        """Сначала строки, стоящие там, где на наклейках обычно напечатан код EXPO."""
+        a = math.radians(bar["angle"])
+        ca, sa, w = math.cos(a), math.sin(a), max(bar["width"], 1.0)
+
+        def score(i):
+            (cx, cy), p = self.center(i), self.boxes[i]
+            dx, dy = cx - bar["center"][0], cy - bar["center"][1]
+            q = np.array([(dx * ca + dy * sa) / w, (dy * ca - dx * sa) / w, _dist(p[0], p[1]) / w])
+            z = (q - EXPO_PLACE[:, 1:4]) / EXPO_PLACE[:, 4:7]
+            return float((EXPO_PLACE[:, 0] * np.exp(-0.5 * (z * z).sum(1)) / EXPO_PLACE[:, 4:7].prod(1)).sum())
+
+        s = {i: score(i) for i in self.todo}
+        self.todo.sort(key=lambda i: -s[i])
+
+    def read(self, i):
+        """Прочитать строку i. Возвращает текст ("" — не прочиталась)."""
+        self.todo.remove(i)
+        try:
+            o = get_ocr()
+            crop, _, _ = o.text_cls([self.crops[i]])
+            res, _ = o.text_rec(crop, False)
+            text, conf = res[0][0], float(res[0][1])
+        except Exception as e:  # noqa: BLE001
+            print("OCR line failed:", repr(e), file=sys.stderr, flush=True)
+            return ""
+        if conf < o.text_score:
+            return ""
+        self.lines.append({"text": text, "conf": conf, "center": self.center(i)})
+        return text
+
+    def read_until_code(self):
+        """Читать по порядку, пока не найдётся код EXPO, затем соседние строки — ради телефона."""
+        for i in list(self.todo):
+            text = self.read(i)
+            if not _has_code(text):
+                continue
+            c = self.center(i)
+            if not any(_has_phone(ln["text"]) and _dist(ln["center"], c) <= PHONE_MAX_DIST for ln in self.lines):
+                near = sorted((j for j in self.todo if _dist(self.center(j), c) <= PHONE_MAX_DIST),
+                              key=lambda j: _dist(self.center(j), c))
+                for j in near[:NEAR_LINES]:
+                    if _has_phone(self.read(j)):
+                        break
+            return True
+        return False
+
+    def read_all(self):
+        for i in list(self.todo):
+            self.read(i)
 
 
 def process(data: bytes) -> dict:
     img = load_image(data)
 
-    # 0) самый дешёвый проход: штрих-код (сотые доли секунды) показывает, где наклейка и как она повёрнута,
-    #    читаем только её. Не нашлось кода EXPO — идём прежним путём, ничего не теряя.
-    bcs0 = []
-    _add_barcodes(bcs0, img, None)
-    if not any(_is_track(b["text"]) for b in bcs0):
-        _sweep_barcodes(bcs0, img)
-    label = _label_crop(img, bcs0)
-    if label:
-        lines0 = []
-        _add_lines(lines0, _safe_ocr(label[0]), 1.0, label[1])
-        out = _analyze(lines0, bcs0, [0])
-        if _complete(out):
-            out["debug"]["early"] = "label"
-            return out
+    # 1) штрих-код: сотые доли секунды, а даёт трек-код, наклон наклейки и место строки с кодом EXPO
+    bcs = []
+    _add_barcodes(bcs, img, None)
+    if not _main_barcode(bcs):
+        _sweep_barcodes(bcs, img)
+    page0, angles = None, [0]
+    if not _main_barcode(bcs):
+        # не прочитался: выпрямляем фото по наклону строк текста и ищем ещё раз, тоже без чтения текста
+        page0 = _Page(img)
+        angles += [a for a in _dominant_angles([(p, "", 1.0) for p in page0.boxes]) if a]
+        tries = [a + da for a in (angles[1:] or [0]) for da in (0, 5, -5, 10, -10)]
+        for a in dict.fromkeys(tries + [10, -10, 20, -20]):
+            if a and not _main_barcode(bcs):
+                _add_barcodes(bcs, *_rotate(img, a))
+    bar = _main_barcode(bcs)
+    one = len({b["text"].strip() for b in bcs if _is_track(b["text"])}) == 1
 
-    # 1) быстрый проход: фото как есть. Если всё нашлось — дальше не читаем (на 2 ядрах это в разы быстрее).
-    res0 = _safe_ocr(img)
-    lines, bcs = [], bcs0
-    _add_lines(lines, res0, 1.0, None)
-    out = _analyze(lines, bcs, [0])
-    if _complete(out):
-        out["debug"]["fast"] = True
+    def turned(angle):
+        angle = (angle + 180) % 360 - 180
+        return (img, None) if abs(angle) < 3 else _rotate(img, angle)
+
+    # 2) штрих-код прочитан: читаем строки по вероятности и останавливаемся на коде клиента
+    if bar:
+        rot, Minv = turned(bar["angle"])
+        page = _Page(rot, 1.0, Minv)
+        page.order(bar)
+        if one:
+            page.read_until_code()      # не нашёлся — к этому моменту прочитано всё
+        else:
+            page.read_all()             # на фото несколько посылок: нужны все коды
+        lines = page.lines
+        out = _analyze(lines, bcs, [0])
+        if _complete(out):
+            out["debug"]["early"] = "code"
+            return out
+        # запасные проходы: исходное фото, если поворачивали, и увеличенная копия для мелкого текста
+        k = min(2.0, MAX_UPSCALED / max(rot.shape[:2]))
+        for name in ("plain", "up"):
+            if name == "plain":
+                if Minv is None:
+                    continue
+                page = page0 or _Page(img)
+            else:
+                if k < 1.2:
+                    continue
+                page = _Page(cv2.resize(rot, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC), k, Minv)
+            page.order(bar)
+            page.read_until_code()
+            lines += page.lines
+            out = _analyze(lines, bcs, [0])
+            if _complete(out):
+                out["debug"]["early"] = name
+                return out
         return out
 
-    # 2) полный разбор: выпрямляем по наклону текста и читаем ещё увеличенную копию
-    angles = [0]
-    for a in _dominant_angles(res0):
-        if a not in angles:
-            angles.append(a)
-    if len(angles) > 1 and 0 in angles and sum(1 for _ in res0) and angles[1:] and abs(angles[1]) < 10:
+    # 3) штрих-код не прочитан: номер берём из текста, поэтому читаем всё и по нескольку раз —
+    #    одинаковые прочтения подтверждают друг друга (один раз цифра легко читается неверно)
+    page0.read_all()
+    lines = page0.lines
+    if len(angles) > 1 and abs(angles[1]) < 10:
         angles = [0]
-    # шаги от дешёвых к дорогим: сначала выпрямленные копии в обычном размере, потом увеличенные.
-    # После каждого шага проверяем результат: если всё нашлось, дальше не читаем.
-    def done():
-        o = _analyze(lines, bcs, angles)
-        return o if _complete(o) else None
-
-    rots = {0: (img, None, res0)}
+    rots = [(img, None)]
     for a in angles[1:]:
-        rot, Minv = _rotate(img, a)
-        res_a = _safe_ocr(rot)
-        _add_lines(lines, res_a, 1.0, Minv)
-        _add_barcodes(bcs, rot, Minv)
-        rots[a] = (rot, Minv, res_a)
-        o = done()
-        if o:
-            o["debug"]["early"] = f"rot {a}"
-            return o
-    # увеличенные копии: сначала выпрямленные (на них текст ровный), последней — исходная
-    order = angles[1:] + [0]
-    for i, a in enumerate(order):
-        rot, Minv, res_a = rots[a]
+        rots.append(_rotate(img, a))
+        page = _Page(rots[-1][0], 1.0, rots[-1][1])
+        page.read_all()
+        lines += page.lines
+    for rot, Minv in rots[1:] + rots[:1]:
         k = min(2.0, MAX_UPSCALED / max(rot.shape[:2]))
         if k >= 1.3:
-            up = cv2.resize(rot, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
-            _add_lines(lines, _safe_ocr(up), k, Minv)
-            del up
-        if i < len(order) - 1:
-            o = done()
-            if o:
-                o["debug"]["early"] = f"up {a}"
-                return o
+            page = _Page(cv2.resize(rot, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC), k, Minv)
+            page.read_all()
+            lines += page.lines
     if not lines and not bcs:
         raise RuntimeError("распознавание не дало результата")
-    return _analyze(lines, bcs, angles)
+    out = _analyze(lines, bcs, angles)
+    out["debug"]["early"] = "text"
+    return out
 
 
 def _analyze(lines, bcs, angles) -> dict:
