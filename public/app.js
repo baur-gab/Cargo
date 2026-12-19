@@ -463,10 +463,10 @@ VIEWS.receive = async (el) => {
     <button class="btn" id="go">Подтвердить приёмку</button><div id="rm"></div></div></div>
     <div><div class="card"><h3>Лента приёмки</h3><div class="list" id="feed"><div class="empty">Пока пусто</div></div></div>
     <div class="card" style="margin-top:16px"><h3>Сообщить в группу WhatsApp</h3><div class="list">
-      <div class="form" style="grid-template-columns:1fr 1fr"><label class="f">Скан за<button class="btn sec" id="wd" type="button" style="justify-content:flex-start"></button></label><label class="f">Склад работает до, часов<input id="wh" inputmode="numeric" placeholder="например, 19" autocomplete="off"></label></div>
+      <div class="form wa-two" style="grid-template-columns:1fr 1fr"><div class="f">Скан за<button class="btn sec" id="wd" type="button" style="justify-content:flex-start"></button></div><label class="f">Склад работает до, часов<input id="wh" inputmode="numeric" placeholder="например, 19" autocomplete="off"></label></div>
       <label class="f">Какие посылки включить<select id="wp"><option value="today">Принятые за выбранные дни</option><option value="last">Принятые после прошлого сообщения</option></select></label>
-      <label class="f">Текст сообщения (можно поправить)<textarea id="wt" rows="8" style="font:inherit;padding:10px;border-radius:10px;border:1px solid #c4cde0"></textarea></label>
-      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" id="wa" style="background:#1fa855;border-color:#1fa855;flex:1">Открыть WhatsApp с этим текстом</button><button class="btn sec" id="wcp" type="button">📋 Скопировать</button></div>
+      <label class="f">Текст сообщения (можно поправить)<textarea id="wt" rows="8" style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border-radius:10px;border:1px solid #c4cde0"></textarea></label>
+      <div class="row wa-btns" style="gap:8px;flex-wrap:wrap"><button class="btn" id="wa" style="background:#1fa855;border-color:#1fa855;flex:1">Открыть WhatsApp с этим текстом</button><button class="btn sec" id="wcp" type="button">📋 Скопировать</button></div>
       <small style="color:var(--mut)">Откроется WhatsApp: выберите группу и нажмите «Отправить».</small></div></div>
     <div class="card" style="margin-top:16px"><h3>Сообщить клиентам в Telegram (каждому лично)</h3><div class="list">
       <div id="tgbot"></div>
