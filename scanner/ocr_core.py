@@ -187,6 +187,10 @@ def _dist(a, b):
 def _similar(a: str, b: str) -> bool:
     if a == b:
         return True
+    # обрезанное чтение того же номера (штрих-код или строка прочитаны не с начала): 469428750036 ⊂ 777469428750036
+    short, long_ = sorted((a, b), key=len)
+    if len(short) >= 8 and short in long_:
+        return True
     if abs(len(a) - len(b)) > 2:
         return False
     return difflib.SequenceMatcher(None, a, b).ratio() >= 0.82
@@ -524,6 +528,11 @@ def _analyze(lines, bcs, angles) -> dict:
         else:
             value = max(cnt, key=lambda v: (cnt[v], len(v)))
             src = "ocr"
+        # если в группе есть более длинное чтение, которое содержит выбранное, берём полное (обрезанное — частая ошибка)
+        longer = [v for v in cnt if len(_digits(v)) > len(_digits(value)) and _digits(value) in _digits(v)
+                  and (not bar or any(x["value"] == v for x in bar))]
+        if longer:
+            value = max(longer, key=lambda v: (cnt[v], len(v)))
         n_ocr = sum(1 for x in g if x["src"] == "ocr")
         cx = sum(x["center"][0] for x in g) / len(g)
         cy = sum(x["center"][1] for x in g) / len(g)
@@ -533,6 +542,10 @@ def _analyze(lines, bcs, angles) -> dict:
 
     # Если штрих-код прочитан, одиночные «номера» из OCR, не подтверждённые
     # повтором, - обычно мусор (куски других чисел на накладной).
+    # номер, который целиком входит в другой найденный номер, — это его обрезанное чтение, а не вторая накладная
+    numbers = [n for n in numbers if not any(len(_digits(m["value"])) > len(_digits(n["value"])) >= 8
+                                             and _digits(n["value"]) in _digits(m["value"]) for m in numbers)]
+
     # Если штрих-код прочитан, номера только из текста не берём совсем: это телефоны, номера заказов и т. п.
     # (на наклейке Yunda «马**18033253337» — телефон отправителя — читался как трек 818033253337)
     if any(n["source"] == "barcode" for n in numbers):

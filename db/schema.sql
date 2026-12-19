@@ -191,6 +191,7 @@ CREATE INDEX IF NOT EXISTS parcels_photo_idx ON parcels(photo_id);
 -- быстрый поиск при распознавании фото: трек без букв в начале (сканер прочитал 5553… вместо JT5553…)
 -- и клиент по последним 10 цифрам телефона (телефоны в базе записаны по-разному: 8 701…, +7 701…)
 CREATE INDEX IF NOT EXISTS parcels_track_digits_idx ON parcels ((regexp_replace(track, '^[A-Z]{1,3}', '')));
+CREATE INDEX IF NOT EXISTS parcels_track_rev_idx ON parcels (reverse(track) text_pattern_ops);
 CREATE INDEX IF NOT EXISTS clients_phone10_idx ON clients ((right(regexp_replace(phone, '\D', '', 'g'), 10)));
 -- что распознал сканер по этому фото (для выгрузки архивом и настройки сканера)
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS ocr jsonb;
@@ -247,3 +248,9 @@ END $$;
 WITH d AS (DELETE FROM parcels WHERE track='818033253337' AND status='on_stock' AND weighing_id IS NULL AND issue_id IS NULL AND import_id IS NULL
              AND client_id IN (SELECT id FROM clients WHERE code=744) RETURNING track)
 INSERT INTO audit_log(user_id,action,entity,entity_id,details) SELECT NULL,'parcel.correct','parcel',track,'{"deleted":true,"reason":"телефон отправителя распознан как трек"}' FROM d;
+
+-- 19.12.2026: ложная посылка 7469428750036 — обрезанное чтение трека 777469428750036 с той же наклейки ZTO,
+-- бот принял её на EXPO95. Удаляем, только если она на складе, не взвешена, не выдана, не из импорта и полный трек есть в базе.
+WITH d AS (DELETE FROM parcels WHERE track='7469428750036' AND status='on_stock' AND weighing_id IS NULL AND issue_id IS NULL AND import_id IS NULL
+             AND client_id IN (SELECT id FROM clients WHERE code=95) AND EXISTS (SELECT 1 FROM parcels WHERE track='777469428750036') RETURNING track)
+INSERT INTO audit_log(user_id,action,entity,entity_id,details) SELECT NULL,'parcel.delete','parcel',track,'{"status":"on_stock","client_code":95,"reason":"обрезанное чтение трека 777469428750036"}' FROM d;
