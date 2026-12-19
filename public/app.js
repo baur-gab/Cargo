@@ -1073,7 +1073,7 @@ VIEWS.finance = async (el) => {
     const medal = ['🥇', '🥈', '🥉'];
     $('#fin').innerHTML = `
     <div class="cards">
-      ${tile('s1', '#e5484d', 'chart', 'Должны все клиенты сейчас', tg(d.debt_total), `должников: <b>${fmt(d.debtors_count)}</b>`)}
+      ${tile('s1', '#e5484d', 'chart', 'Должны все клиенты сейчас', tg(d.debt_total), `должников: <b>${fmt(d.debtors_count)}</b>${d.pending_total ? `<br>взвешено, ждёт выдачи: <b>${tg(d.pending_total)}</b>` : ''}`)}
       ${tile('s2', '#12a37a', 'check', `Оплачено ${pname}`, tg(d.today.paid), `оплат: <b>${fmt(d.today.pay_count)}</b>`)}
       ${tile('s3', '#2f6bff', 'scale', `Начислено ${pname}`, tg(d.today.charged), `взвешено: <b>${kgs(d.today.kg)}</b>`)}
       ${tile('s4', '#7a5af8', 'gear', 'Тариф за 1 кг', d.tariff ? tg(d.tariff) : 'не задан', owner ? '<a href="#" id="trf">изменить</a>' : 'меняет главный администратор')}

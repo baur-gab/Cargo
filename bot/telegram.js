@@ -642,21 +642,21 @@ async function remindersTick(s, force = false) {
 }
 
 async function reportText() {
-  const today = (await pool.query(`SELECT
+  const today = (await pool.query(`WITH ${fin.ISSUED_CHARGES(1)} SELECT
       (SELECT count(*)::int FROM parcels WHERE received_at>=current_date) received,
       (SELECT count(*)::int FROM parcels WHERE issued_at>=current_date) issued,
-      (SELECT COALESCE(sum(weight_kg),0)::float FROM weighings WHERE created_at>=current_date) kg,
-      (SELECT COALESCE(sum(COALESCE(amount, round(weight_kg*$1))),0)::float FROM weighings WHERE created_at>=current_date) charged,
+      (SELECT COALESCE(sum(kg),0)::float FROM chg WHERE at>=current_date) kg,
+      (SELECT COALESCE(sum(amt),0)::float FROM chg WHERE at>=current_date) charged,
       (SELECT count(*)::int FROM parcels WHERE status='on_stock') on_stock,
       (SELECT count(*)::int FROM parcels WHERE status='on_stock' AND received_at < now()-interval '14 days') stale,
       (SELECT count(*)::int FROM clients WHERE created_at>=current_date) new_clients`, [await fin.getTariff()])).rows[0];
   const pays = (await pool.query(`SELECT method, sum(amount)::float s FROM payments WHERE created_at>=current_date GROUP BY method`)).rows;
   const paid = pays.reduce((a, x) => a + x.s, 0);
-  const debtors = (await fin.balances(pool)).map((x) => ({ ...x, debt: Math.round(x.debt) })).filter((x) => x.debt > 0).sort((a, b) => b.debt - a.debt);
+  const debtors = (await fin.balances(pool, { issuedOnly: true })).map((x) => ({ ...x, debt: Math.round(x.debt) })).filter((x) => x.debt > 0).sort((a, b) => b.debt - a.debt);
   const debt = debtors.reduce((a, x) => a + x.debt, 0);
   const m = fin.METHODS;
   return `📊 <b>Отчёт EXPO CARGO за ${dmy(new Date())}</b>\n\n` +
-    `📥 Принято: <b>${today.received}</b> шт.\n✅ Выдано: <b>${today.issued}</b> шт.\n⚖️ Взвешено: <b>${today.kg.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</b> кг на ${tenge(today.charged)}\n` +
+    `📥 Принято: <b>${today.received}</b> шт.\n✅ Выдано: <b>${today.issued}</b> шт.\n⚖️ Взвешено при выдаче: <b>${today.kg.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</b> кг на ${tenge(today.charged)}\n` +
     `💳 Получено денег: <b>${tenge(paid)}</b>${pays.length ? ` (${pays.map((x) => `${m[x.method] || x.method} ${tenge(x.s)}`).join(', ')})` : ''}\n` +
     (today.new_clients ? `👤 Новых клиентов: ${today.new_clients}\n` : '') +
     `\n🏬 На складе сейчас: <b>${today.on_stock}</b> шт.${today.stale ? `, из них дольше 14 дней: <b>${today.stale}</b>` : ''}\n` +

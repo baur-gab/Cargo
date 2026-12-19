@@ -1,5 +1,8 @@
 // Финансы: тариф за кг, начисления за взвешивания, оплаты и долги клиентов (в тенге).
 // Долг клиента = сумма за все его взвешивания − все его оплаты.
+// В «Финансах», «Отчётах» и вечернем отчёте начисление считается в момент ВЫДАЧИ (решение владельца 2026-12-20):
+// сумма взвешивания делится поровну на его посылки и засчитывается по дате выдачи каждой посылки.
+// Взвешенное, но ещё не выданное — «ждёт выдачи» (к оплате при выдаче, но в долг и начисления не входит).
 // Сумма взвешивания фиксируется по тарифу на момент взвешивания; у старых взвешиваний без суммы — по текущему тарифу.
 const express = require('express');
 const { pool, tx, audit } = require('./db');
@@ -15,20 +18,34 @@ async function getTariff(q = pool) {
 }
 const money = (n) => Math.round(Number(n) || 0);
 
+// начисления по факту выдачи: client_id, branch_id, at (дата выдачи), amt, kg. T — номер параметра с тарифом.
+// Взвешивание без привязанных посылок (старые записи) засчитывается по дате взвешивания.
+const ISSUED_CHARGES = (T) => `wa AS (SELECT w.id, w.client_id, w.branch_id, w.created_at, w.weight_kg, COALESCE(w.amount, round(w.weight_kg*$${T})) amt,
+          (SELECT count(*) FROM parcels p WHERE p.weighing_id=w.id) n FROM weighings w),
+     chg AS (SELECT wa.client_id, wa.branch_id, p.issued_at at, wa.amt/wa.n amt, wa.weight_kg/wa.n kg
+               FROM wa JOIN parcels p ON p.weighing_id=wa.id WHERE wa.n>0 AND p.status='issued' AND p.issued_at IS NOT NULL
+             UNION ALL SELECT client_id, branch_id, created_at, amt, weight_kg FROM wa WHERE n=0),
+     pend AS (SELECT wa.client_id, wa.branch_id, wa.amt/wa.n amt FROM wa JOIN parcels p ON p.weighing_id=wa.id WHERE wa.n>0 AND p.status<>'issued')`;
+
 // начислено / оплачено / долг по клиентам (branch = null — вся сеть)
-async function balances(q, { branch = null, clientId = null } = {}) {
+async function balances(q, { branch = null, clientId = null, issuedOnly = false } = {}) {
   const t = await getTariff(q);
-  const { rows } = await q.query(
-    `WITH ch AS (SELECT client_id, sum(COALESCE(amount, round(weight_kg*$1))) s FROM weighings
+  const ch = issuedOnly
+    ? `${ISSUED_CHARGES(1)}, ch AS (SELECT client_id, sum(amt) s FROM chg WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id),
+       pe AS (SELECT client_id, sum(amt) s FROM pend WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id)`
+    : `ch AS (SELECT client_id, sum(COALESCE(amount, round(weight_kg*$1))) s FROM weighings
                   WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id),
+       pe AS (SELECT NULL::int client_id, 0::numeric s WHERE false)`;
+  const { rows } = await q.query(
+    `WITH ${ch},
           pa AS (SELECT client_id, sum(amount) s FROM payments
                   WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id)
      SELECT c.id, c.code, c.first_name, c.last_name, c.phone,
-            COALESCE(ch.s,0)::float charged, COALESCE(pa.s,0)::float paid, (COALESCE(ch.s,0)-COALESCE(pa.s,0))::float debt,
+            COALESCE(ch.s,0)::float charged, COALESCE(pa.s,0)::float paid, (COALESCE(ch.s,0)-COALESCE(pa.s,0))::float debt, COALESCE(pe.s,0)::float pending,
             (SELECT count(*)::int FROM parcels p WHERE p.client_id=c.id AND p.status='on_stock') on_stock,
             (SELECT max(w.created_at) FROM weighings w WHERE w.client_id=c.id) last_weighed
-       FROM clients c LEFT JOIN ch ON ch.client_id=c.id LEFT JOIN pa ON pa.client_id=c.id
-      WHERE (ch.s IS NOT NULL OR pa.s IS NOT NULL) AND ($3::int IS NULL OR c.id=$3)`, [t, branch, clientId]);
+       FROM clients c LEFT JOIN ch ON ch.client_id=c.id LEFT JOIN pa ON pa.client_id=c.id LEFT JOIN pe ON pe.client_id=c.id
+      WHERE (ch.s IS NOT NULL OR pa.s IS NOT NULL OR pe.s IS NOT NULL) AND ($3::int IS NULL OR c.id=$3)`, [t, branch, clientId]);
   return rows;
 }
 async function clientDebt(q, clientId) {
@@ -59,12 +76,12 @@ r.get('/summary', roles('owner', 'branch_admin'), wrap(async (req, res) => {
   const loc = (col) => `((${col} AT TIME ZONE 'UTC') + interval '5 hours')::date`;
   const per = (col, f, t) => `(${f}::date IS NULL OR ${loc(col)} >= ${f}::date) AND (${t}::date IS NULL OR ${loc(col)} <= ${t}::date)`;
   const [all, today, pays, tariff] = await Promise.all([
-    balances(pool, { branch: b }),
-    pool.query(`SELECT
-        (SELECT COALESCE(sum(COALESCE(amount, round(weight_kg*$2))),0)::float FROM weighings WHERE ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) charged,
+    balances(pool, { branch: b, issuedOnly: true }),
+    pool.query(`WITH ${ISSUED_CHARGES(2)} SELECT
+        (SELECT COALESCE(sum(amt),0)::float FROM chg WHERE ${per('at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) charged,
         (SELECT COALESCE(sum(amount),0)::float FROM payments WHERE ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) paid,
         (SELECT count(*)::int FROM payments WHERE ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) pay_count,
-        (SELECT COALESCE(sum(weight_kg),0)::float FROM weighings WHERE ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) kg`, [b, await getTariff(), pf, pt]),
+        (SELECT COALESCE(sum(kg),0)::float FROM chg WHERE ${per('at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) kg`, [b, await getTariff(), pf, pt]),
     pool.query(`SELECT p.id,p.amount::float,p.method,p.comment,p.created_at,p.issue_id,c.code,c.first_name,c.last_name,u.full_name user_name
         FROM payments p JOIN clients c ON c.id=p.client_id LEFT JOIN users u ON u.id=p.user_id
        WHERE ($1::int IS NULL OR p.branch_id=$1) AND ${per('p.created_at', '$2', '$3')} ORDER BY p.id DESC LIMIT 300`, [b, pf, pt]),
@@ -73,6 +90,7 @@ r.get('/summary', roles('owner', 'branch_admin'), wrap(async (req, res) => {
   const debtors = all.filter((x) => money(x.debt) > 0).map((x) => ({ ...x, debt: money(x.debt), charged: money(x.charged), paid: money(x.paid) })).sort((a, z) => z.debt - a.debt);
   res.json({
     tariff, debt_total: debtors.reduce((s, x) => s + x.debt, 0), debtors_count: debtors.length,
+    pending_total: money(all.reduce((s, x) => s + x.pending, 0)), pending_clients: all.filter((x) => money(x.pending) > 0).length,
     overpaid: all.filter((x) => money(x.debt) < 0).map((x) => ({ code: x.code, name: `${x.first_name}`.trim(), amount: -money(x.debt) })),
     today: { charged: money(today.rows[0].charged), paid: money(today.rows[0].paid), kg: today.rows[0].kg, pay_count: today.rows[0].pay_count, from: pf, to: pt },
     top: debtors.slice(0, 3), debtors: debtors.slice(0, 200), payments: pays.rows, methods: METHODS,
@@ -113,4 +131,4 @@ r.delete('/payments/:id', roles('owner'), wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-module.exports = { router: r, getTariff, clientDebt, addPayment, balances, METHODS };
+module.exports = { router: r, getTariff, clientDebt, addPayment, balances, METHODS, ISSUED_CHARGES };
