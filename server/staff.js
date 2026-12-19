@@ -543,12 +543,12 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
     // первый скан: кода EXPO ещё нет в базе, но на наклейке есть телефон — создаём клиента сразу
     const autoPhone = normPhone(req.body.phone);
     let created = false;
-    if (!cl && req.body.auto_create && code >= 1 && code <= 9999 && autoPhone.length === 11) {
+    if (!cl && req.body.auto_create && code >= 1 && code <= 9999) {
       cl = (await c.query(`INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,'','',$2,$3,$4)
-        ON CONFLICT (code) DO NOTHING RETURNING id,code,first_name,last_name,active`, [code, autoPhone, bcrypt.hashSync(genPassword(), 8), branch])).rows[0]
+        ON CONFLICT (code) DO NOTHING RETURNING id,code,first_name,last_name,active`, [code, autoPhone.length === 11 ? autoPhone : '', bcrypt.hashSync(genPassword(), 8), branch])).rows[0]
         || (await c.query('SELECT id,code,first_name,last_name,active FROM clients WHERE code=$1', [code])).rows[0];
       created = true;
-      await audit(c, req.user.id, 'client.create', 'client', cl.id, { code, manual_code: true, auto_created: true, phone: autoPhone });
+      await audit(c, req.user.id, 'client.create', 'client', cl.id, { code, manual_code: true, auto_created: true, phone: autoPhone.length === 11 ? autoPhone : '' });
     }
     if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', `Личный код ${code || ''} не найден`);
     if (!cl.active) throw new HttpError(409, 'CLIENT_DISABLED', 'Клиент отключён');
@@ -679,7 +679,8 @@ async function phoneCheck(row) {
   }
   const cl = (await pool.query('SELECT code,first_name,last_name,phone FROM clients WHERE code=$1', [Number(row.client_code)])).rows[0];
   if (!cl) {
-    if (ph.length !== 11) return { phone_check: 'no_client', phone_text: `Клиента EXPO${row.client_code} нет в базе, а телефон на фото не прочитан` };
+    // телефона на наклейке нет — приёмка всё равно по коду: новый клиент создаётся без телефона
+    if (ph.length !== 11) return { phone_check: 'new_client', phone_text: `Клиента EXPO${row.client_code} нет в базе — при приёмке он будет создан автоматически (без телефона, его можно добавить на сайте)` };
     const by = await clientsByPhone(ph);
     // кода нет в базе, но телефон уже есть у клиента: скорее всего код прочитан неверно
     if (by.length) return { client_code: String(by[0].code), code_read: row.client_code, code_from: 'phone', phone_check: 'by_phone', client_name: nm(by[0]),
@@ -687,8 +688,8 @@ async function phoneCheck(row) {
       phone_text: `Клиента EXPO${row.client_code} нет в базе, но телефон ${ph} есть у клиента EXPO${by[0].code} (${nm(by[0])}). Возможно, код прочитан неверно` };
     return { phone_check: 'new_client', phone_text: `Клиента EXPO${row.client_code} нет в базе — при приёмке он будет создан автоматически с телефоном ${ph}` };
   }
-  const who = `${cl.first_name}`;
-  if (!row.phone) return { phone_check: 'no_phone', client_name: who, phone_text: `Клиент ${cl.code}: ${who}. Телефон на фото не прочитан, сверьте вручную: ${cl.phone}` };
+  const who = cl.first_name || 'без имени';
+  if (!row.phone) return { phone_check: 'no_phone', client_name: who, phone_text: `Клиент EXPO${cl.code}: ${who}. Телефона на фото нет, приёмка по коду${cl.phone ? ` (телефон в базе: ${cl.phone})` : ''}` };
   const a = ph, b = normPhone(cl.phone);
   const diff = a.length === b.length ? [...a].filter((ch, i) => ch !== b[i]).length : 99;
   if (diff === 0) return { phone_check: 'match', client_name: who, phone_text: `Телефон совпадает: ${cl.phone} (${who})` };
