@@ -351,8 +351,14 @@ VIEWS.staff = async (el) => {
     <label class="f">Роль<select id="sr">${roleOpts}</select></label>${branchSelect('sb')}<button class="btn">Добавить</button></form><div id="sm" style="margin-top:12px"></div></div><div class="card tbl" id="tb"></div>`;
   const list = async () => {
     const rows = await api('GET', '/users');
-    $('#tb').innerHTML = `<table><thead><tr><th>Имя</th><th>Логин</th><th>Роль</th><th>Статус</th>${S.user.role === 'owner' ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((u) => `<tr><td>${esc(u.full_name)}</td><td>${esc(u.login)}</td><td>${{ owner: 'Главный админ', branch_admin: 'Админ филиала', warehouse: 'Сотрудник' }[u.role]}</td><td>${u.active ? '<span class="tag ok">активен</span>' : '<span class="tag er">отключён</span>'}</td>${S.user.role === 'owner' ? `<td><button class="btn sec" data-t="${u.id}" data-a="${u.active}" style="min-height:36px">${u.active ? 'Отключить' : 'Включить'}</button></td>` : ''}</tr>`).join('')}</tbody></table>`;
+    $('#tb').innerHTML = `<table><thead><tr><th>Имя</th><th>Логин</th><th>Роль</th><th>Статус</th>${S.user.role === 'owner' ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((u) => `<tr><td>${esc(u.full_name)}</td><td>${esc(u.login)}</td><td>${S.user.role === 'owner' && u.id !== S.user.id ? `<select data-r="${u.id}" aria-label="Роль ${esc(u.login)}" style="min-height:36px">${[['warehouse', 'Сотрудник'], ['branch_admin', 'Админ филиала'], ['owner', 'Главный админ']].map(([v, t]) => `<option value="${v}" ${u.role === v ? 'selected' : ''}>${t}</option>`).join('')}</select>` : { owner: 'Главный админ', branch_admin: 'Админ филиала', warehouse: 'Сотрудник' }[u.role]}</td><td>${u.active ? '<span class="tag ok">активен</span>' : '<span class="tag er">отключён</span>'}</td>${S.user.role === 'owner' ? `<td><button class="btn sec" data-t="${u.id}" data-a="${u.active}" style="min-height:36px">${u.active ? 'Отключить' : 'Включить'}</button></td>` : ''}</tr>`).join('')}</tbody></table>`;
     document.querySelectorAll('[data-t]').forEach((b) => (b.onclick = act(async () => { await api('PATCH', '/users/' + b.dataset.t, { active: b.dataset.a !== 'true' }); list(); })));
+    document.querySelectorAll('[data-r]').forEach((s) => (s.onchange = async () => {
+      const u = rows.find((x) => x.id === +s.dataset.r), t = s.options[s.selectedIndex].text;
+      if (!confirm(`Сделать «${u.full_name}» (${u.login}) — ${t}?`)) { s.value = u.role; return; }
+      try { await api('PATCH', '/users/' + u.id, { role: s.value }); msg($('#sm'), `Роль изменена: ${u.full_name} — ${t}. Новые права действуют после повторного входа на сайт.`, 'ok'); list(); }
+      catch (err) { msg($('#sm'), err.message); s.value = u.role; }
+    }));
   };
   $('#sf').onsubmit = act(async (e) => {
     e.preventDefault();
@@ -1015,7 +1021,7 @@ function auditText(a) {
     case 'finance.tariff': return { t: 'Изменён тариф', o: 'цена за 1 кг', d: `${money(d.old)} → ${money(d.new)}` };
     case 'user.create': return { t: 'Создан сотрудник', o: usr(), d: ROLE_RU[d.role] || d.role || '' };
     case 'user.update': {
-      const ch = []; if ('active' in d) ch.push(d.active ? 'включён' : 'отключён'); if (d.password) ch.push('пароль изменён'); if (d.full_name) ch.push(`имя: ${d.full_name}`); if (d.permissions) ch.push('права изменены');
+      const ch = []; if ('active' in d) ch.push(d.active ? 'включён' : 'отключён'); if (d.password) ch.push('пароль изменён'); if (d.full_name) ch.push(`имя: ${d.full_name}`); if (d.permissions) ch.push('права изменены'); if (d.role) ch.push(`роль: ${ROLE_RU[d.role] || d.role}`);
       return { t: 'Изменён сотрудник', o: usr(), d: ch.join('; ') };
     }
     case 'telegram.login': return { t: 'Сотрудник вошёл в Telegram-бота', o: usr(), d: d.username ? '@' + d.username : '' };

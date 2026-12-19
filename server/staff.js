@@ -106,7 +106,23 @@ r.post('/users', roles(OWNER, BA), wrap(async (req, res) => {
   }
 }));
 r.patch('/users/:id', roles(OWNER), wrap(async (req, res) => {
-  const { full_name, branch_id, active, permissions, password } = req.body;
+  const { full_name, active, permissions, password, role } = req.body;
+  let { branch_id } = req.body;
+  // смена роли: только главный администратор; себе роль не меняем, последнего главного администратора не убираем
+  if (role != null) {
+    if (![OWNER, BA, WH].includes(role)) throw new HttpError(400, 'VALIDATION', 'Неверная роль');
+    if (Number(req.params.id) === req.user.id) throw new HttpError(409, 'SELF_ROLE', 'Свою роль менять нельзя');
+    const u = (await pool.query('SELECT role FROM users WHERE id=$1', [req.params.id])).rows[0];
+    if (!u) throw new HttpError(404, 'NOT_FOUND', 'Сотрудник не найден');
+    if (u.role === OWNER && role !== OWNER) {
+      const n = (await pool.query("SELECT count(*)::int n FROM users WHERE role='owner' AND active AND id<>$1", [req.params.id])).rows[0].n;
+      if (!n) throw new HttpError(409, 'LAST_OWNER', 'Нельзя убрать последнего главного администратора');
+    }
+    if (role !== OWNER && !branch_id) branch_id = (await pool.query('SELECT branch_id FROM users WHERE id=$1', [req.params.id])).rows[0].branch_id || await defaultBranch();
+    await pool.query('UPDATE users SET role=$2, branch_id=$3 WHERE id=$1', [req.params.id, role, role === OWNER ? null : branch_id]);
+    // открытые сессии Telegram-бота с прежней ролью пересоздавать не нужно: бот берёт роль из базы
+  }
+  if (active === false && Number(req.params.id) === req.user.id) throw new HttpError(409, 'SELF_DISABLE', 'Себя отключить нельзя');
   const { rows } = await pool.query(
     `UPDATE users SET full_name=COALESCE($2,full_name), branch_id=COALESCE($3,branch_id), active=COALESCE($4,active),
        permissions=COALESCE($5,permissions), password_hash=COALESCE($6,password_hash) WHERE id=$1
