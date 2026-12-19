@@ -35,8 +35,8 @@ async function recognize(file) {
   })).filter((r) => r.track || r.client_code)
     // один и тот же трек из штрих-кода и QR-кода — одна накладная
     .filter((r, i, all) => !r.track || all.findIndex((x) => x.track === r.track) === i)
-    // обрезанное чтение того же трека (7469428750036 при 777469428750036 на той же наклейке) — не вторая накладная
-    .filter((r, _, all) => !r.track || !all.some((x) => x.track && x.track.length > r.track.length && r.track.length >= 8 && x.track.endsWith(r.track)));
+    // обрезанное чтение того же трека (7469428750036 при 777469428750036, 465931105691 при 465931105691082) — не вторая накладная
+    .filter((r, _, all) => !r.track || !all.some((x) => x.track && x.track.length > r.track.length && r.track.length >= 8 && x.track.includes(r.track)));
   if (!rows.length) return { ok: false, error: 'NOTHING_FOUND', message: 'На фото не найдено ни штрих-кода, ни кода EXPO. Переснимите ближе или введите вручную.', rows: [] };
   const best = rows.find((r) => r.track && r.client_code) || rows[0];
   return { ok: true, track: best.track, client_code: best.client_code, status: best.status, note: best.note, rows };
