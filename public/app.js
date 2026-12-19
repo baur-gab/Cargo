@@ -538,6 +538,7 @@ VIEWS.receive = async (el) => {
   const draw = () => { $('#feed').innerHTML = feed.slice(0, 15).map((f) => `<div class="li"><span class="tag ${f.ok ? 'ok' : 'er'}">${f.ok ? 'принято' : 'ошибка'}</span><span class="mono">${esc(f.track)}</span><span style="flex:1">${esc(f.text)}</span><small style="color:var(--mut)">${f.t}</small></div>`).join(''); };
   let shot = null; // последнее распознанное фото: { id, tracks } — привязываем к посылке, если трек с этого фото
   const submit = act(async () => {
+    if ($('#tr').value.trim()) $('#tr').value = trackNorm($('#tr').value); // русская раскладка: НЕ… → YT…
     const track = $('#tr').value.trim(), code = $('#cc').value.trim(); if (!track || !code) return;
     const fromShot = shot && shot.tracks.includes(track.replace(/\s+/g, '').toUpperCase());
     const photo_id = fromShot && shot.id ? shot.id : undefined;
@@ -546,14 +547,15 @@ VIEWS.receive = async (el) => {
     const isNew = !!row && row.phone_check === 'new_client', phone = isNew ? row.phone || undefined : undefined;
     try {
       const r = await api('POST', '/receive', { track, client_code: code, branch_id: brVal() || undefined, photo_id, phone, auto_create: isNew });
-      msg($('#rm'), `Принято: клиент ${r.client_code} (${r.client_name}) · ${r.branch}${r.client_created ? '. Новый клиент создан автоматически по коду с наклейки' : ''}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
+      msg($('#rm'), `Принято: ${r.track} → клиент ${r.client_code} (${r.client_name}) · ${r.branch}${r.client_created ? '. Новый клиент создан автоматически по коду с наклейки' : ''}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
       $('#tr').value = ''; $('#cc').value = ''; msg($('#om'), ''); msg($('#pc'), ''); $('#tr').focus();
     } catch (err) { msg($('#rm'), err.message, err.error === 'DUPLICATE_SCAN' ? 'wr' : 'er'); feed.unshift({ ok: 0, track, text: err.message, t: new Date().toLocaleTimeString('ru-RU') }); sound(false); }
     draw(); waText().catch(() => {}); tgLoad().catch(() => {});
   });
   $('#go').onclick = submit;
   waText().catch(() => {});
-  $('#tr').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#cc').focus(); } };
+  $('#tr').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#tr').value = trackNorm($('#tr').value); $('#cc').focus(); } };
+  $('#tr').onchange = () => { if (/[А-ЯЁа-яё]/.test($('#tr').value)) $('#tr').value = trackNorm($('#tr').value); };
   $('#cc').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
   $('#ph').onchange = act(async () => {
     const fd = new FormData(); fd.append('image', $('#ph').files[0]);
@@ -746,6 +748,14 @@ function periodPicker(btn, state, onChange) {
   return { label };
 }
 
+// трек-код как на сервере: скан в русской раскладке (НЕ… → YT…, ОЕ… → JT…) и похожие кириллические буквы
+const TR_RU = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', TR_EN = 'QWERTYUIOPASDFGHJKLZXCVBNM', TR_HO = { А: 'A', В: 'B', Е: 'E', Ё: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J' };
+function trackNorm(t) {
+  t = String(t || '').normalize('NFKC').toUpperCase();
+  if (/[А-ЯЁІЈ]/.test(t) && /\d/.test(t)) { const mx = /[A-Z]/.test(t); t = [...t].map((ch) => (mx ? TR_HO[ch] : TR_EN[TR_RU.indexOf(ch)]) ?? ch).join(''); }
+  return t.replace(/[^A-Z0-9-]/g, '');
+}
+
 VIEWS.parcels = async (el) => {
   head('Все трек-коды', 'Поиск по трек-коду или личному коду клиента');
   el.innerHTML = `<div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Трек-код или код клиента" style="flex:1;min-width:220px"><select id="st"><option value="">Все статусы</option><option value="in_transit">В пути</option><option value="on_stock">На складе</option><option value="issued">Выдано</option></select><button class="btn sec" id="px">⬇ Excel</button></div>
@@ -901,13 +911,7 @@ VIEWS.issue = async (el) => {
     const C = beep.ctx || (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
     (ok ? [[880, 0]] : [[220, 0], [220, 0.16]]).forEach(([f, t]) => { const o = C.createOscillator(), g = C.createGain(); o.frequency.value = f; o.type = ok ? 'sine' : 'square'; g.gain.value = 0.08; o.connect(g); g.connect(C.destination); o.start(C.currentTime + t); o.stop(C.currentTime + t + 0.12); });
   } catch {} };
-  // как на сервере: скан в русской раскладке (ОЕ… → JT…) и похожие кириллические буквы
-  const RU = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', EN = 'QWERTYUIOPASDFGHJKLZXCVBNM', HO = { А: 'A', В: 'B', Е: 'E', Ё: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J' };
-  const norm = (t) => {
-    t = String(t || '').normalize('NFKC').toUpperCase();
-    if (/[А-ЯЁІЈ]/.test(t) && /\d/.test(t)) { const mx = /[A-Z]/.test(t); t = [...t].map((ch) => (mx ? HO[ch] : EN[RU.indexOf(ch)]) ?? ch).join(''); }
-    return t.replace(/[^A-Z0-9-]/g, '');
-  };
+  const norm = trackNorm;
   // сканы идут очередью: сканер «печатает» быстро, ни один код не теряется
   const queue = []; let busy = false;
   const pump = async () => {
