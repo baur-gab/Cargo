@@ -2,6 +2,16 @@
 // Сам распознаватель — Python-сервис в папке scanner/ (scanner/service.py).
 const SCANNER_URL = (process.env.SCANNER_URL || 'http://127.0.0.1:8100').replace(/\/+$/, '');
 
+// QR-код SF Express и похожих служб: MMM={'K1':'020RD',…,'K5':'SF1577367442075',…} — трек лежит в K5.
+// Всё, что не похоже на трек-код (ссылки, служебные QR), трек-кодом не считаем.
+function trackOf(raw) {
+  let t = String(raw || '').replace(/\s+/g, '').toUpperCase();
+  if (!t) return '';
+  const k5 = t.match(/['"]K5['"]:['"]([A-Z0-9-]+)['"]/);
+  if (k5) t = k5[1];
+  return /^[A-Z0-9-]{6,40}$/.test(t) ? t : '';
+}
+
 async function recognize(file) {
   if (!file) return { ok: false, error: 'NO_IMAGE', message: 'Фото не получено' };
   let data;
@@ -16,15 +26,17 @@ async function recognize(file) {
     return { ok: false, error: 'OCR_UNAVAILABLE', detail: e.message, message: 'Сервис распознавания не запущен. Введите коды вручную.' };
   }
   const rows = (data.rows || []).map((r) => ({
-    track: String(r.barcode || '').replace(/\s+/g, '').toUpperCase(),
+    track: trackOf(r.barcode),
     client_code: r.expo_code ? String(Number(r.expo_code)) : '',
     expo: r.expo_raw || '',
     phone: r.phone || '',
     status: r.status === 'ok' ? 'ok' : 'check',
     note: r.note || '',
-  })).filter((r) => r.track || r.client_code);
+  })).filter((r) => r.track || r.client_code)
+    // один и тот же трек из штрих-кода и QR-кода — одна накладная
+    .filter((r, i, all) => !r.track || all.findIndex((x) => x.track === r.track) === i);
   if (!rows.length) return { ok: false, error: 'NOTHING_FOUND', message: 'На фото не найдено ни штрих-кода, ни кода EXPO. Переснимите ближе или введите вручную.', rows: [] };
   const best = rows.find((r) => r.track && r.client_code) || rows[0];
   return { ok: true, track: best.track, client_code: best.client_code, status: best.status, note: best.note, rows };
 }
-module.exports = { recognize };
+module.exports = { recognize, trackOf };
