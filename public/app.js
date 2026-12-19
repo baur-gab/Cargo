@@ -423,7 +423,7 @@ VIEWS.imports = async (el) => {
   head('Импорт отправлений', 'Excel из Китая: в первом столбце трек-коды');
   el.innerHTML = `<div class="card"><h3>Загрузить Excel</h3><form class="form" id="if">${branchSelect()}<label class="f">Файл .xlsx<input type="file" id="fl" accept=".xlsx" required></label><button class="btn">Загрузить</button></form><div id="im" style="margin-top:12px"></div></div>
     <div class="card"><h3>Ручной ввод (для тестирования)</h3><p class="hint" style="margin-top:0">Добавить один трек-код без Excel. Код клиента необязателен: если указать, товар сразу появится у клиента в кабинете как «В пути». Принять на склад его всё равно нужно в «Приёмке».</p>
-      <form class="form" id="mf"><label class="f">Трек-код (штрих-код)<input id="mt" required autocomplete="off" placeholder="YT1234567890"></label><label class="f">Код клиента (необязательно)<input id="mc2" autocomplete="off" placeholder="EXPO208 или 208"></label><button class="btn">Добавить</button></form><div id="mm" style="margin-top:12px"></div></div>
+      <form class="form" id="mf"><label class="f">Трек-код (штрих-код)<input id="mt" data-scan required autocomplete="off" placeholder="YT1234567890"></label><label class="f">Код клиента (необязательно)<input id="mc2" data-scan autocomplete="off" placeholder="EXPO208 или 208"></label><button class="btn">Добавить</button></form><div id="mm" style="margin-top:12px"></div></div>
     <div class="card tbl" id="tb"></div>`;
   $('#mf').onsubmit = act(async (e) => {
     e.preventDefault();
@@ -458,8 +458,8 @@ VIEWS.receive = async (el) => {
     ${branchSelect()}
     <label class="f">Фото накладной (распознавание)<input type="file" id="ph" accept="image/*" capture="environment"></label>
     <div id="om"></div><div id="pc"></div>
-    <label class="f">Трек-код<input id="tr" class="mono" autocomplete="off" autofocus style="font-size:20px"></label>
-    <label class="f">Личный код клиента (цифры после EXPO)<input id="cc" inputmode="numeric" autocomplete="off" style="font-size:20px"></label>
+    <label class="f">Трек-код<input id="tr" data-scan class="mono" autocomplete="off" autofocus style="font-size:20px"></label>
+    <label class="f">Личный код клиента (цифры после EXPO)<input id="cc" data-scan inputmode="numeric" autocomplete="off" style="font-size:20px"></label>
     <button class="btn" id="go">Подтвердить приёмку</button><div id="rm"></div></div></div>
     <div><div class="card"><h3>Лента приёмки</h3><div class="list" id="feed"><div class="empty">Пока пусто</div></div></div>
     <div class="card" style="margin-top:16px"><h3>Сообщить в группу WhatsApp</h3><div class="list">
@@ -666,7 +666,7 @@ VIEWS.photos = async (el) => {
   head('Фото накладных', 'Фото с приёмки. Удаляются сами, когда клиент забрал все посылки с фото');
   if (S.user.role !== 'owner') { el.innerHTML = '<div class="card"><div class="empty">Галерея доступна главному администратору</div></div>'; return; }
   const P = { q: '', offset: 0, sel: new Set() };
-  el.innerHTML = `<div class="card"><div class="row" style="gap:10px;flex-wrap:wrap"><input id="gq" placeholder="Трек-код или код клиента" style="flex:1;min-width:200px">
+  el.innerHTML = `<div class="card"><div class="row" style="gap:10px;flex-wrap:wrap"><input id="gq" data-scan placeholder="Трек-код или код клиента" style="flex:1;min-width:200px">
     <button class="btn sec" id="gzip" title="Все фото и таблица manifest (трек, код клиента, телефон, что распознал сканер)">⬇️ Скачать все (zip)</button><button class="btn sec" id="gsa">Выбрать все на странице</button><button class="btn dng" id="gds" disabled>Удалить выбранные</button><button class="btn dng" id="gda">Удалить все фото</button></div>
     <div id="gi" class="hint" style="margin:10px 0 0"></div><div id="gm"></div></div><div id="gg" class="gal"></div><div class="row" id="gp" style="justify-content:center;margin-top:12px"></div>`;
   const ST2 = { in_transit: 'в пути', on_stock: 'на складе', issued: 'выдано' };
@@ -752,6 +752,16 @@ function periodPicker(btn, state, onChange) {
 
 // трек-код как на сервере: скан в русской раскладке (НЕ… → YT…, ОЕ… → JT…) и похожие кириллические буквы
 const TR_RU = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', TR_EN = 'QWERTYUIOPASDFGHJKLZXCVBNM', TR_HO = { А: 'A', В: 'B', Е: 'E', Ё: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J' };
+// поля для ручного сканера (data-scan): буквы русской раскладки сразу меняются на латиницу по клавишам (НЕ… → YT…, УЧЗЩ → EXPO),
+// поэтому переключать раскладку Windows не нужно
+const KB_RU = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЖЭЯЧСМИТЬБЮЁХЪ', KB_EN = 'QWERTYUIOPASDFGHJKL;\'ZXCVBNM,.`[]';
+function layoutFix(v) { return [...v].map((ch) => { const i = KB_RU.indexOf(ch.toUpperCase()); return i < 0 ? ch : KB_EN[i]; }).join(''); }
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!el.matches || !el.matches('input[data-scan]') || !/[А-Яа-яЁё]/.test(el.value)) return;
+  const pos = el.selectionStart; el.value = layoutFix(el.value);
+  try { el.setSelectionRange(pos, pos); } catch {}
+}, true);
 function trackNorm(t) {
   t = String(t || '').normalize('NFKC').toUpperCase();
   if (/[А-ЯЁІЈ]/.test(t) && /\d/.test(t)) { const mx = /[A-Z]/.test(t); t = [...t].map((ch) => (mx ? TR_HO[ch] : TR_EN[TR_RU.indexOf(ch)]) ?? ch).join(''); }
@@ -800,7 +810,7 @@ VIEWS.server = async (el) => {
 
 VIEWS.parcels = async (el) => {
   head('Все трек-коды', 'Поиск по трек-коду или личному коду клиента');
-  el.innerHTML = `<div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Трек-код или код клиента" style="flex:1;min-width:220px"><select id="st"><option value="">Все статусы</option><option value="in_transit">В пути</option><option value="on_stock">На складе</option><option value="issued">Выдано</option></select><button class="btn sec" id="px">⬇ Excel</button></div>
+  el.innerHTML = `<div class="card"><div class="row" style="margin-bottom:12px"><input id="q" data-scan placeholder="Трек-код или код клиента" style="flex:1;min-width:220px"><select id="st"><option value="">Все статусы</option><option value="in_transit">В пути</option><option value="on_stock">На складе</option><option value="issued">Выдано</option></select><button class="btn sec" id="px">⬇ Excel</button></div>
     <div class="row" style="margin:-4px 0 12px;gap:8px;align-items:center"><span class="hint" style="margin:0">Период</span><select id="pdb"><option value="received">по дате приёмки</option><option value="shipped">по дате отправки</option><option value="issued">по дате выдачи</option></select><button class="btn sec" id="pper" type="button">📅 Весь период</button></div>
     <div id="pn" class="hint" style="margin:0 0 8px"></div><div class="tbl" id="tb"></div><div id="pmore" style="margin-top:12px;text-align:center"></div><div id="pxm"></div></div><div id="hist"></div>`;
   const PAGE = 100; let rows = [], total = 0, seq = 0; const per = { from: '', to: '' };
@@ -869,7 +879,7 @@ const debtBox = (d) => `<div class="kpi"><div class="l">Всего к оплат
 VIEWS.weighing = async (el) => {
   head('Взвешивание', 'Индивидуально по каждой посылке или общим весом партиями');
   let mode = 'batch', data = null, group = null;
-  el.innerHTML = `<div class="card"><form class="row" id="sf"><input id="cc" inputmode="numeric" placeholder="Личный код клиента" style="min-width:220px" autofocus><button class="btn">Найти</button></form><div id="sm" style="margin-top:12px"></div></div><div id="body"></div>`;
+  el.innerHTML = `<div class="card"><form class="row" id="sf"><input id="cc" data-scan inputmode="numeric" placeholder="Личный код клиента" style="min-width:220px" autofocus><button class="btn">Найти</button></form><div id="sm" style="margin-top:12px"></div></div><div id="body"></div>`;
   const cost = (v) => { const w = Number(String(v).replace(',', '.')); return data.tariff && w > 0 ? `= ${tg(w * data.tariff)}` : ''; };
   const paint = () => {
     if (!data) return;
@@ -915,7 +925,7 @@ VIEWS.weighing = async (el) => {
 VIEWS.issue = async (el) => {
   head('Выдача товаров', 'Откройте клиента или сразу сканируйте товар — владелец определится по трек-коду');
   let st = null;
-  el.innerHTML = `<div class="card"><form class="row" id="sf"><input id="q" placeholder="Код клиента, телефон или трек-код любого его товара" style="min-width:260px;flex:1" autofocus><button class="btn">Открыть</button>
+  el.innerHTML = `<div class="card"><form class="row" id="sf"><input id="q" data-scan placeholder="Код клиента, телефон или трек-код любого его товара" style="min-width:260px;flex:1" autofocus><button class="btn">Открыть</button>
     <label class="btn sec" style="display:inline-flex;align-items:center;cursor:pointer">📷 Фото наклейки<input type="file" id="iph" accept="image/*" capture="environment" style="display:none"></label></form>
     <p class="hint" style="margin:10px 0 0">Можно сразу сканировать товар: по трек-коду или фото наклейки откроется его владелец, а товар отметится как найденный.</p><div id="sm" style="margin-top:12px"></div></div><div id="body"></div>`;
   // открыть клиента по коду/телефону; если не нашли, а введён трек-код — открыть владельца товара и отметить его
@@ -996,7 +1006,7 @@ VIEWS.issue = async (el) => {
     if (!$('#sc') || $('#body').dataset.cid !== String(st.client.id)) {
       $('#body').dataset.cid = st.client.id;
       $('#body').innerHTML = `<div class="card"><h3>Клиент ${st.client.code} · ${esc(st.client.first_name)}</h3><div id="ikpi"></div>
-        <form id="scf" class="scanbox row" style="flex-wrap:nowrap;gap:8px"><input id="sc" placeholder="Скан или трек-код" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Трек-код" style="flex:1;min-width:0"><button class="btn" id="scb">Добавить</button></form><div id="scm" style="margin:10px 0"></div><div id="idyn"></div></div>`;
+        <form id="scf" class="scanbox row" style="flex-wrap:nowrap;gap:8px"><input id="sc" data-scan placeholder="Скан или трек-код" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Трек-код" style="flex:1;min-width:0"><button class="btn" id="scb">Добавить</button></form><div id="scm" style="margin:10px 0"></div><div id="idyn"></div></div>`;
       // Enter со сканера или клавиатуры, «Готово» на телефоне и кнопка «Добавить» — всё отправляет форму
       $('#scf').onsubmit = (e) => { e.preventDefault(); takeScan(); $('#sc').focus(); };
       $('#sc').focus();
