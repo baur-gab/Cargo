@@ -236,7 +236,8 @@ async function handleInput(msg, link, a, text) {
       return send(chat, `Клиента EXPO${code} нет в базе. Создать его с телефоном ${esc(normPhone(p.phone))} и принять товар?`,
         kb([[{ text: `🆕 Создать EXPO${code} и принять`, callback_data: `r:${offer(chat, p.track, code, p.photo, normPhone(p.phone))}` }], again('phone'), again('code')]));
     }
-    return send(chat, `Клиента EXPO${code} нет в базе. Введите его номер телефона: если телефона тоже нет в базе, клиент будет создан.`, kb([again('phone'), again('code')]));
+    return send(chat, `Клиента EXPO${code} нет в базе. Можно создать его без телефона (телефон добавите потом на сайте) или сначала ввести телефон.`,
+      kb([[{ text: `🆕 Создать EXPO${code} без телефона и принять`, callback_data: `r:${offer(chat, p.track, code, p.photo, null, true)}` }], again('phone'), again('code')]));
   }
   const ph = normPhone(text);
   if (ph.length !== 11) { asking.set(chat, a); return send(chat, 'Напишите телефон полностью, например <code>87011234567</code>'); }
