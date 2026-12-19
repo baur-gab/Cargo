@@ -58,6 +58,7 @@ EXPO_RE = re.compile(r"(?P<pre>" + _PRE + r")(" + _D + r"{1,4})" + _END)
 # точное написание: если на фото есть такой код, неточные совпадения не берём
 EXACT_PRE_RE = re.compile(r"^EXP[OО0]?$")
 CODE_DIGITS = (1, 2, 3, 4)
+TAIL_ZERO = "DQCСОӨO"   # похожие на 0 буквы сразу после кода
 
 # Телефон получателя: 8 7XX XXX XX XX, +7 7XX... или 7XX... без 8. Приводим к виду 87XXXXXXXXX.
 # Бывает и без 8: 7019512878 / 7771234567 (10 цифр, начинается на 70-78).
@@ -460,9 +461,18 @@ def _analyze(lines, bcs, angles) -> dict:
             digits = m.group(2).translate(DIGIT_FIX)
             if not digits.isdigit() or len(digits) not in CODE_DIGITS or int(digits) == 0:
                 continue
+            # сразу за цифрами буква: последний 0 мелкого шрифта часто читается как D/Q/C («EXPO173D库房» = EXPO1730),
+            # а другая буква значит, что код прочитан ненадёжно — такую строку бот не примет сам, без проверки
+            nxt, nxt2 = txt[m.end():m.end() + 1], txt[m.end() + 1:m.end() + 2]
+            unsure = False
+            if nxt and nxt in TAIL_ZERO and len(digits) < 4 and not ("A" <= nxt2 <= "Z" or nxt2.isdigit()):
+                digits += "0"
+                unsure = True
+            elif nxt and ("A" <= nxt <= "Z" or "А" <= nxt <= "Я"):
+                unsure = True
             raw = "EXPO" + digits
             exact = bool(EXACT_PRE_RE.match(re.sub(r"[\s.·,\-_]", "", m.group("pre"))))
-            exps.append({"raw": raw, "code": digits, "center": ln["center"], "conf": ln["conf"], "exact": exact})
+            exps.append({"raw": raw, "code": digits, "center": ln["center"], "conf": ln["conf"], "exact": exact, "unsure": unsure})
     if any(e["exact"] for e in exps):
         exps = [e for e in exps if e["exact"]]
     uniq = []
@@ -559,7 +569,9 @@ def _analyze(lines, bcs, angles) -> dict:
                          + ("" if n["consistent"] else ", не подтверждён повтором") + ")")
         if not best:
             notes.append("код EXPO не найден")
-        ok = (n["source"] == "barcode" or (n["reads"] >= 2 and n["consistent"])) and best
+        ok = (n["source"] == "barcode" or (n["reads"] >= 2 and n["consistent"])) and best and not best.get("unsure")
+        if best and best.get("unsure"):
+            notes.append(f"код {best['raw']} прочитан неуверенно")
         r.status = "ok" if ok else "check"
         r.note = "; ".join(notes)
         rows.append(r)
