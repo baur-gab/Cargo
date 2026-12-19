@@ -188,6 +188,10 @@ CREATE TABLE IF NOT EXISTS photos (
 );
 ALTER TABLE parcels ADD COLUMN IF NOT EXISTS photo_id int REFERENCES photos(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS parcels_photo_idx ON parcels(photo_id);
+-- быстрый поиск при распознавании фото: трек без букв в начале (сканер прочитал 5553… вместо JT5553…)
+-- и клиент по последним 10 цифрам телефона (телефоны в базе записаны по-разному: 8 701…, +7 701…)
+CREATE INDEX IF NOT EXISTS parcels_track_digits_idx ON parcels ((regexp_replace(track, '^[A-Z]{1,3}', '')));
+CREATE INDEX IF NOT EXISTS clients_phone10_idx ON clients ((right(regexp_replace(phone, '\D', '', 'g'), 10)));
 -- что распознал сканер по этому фото (для выгрузки архивом и настройки сканера)
 ALTER TABLE photos ADD COLUMN IF NOT EXISTS ocr jsonb;
 -- через какого бота клиент подключил Telegram: NULL/'main' — общий бот, 'client' — отдельный бот для клиентов

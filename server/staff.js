@@ -670,7 +670,9 @@ r.get('/notify/telegram/batch/:id', roles(OWNER, BA, WH), wrap(async (req, res) 
 // OCR: точка подключения сервиса распознавания фото (следующий этап)
 r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   const ocr = require('./ocr');
+  const t0 = Date.now();
   const out = await ocr.recognize(req.file);
+  const t1 = Date.now();
   // фото сохраняем, чтобы привязать к посылкам при приёмке (удалится само после выдачи)
   // фото с выдачи не храним — только фото приёмки
   out.photo_id = req.body?.purpose === 'issue' ? null : await photos.save(req.file, req.user.id, req.body?.source === 'bot' ? 'bot' : 'site');
@@ -678,6 +680,10 @@ r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   // если код не распознан (или его нет в базе), клиента ищем по телефону с наклейки
   const bestIdx = out.ok ? Math.max(0, (out.rows || []).findIndex((x) => x.track === out.track && x.client_code === out.client_code)) : -1;
   for (const row of out.rows || []) { Object.assign(row, await phoneCheck(row)); Object.assign(row, await trackCheck(row)); }
+  // сколько занял каждый этап: видно в журнале сервера и в архиве фото (manifest, поле ocr.timing)
+  out.timing = { ocr_ms: t1 - t0, db_ms: Date.now() - t1 };
+  require('./system').ocrTiming(out.timing);
+  console.log(`Распознавание фото №${out.photo_id || '—'}: сканер ${out.timing.ocr_ms} мс, сверка с базой ${out.timing.db_ms} мс`);
   if (!out.ok) require('./errors').log({ source: 'scanner', level: out.error === 'NOTHING_FOUND' ? 'warn' : 'error',
     title: out.error === 'NOTHING_FOUND' ? 'Фото не распознано: не найдено ни штрих-кода, ни кода EXPO' : `Сканер: ${out.message}`,
     details: `${out.error}${out.detail ? ': ' + out.detail : ''}\nФото №${out.photo_id || '—'} (${req.body?.source === 'bot' ? 'бот' : 'сайт'}${req.body?.purpose === 'issue' ? ', выдача' : ''}), сотрудник ${req.user.name}`,
@@ -701,7 +707,7 @@ const normPhone = (s) => { let d = String(s ?? '').replace(/\D/g, ''); if (d.len
 async function clientsByPhone(phone) {
   const d = normPhone(phone);
   if (d.length !== 11) return [];
-  return (await pool.query(`SELECT code,first_name,phone FROM clients WHERE active AND right(regexp_replace(phone,'\\D','','g'),10)=$1 ORDER BY code LIMIT 5`, [d.slice(-10)])).rows;
+  return (await pool.query(`SELECT code,first_name,phone FROM clients WHERE active AND right(regexp_replace(phone, '\\D', '', 'g'), 10)=$1 ORDER BY code LIMIT 5`, [d.slice(-10)])).rows;
 }
 const nm = (c) => c.first_name || 'без имени';
 // есть ли трек уже в базе — чтобы сразу предупредить о повторной приёмке, ещё до нажатия «Принять».
@@ -710,9 +716,10 @@ const ST_RU = { on_stock: 'на складе', issued: 'выдан' };
 async function trackCheck(row) {
   const t = normTrack(row.track);
   if (!t) return {};
-  const { rows } = await pool.query(`SELECT p.track,p.status,p.received_at,c.code FROM parcels p LEFT JOIN clients c ON c.id=p.client_id
-     WHERE p.track=$1 OR ($1 ~ '^[0-9]{10,}$' AND p.track ~ ('^[A-Z]{1,3}' || $1 || '$'))
-     ORDER BY (p.track=$1) DESC, p.id LIMIT 1`, [t]);
+  const q = `SELECT p.track,p.status,p.received_at,c.code FROM parcels p LEFT JOIN clients c ON c.id=p.client_id WHERE `;
+  let { rows } = await pool.query(q + 'p.track=$1', [t]);
+  // по индексу parcels_track_digits_idx: трек, который отличается только буквами в начале
+  if (!rows.length && /^[0-9]{10,}$/.test(t)) rows = (await pool.query(q + `regexp_replace(p.track, '^[A-Z]{1,3}', '')=$1 AND p.track<>$1 ORDER BY p.id LIMIT 1`, [t])).rows;
   const p = rows[0];
   if (!p) return {};
   const fixed = p.track !== t ? { track: p.track, track_read: t } : {};

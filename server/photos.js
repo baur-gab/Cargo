@@ -31,7 +31,7 @@ async function save(file, userId, source = 'site') {
 
 // запомнить, что распознал сканер (ошибка не мешает приёмке)
 function saveOcr(photoId, out) {
-  const o = { ok: !!out.ok, error: out.error || null, track: out.track || null, client_code: out.client_code ?? null, phone: out.phone || null,
+  const o = { ok: !!out.ok, error: out.error || null, timing: out.timing || null, track: out.track || null, client_code: out.client_code ?? null, phone: out.phone || null,
     rows: (out.rows || []).map((x) => ({ track: x.track, client_code: x.client_code ?? null, phone: x.phone || null })) };
   pool.query('UPDATE photos SET ocr=$2 WHERE id=$1', [photoId, o]).catch((e) => console.error('OCR фото не сохранён:', e.message));
 }

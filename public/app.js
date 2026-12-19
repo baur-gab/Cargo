@@ -29,6 +29,7 @@ const act = (fn) => async (e) => { try { await fn(e); } catch (err) { console.er
 
 // ---------- иконки ----------
 const I = {
+  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4M10 10h4v4h-4z"/>',
   home: '<path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/>', users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.5a3.5 3.5 0 010 7M18 14c2.2.6 3.5 2.6 3.5 5"/>',
   pin: '<path d="M12 21s7-6.2 7-11.5A7 7 0 005 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', up: '<path d="M7 18a4.5 4.5 0 01-.5-9A6 6 0 0118 10a4 4 0 010 8h-2M12 20v-8m-3 3l3-3 3 3"/>',
   box: '<path d="M12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z M3.5 7.5L12 12l8.5-4.5M12 12v9"/>', search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.5-4.5"/>',
@@ -57,6 +58,7 @@ const NAV = [
   ['finance', 'Финансы', 'money', ['owner', 'branch_admin']],
   ['settings', 'Настройки', 'gear', ['owner']],
   ['errors', 'Ошибки', 'bug', ['owner']],
+  ['server', 'Сервер', 'cpu', ['owner']],
 ];
 const route = () => (location.hash.replace(/^#\/?/, '') || '').split('?')[0];
 
@@ -128,7 +130,7 @@ let labelQueued = false;
 const RM = window.matchMedia('(prefers-reduced-motion: reduce)');
 function countUp(root = document) {
   if (RM.matches) return;
-  root.querySelectorAll('.stat .n').forEach((el) => { // только карточки-плитки: счётчики на выдаче и приёмке не анимируем, чтобы не мешать скану
+  root.querySelectorAll('.stat .n:not(.nocu)').forEach((el) => { // только карточки-плитки: счётчики на выдаче и приёмке не анимируем, чтобы не мешать скану
     if (el.dataset.cuRun) return; // уже анимируется
     const tn = [...el.childNodes].find((n) => n.nodeType === 3 && /\d/.test(n.nodeValue));
     if (!tn || el.dataset.cu === tn.nodeValue) return;
@@ -538,6 +540,7 @@ VIEWS.receive = async (el) => {
   const draw = () => { $('#feed').innerHTML = feed.slice(0, 15).map((f) => `<div class="li"><span class="tag ${f.ok ? 'ok' : 'er'}">${f.ok ? 'принято' : 'ошибка'}</span><span class="mono">${esc(f.track)}</span><span style="flex:1">${esc(f.text)}</span><small style="color:var(--mut)">${f.t}</small></div>`).join(''); };
   let shot = null; // последнее распознанное фото: { id, tracks } — привязываем к посылке, если трек с этого фото
   const submit = act(async () => {
+    if ($('#tr').value.trim()) $('#tr').value = trackNorm($('#tr').value); // русская раскладка: НЕ… → YT…
     const track = $('#tr').value.trim(), code = $('#cc').value.trim(); if (!track || !code) return;
     const fromShot = shot && shot.tracks.includes(track.replace(/\s+/g, '').toUpperCase());
     const photo_id = fromShot && shot.id ? shot.id : undefined;
@@ -546,14 +549,15 @@ VIEWS.receive = async (el) => {
     const isNew = !!row && row.phone_check === 'new_client', phone = isNew ? row.phone || undefined : undefined;
     try {
       const r = await api('POST', '/receive', { track, client_code: code, branch_id: brVal() || undefined, photo_id, phone, auto_create: isNew });
-      msg($('#rm'), `Принято: клиент ${r.client_code} (${r.client_name}) · ${r.branch}${r.client_created ? '. Новый клиент создан автоматически по коду с наклейки' : ''}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
+      msg($('#rm'), `Принято: ${r.track} → клиент ${r.client_code} (${r.client_name}) · ${r.branch}${r.client_created ? '. Новый клиент создан автоматически по коду с наклейки' : ''}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
       $('#tr').value = ''; $('#cc').value = ''; msg($('#om'), ''); msg($('#pc'), ''); $('#tr').focus();
     } catch (err) { msg($('#rm'), err.message, err.error === 'DUPLICATE_SCAN' ? 'wr' : 'er'); feed.unshift({ ok: 0, track, text: err.message, t: new Date().toLocaleTimeString('ru-RU') }); sound(false); }
     draw(); waText().catch(() => {}); tgLoad().catch(() => {});
   });
   $('#go').onclick = submit;
   waText().catch(() => {});
-  $('#tr').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#cc').focus(); } };
+  $('#tr').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#tr').value = trackNorm($('#tr').value); $('#cc').focus(); } };
+  $('#tr').onchange = () => { if (/[А-ЯЁа-яё]/.test($('#tr').value)) $('#tr').value = trackNorm($('#tr').value); };
   $('#cc').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
   $('#ph').onchange = act(async () => {
     const fd = new FormData(); fd.append('image', $('#ph').files[0]);
@@ -746,6 +750,54 @@ function periodPicker(btn, state, onChange) {
   return { label };
 }
 
+// трек-код как на сервере: скан в русской раскладке (НЕ… → YT…, ОЕ… → JT…) и похожие кириллические буквы
+const TR_RU = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', TR_EN = 'QWERTYUIOPASDFGHJKLZXCVBNM', TR_HO = { А: 'A', В: 'B', Е: 'E', Ё: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J' };
+function trackNorm(t) {
+  t = String(t || '').normalize('NFKC').toUpperCase();
+  if (/[А-ЯЁІЈ]/.test(t) && /\d/.test(t)) { const mx = /[A-Z]/.test(t); t = [...t].map((ch) => (mx ? TR_HO[ch] : TR_EN[TR_RU.indexOf(ch)]) ?? ch).join(''); }
+  return t.replace(/[^A-Z0-9-]/g, '');
+}
+
+VIEWS.server = async (el) => {
+  head('Сервер', 'Нагрузка на процессор, память и диск. Обновляется каждые 10 секунд');
+  if (S.user.role !== 'owner') { el.innerHTML = '<div class="card"><div class="empty">Доступно главному администратору</div></div>'; return; }
+  const gb = (b) => (b / 1073741824).toFixed(1).replace('.', ',') + ' ГБ';
+  const up = (s) => { const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d} дн. ${h} ч` : h ? `${h} ч ${m} мин` : `${m} мин`; };
+  const col = (p) => (p >= 85 ? 'var(--er)' : p >= 60 ? '#f0a020' : 'var(--ok)');
+  let first = true; // цифры «набегают» только при открытии, а не при каждом обновлении
+  const tile = (t, v, d, p) => `<div class="stat"><div class="t">${t}</div><div class="n${first ? '' : ' nocu'}" style="color:${p == null ? 'inherit' : col(p)}">${v}</div><div class="d">${d}</div>${p == null ? '' : `<div style="height:6px;border-radius:3px;background:var(--line,#e5e7eb);margin-top:8px"><div style="height:6px;border-radius:3px;width:${Math.min(100, p)}%;background:${col(p)}"></div></div>`}</div>`;
+  const chart = (h) => {
+    if (h.length < 2) return '<div class="empty">График появится через несколько минут: точка записывается раз в минуту</div>';
+    const W = 800, H = 180, x = (i) => (i / (h.length - 1)) * W, y = (v) => H - (Math.min(100, v) / 100) * H;
+    const line = (k) => h.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[k]).toFixed(1)}`).join('');
+    const t = (i) => new Date(h[i].at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    return `<svg viewBox="0 0 ${W} ${H + 20}" style="width:100%;height:auto" preserveAspectRatio="none">
+      ${[25, 50, 75].map((g) => `<line x1="0" x2="${W}" y1="${y(g)}" y2="${y(g)}" stroke="currentColor" stroke-opacity=".12"/><text x="4" y="${y(g) - 3}" font-size="11" fill="currentColor" fill-opacity=".5">${g}%</text>`).join('')}
+      <path d="${line('mem')}" fill="none" stroke="#7a5af8" stroke-width="2"/><path d="${line('cpu')}" fill="none" stroke="#2f6bff" stroke-width="2"/>
+      <text x="0" y="${H + 16}" font-size="11" fill="currentColor" fill-opacity=".6">${t(0)}</text><text x="${W}" y="${H + 16}" font-size="11" text-anchor="end" fill="currentColor" fill-opacity=".6">${t(h.length - 1)}</text></svg>`;
+  };
+  el.innerHTML = '<div id="sv"><div class="card"><div class="empty">Загрузка…</div></div></div>';
+  const load = async () => {
+    const d = await api('GET', '/system');
+    if (route() !== 'server' || !$('#sv')) return false;
+    const o = d.ocr;
+    $('#sv').innerHTML = `<div class="cards">
+        ${tile('Процессор', `${String(d.cpu).replace('.', ',')}%`, `ядер: ${d.cores} · загрузка ${d.load.map((v) => String(v).replace('.', ',')).join(' / ')}`, d.cpu)}
+        ${tile('Память', `${String(d.mem.pct).replace('.', ',')}%`, `${gb(d.mem.used)} из ${gb(d.mem.total)}${d.mem.swap_total ? ` · подкачка ${gb(d.mem.swap_used)}` : ''}`, d.mem.pct)}
+        ${d.disk ? tile('Диск', `${String(d.disk.pct).replace('.', ',')}%`, `${gb(d.disk.used)} из ${gb(d.disk.total)}`, d.disk.pct) : ''}
+        ${tile('Распознавание фото', o.count ? `${(o.avg_ocr_ms / 1000).toFixed(1).replace('.', ',')} с` : '—', o.count ? `в среднем за ${o.count} фото · сверка с базой ${o.avg_db_ms} мс` : 'ещё не было фото с последнего запуска', null)}
+      </div>
+      <div class="card"><div class="row" style="justify-content:space-between"><h3>Нагрузка за сутки</h3><span><span style="color:#2f6bff">●</span> Процессор <span style="color:#7a5af8">●</span> Память</span></div>${chart(d.history)}
+        <div class="hint" style="margin-top:8px">${esc(d.cpu_model)} · сервер работает ${up(d.uptime_s)}, сайт перезапускался ${up(d.app_uptime_s)} назад (при каждом обновлении). История хранится с последнего перезапуска.</div></div>
+      ${o.last.length ? `<div class="card"><h3>Последние распознавания</h3><div class="list">${o.last.map((x) => `<div class="li"><small style="color:var(--mut)">${dt(x.at)}</small><span style="flex:1">сканер ${(x.ocr_ms / 1000).toFixed(1).replace('.', ',')} с · база ${x.db_ms} мс</span></div>`).join('')}</div></div>` : ''}`;
+    first = false;
+    return true;
+  };
+  await load();
+  const tick = async () => { try { if (await load() !== false) setTimeout(tick, 10e3); } catch { if (route() === 'server') setTimeout(tick, 30e3); } };
+  setTimeout(tick, 10e3);
+};
+
 VIEWS.parcels = async (el) => {
   head('Все трек-коды', 'Поиск по трек-коду или личному коду клиента');
   el.innerHTML = `<div class="card"><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Трек-код или код клиента" style="flex:1;min-width:220px"><select id="st"><option value="">Все статусы</option><option value="in_transit">В пути</option><option value="on_stock">На складе</option><option value="issued">Выдано</option></select><button class="btn sec" id="px">⬇ Excel</button></div>
@@ -901,13 +953,7 @@ VIEWS.issue = async (el) => {
     const C = beep.ctx || (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
     (ok ? [[880, 0]] : [[220, 0], [220, 0.16]]).forEach(([f, t]) => { const o = C.createOscillator(), g = C.createGain(); o.frequency.value = f; o.type = ok ? 'sine' : 'square'; g.gain.value = 0.08; o.connect(g); g.connect(C.destination); o.start(C.currentTime + t); o.stop(C.currentTime + t + 0.12); });
   } catch {} };
-  // как на сервере: скан в русской раскладке (ОЕ… → JT…) и похожие кириллические буквы
-  const RU = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', EN = 'QWERTYUIOPASDFGHJKLZXCVBNM', HO = { А: 'A', В: 'B', Е: 'E', Ё: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J' };
-  const norm = (t) => {
-    t = String(t || '').normalize('NFKC').toUpperCase();
-    if (/[А-ЯЁІЈ]/.test(t) && /\d/.test(t)) { const mx = /[A-Z]/.test(t); t = [...t].map((ch) => (mx ? HO[ch] : EN[RU.indexOf(ch)]) ?? ch).join(''); }
-    return t.replace(/[^A-Z0-9-]/g, '');
-  };
+  const norm = trackNorm;
   // сканы идут очередью: сканер «печатает» быстро, ни один код не теряется
   const queue = []; let busy = false;
   const pump = async () => {
