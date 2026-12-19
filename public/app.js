@@ -797,6 +797,8 @@ VIEWS.issue = async (el) => {
     if (!st) return;
     const left = st.parcels.filter((p) => !st.done.has(p.track));
     const ok = left.length === 0 && st.parcels.length > 0;
+    const admin = ['owner', 'branch_admin'].includes(S.user.role);
+    const unw = st.parcels.filter((p) => st.done.has(p.track) && !p.weighing_id).length;
     if (!$('#sc') || $('#body').dataset.cid !== String(st.client.id)) {
       $('#body').dataset.cid = st.client.id;
       $('#body').innerHTML = `<div class="card"><h3>Клиент ${st.client.code} · ${esc(st.client.first_name)}</h3><div id="ikpi"></div>
@@ -808,22 +810,32 @@ VIEWS.issue = async (el) => {
     $('#ikpi').innerHTML = `<div class="kpis"><div class="kpi"><div class="l">Всего к выдаче</div><div class="big">${st.parcels.length}</div></div><div class="kpi"><div class="l">Отсканировано</div><div class="big" style="color:var(--ok)">${st.done.size}</div></div><div class="kpi"><div class="l">Осталось найти</div><div class="big" style="color:${left.length ? 'var(--er)' : 'var(--ok)'}">${left.length}</div></div>${debtBox(st)}</div>
       <div class="bar" style="margin:14px 0" role="progressbar" aria-valuenow="${st.done.size}" aria-valuemax="${st.parcels.length}"><i style="width:${st.parcels.length ? (st.done.size / st.parcels.length) * 100 : 0}%"></i></div>`;
     $('#idyn').innerHTML = `<div class="list">${st.parcels.map((p) => `<div class="li ${st.done.has(p.track) ? 'done' : 'miss'}${st.last === p.track ? ' just' : ''}"><span class="mono" style="flex:1">${esc(p.track)}</span>${st.done.has(p.track) ? '<span class="tag ok">проверен</span>' : '<span class="tag wr">не найден</span>'}</div>`).join('') || '<div class="empty">На складе нет товаров этого клиента</div>'}</div>
-      <div class="form" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))"><label class="f">Оплата при выдаче, ₸<input id="pa" inputmode="decimal" value="${esc(st.pay.amount)}" placeholder="0 — без оплаты"></label>
+      <div class="form" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
+        <label class="f">Вес выдаваемых товаров, кг<input id="iw" inputmode="decimal" value="${esc(st.weight || '')}" placeholder="${unw ? `не взвешено: ${unw} шт.` : 'всё уже взвешено'}" ${unw ? '' : 'disabled'}></label>
+        <label class="f">Оплата при выдаче, ₸<input id="pa" inputmode="decimal" value="${esc(st.pay.amount)}" placeholder="0 — без оплаты"></label>
         <label class="f">Способ<select id="pm">${Object.entries(st.methods).map(([k, v]) => `<option value="${k}" ${st.pay.method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
-      <div class="row" style="margin-top:14px"><button class="btn" id="fin" ${ok ? '' : 'disabled'}>✅ Выдать${st.done.size ? ` (${st.done.size})` : ''}</button>${!ok && st.done.size ? (['owner', 'branch_admin'].includes(S.user.role) ? `<button class="btn sec" id="part">Выдать только отсканированные (${st.done.size} из ${st.parcels.length})</button>` : '<button class="btn sec" id="ovr">Завершить с разрешением администратора</button>') : ''}</div><div id="fm" style="margin-top:10px"></div>`;
-    $('#pa').oninput = () => { st.pay.amount = $('#pa').value; };
+      <div id="iwc" class="hint" style="margin:6px 0 0"></div>
+      <div class="row" style="margin-top:14px"><button class="btn" id="fin" ${ok || (admin && st.done.size) ? '' : 'disabled'}>✅ Выдать${st.done.size ? ` ${st.done.size}${ok ? '' : ` из ${st.parcels.length}`}` : ''}</button>${!ok && st.done.size && !admin ? '<button class="btn sec" id="ovr">Завершить с разрешением администратора</button>' : ''}</div>
+      ${!ok && st.done.size && admin ? `<p class="hint" style="margin:6px 0 0">Отсканировано не всё: выдадутся только отмеченные, остальные ${st.parcels.length - st.done.size} останутся на складе.</p>` : ''}<div id="fm" style="margin-top:10px"></div>`;
+    // вес: стоимость по тарифу добавляется к сумме оплаты (если сумму не меняли вручную)
+    const wcost = () => { const w = Number(String(st.weight || '').replace(',', '.')); return st.tariff && w > 0 ? Math.round(w * st.tariff) : 0; };
+    const showCost = () => { const c = wcost(); $('#iwc').innerHTML = c ? `За вес: <b>${tg(c)}</b> (тариф ${tg(st.tariff)} за кг). Итого к оплате: <b>${tg(Math.max(0, st.debt) + c)}</b>` : (st.weight && !st.tariff ? 'Тариф за кг не задан: вес сохранится без суммы' : ''); };
+    showCost();
+    $('#iw').oninput = () => { st.weight = $('#iw').value; if (!st.pay.edited) { const total = Math.max(0, st.debt) + wcost(); st.pay.amount = total > 0 ? String(total) : ''; $('#pa').value = st.pay.amount; } showCost(); };
+    $('#pa').oninput = () => { st.pay.amount = $('#pa').value; st.pay.edited = true; };
     $('#pm').onchange = () => { st.pay.method = $('#pm').value; };
     const finish = async (override) => {
       if (takeScan()) { while (busy || queue.length) await new Promise((r) => setTimeout(r, 50)); if (!st) return; }
       const paid = Number(String(st.pay.amount || '').replace(',', '.').replace(/\s/g, '')) || 0;
-      if (st.debt > 0 && paid < st.debt && !confirm(`Клиент должен ${tg(st.debt)}, а оплата ${tg(paid)}. Остаток ${tg(st.debt - paid)} останется долгом. Выдать?`)) return;
+      if (!override && st.done.size < st.parcels.length && !confirm(`Выдать ${st.done.size} из ${st.parcels.length}? Остальные ${st.parcels.length - st.done.size} останутся на складе.`)) return;
+      const due = Math.max(0, st.debt) + (Number(String(st.weight || '').replace(',', '.')) > 0 && st.tariff ? Math.round(Number(String(st.weight).replace(',', '.')) * st.tariff) : 0);
+      if (due > 0 && paid < due && !confirm(`К оплате ${tg(due)}, а оплата ${tg(paid)}. Остаток ${tg(due - paid)} останется долгом. Выдать?`)) return;
       try {
-        const r = await api('POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], override, payment: paid > 0 ? { amount: paid, method: st.pay.method } : undefined });
-        $('#body').innerHTML = `<div class="msg ok">Выдача завершена: выдано ${r.issued}${r.left ? `, оставлено ${r.left}` : ''}. Статус «Выдано» сохранён.${paid > 0 ? ` Оплата ${tg(paid)} записана.` : ''} ${r.debt > 0 ? `<br><b>Долг клиента: ${tg(r.debt)}</b>` : 'Долга нет.'}</div>`; st = null; delete $('#body').dataset.cid; $('#q').value = ''; $('#q').focus();
+        const r = await api('POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], override, weight: st.weight || undefined, payment: paid > 0 ? { amount: paid, method: st.pay.method } : undefined });
+        $('#body').innerHTML = `<div class="msg ok">Выдача завершена: выдано ${r.issued}${r.left ? `, оставлено ${r.left}` : ''}. Статус «Выдано» сохранён.${r.weighed ? ` Вес ${kg(r.weighed.weight_kg)} записан${r.weighed.amount ? ` (${tg(r.weighed.amount)})` : ''}.` : ''}${paid > 0 ? ` Оплата ${tg(paid)} записана.` : ''} ${r.debt > 0 ? `<br><b>Долг клиента: ${tg(r.debt)}</b>` : 'Долга нет.'}</div>`; st = null; delete $('#body').dataset.cid; $('#q').value = ''; $('#q').focus();
       } catch (err) { msg($('#fm'), err.message + (err.missing ? ': ' + err.missing.join(', ') : '')); }
     };
     $('#fin').onclick = act(() => finish());
-    if ($('#part')) $('#part').onclick = act(() => (confirm(`Выдать ${st.done.size} из ${st.parcels.length}? Остальные ${st.parcels.length - st.done.size} останутся на складе.`) ? finish() : null));
     if ($('#ovr')) $('#ovr').onclick = () => {
       $('#fm').innerHTML = `<form class="form" id="of"><label class="f">Логин администратора<input id="ol" required></label><label class="f">Пароль<input id="op" type="password" required></label><button class="btn dng">Подтвердить</button></form>`;
       $('#of').onsubmit = act((e) => { e.preventDefault(); return finish({ login: $('#ol').value, password: $('#op').value }); });
