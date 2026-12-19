@@ -900,6 +900,22 @@ r.post('/parcels/:track/reassign', roles(OWNER, BA), wrap(async (req, res) => {
   res.json(out);
 }));
 
+// удалить ненужный или ошибочный трек («Все трек-коды»). Главный администратор и администратор филиала.
+// Взвешенные и выданные товары не удаляем: на них уже начислены деньги или они у клиента.
+r.delete('/parcels/:track', roles(OWNER, BA), wrap(async (req, res) => {
+  const t = normTrack(req.params.track);
+  const out = await tx(async (c) => {
+    const p = (await c.query('SELECT p.*, c.code FROM parcels p LEFT JOIN clients c ON c.id=p.client_id WHERE p.track=$1 FOR UPDATE OF p', [t])).rows[0];
+    if (!p) throw new HttpError(404, 'TRACK_NOT_FOUND', 'Трек-код не найден');
+    if (p.status === 'issued') throw new HttpError(409, 'ISSUED', 'Товар уже выдан клиенту, удалить нельзя');
+    if (p.weighing_id) throw new HttpError(409, 'WEIGHED', 'Товар уже взвешен. Сначала исправьте взвешивание');
+    await c.query('DELETE FROM parcels WHERE id=$1', [p.id]);
+    await audit(c, req.user.id, 'parcel.delete', 'parcel', p.track, { status: p.status, client_code: p.code ?? null, reason: String(req.body?.reason || '').slice(0, 300) });
+    return { deleted: true, track: p.track };
+  });
+  res.json(out);
+}));
+
 r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
   const clientId = Number(req.body.client_id);
   const tracks = [...new Set((req.body.tracks || []).map(normTrack))];
@@ -959,7 +975,7 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
 const AUDIT_WORDS = {
   'приём': ['parcel.receive'], 'прием': ['parcel.receive'], 'выдач': ['parcel.issue', 'issue.complete'], 'взвеш': ['parcel.weigh', 'weighing.correct'], 'вес': ['parcel.weigh', 'weighing.correct'],
   'оплат': ['finance.payment', 'finance.payment_cancel'], 'тариф': ['finance.tariff'], 'клиент': ['client.create', 'client.update', 'client.delete', 'client.import'],
-  'удал': ['client.delete', 'import.delete_parcels', 'photo.delete', 'finance.payment_cancel'], 'сотрудник': ['user.create', 'user.update', 'telegram.login'],
+  'удал': ['client.delete', 'parcel.delete', 'import.delete_parcels', 'photo.delete', 'finance.payment_cancel'], 'сотрудник': ['user.create', 'user.update', 'telegram.login'],
   'импорт': ['import.create', 'import.manual', 'import.delete_parcels', 'client.import'], 'telegram': ['settings.client_bot', 'settings.client_bot_off', 'client.telegram_link', 'client.telegram_link_self', 'client.telegram_unlink_self', 'client.telegram_linked', 'telegram.login', 'telegram.mailing'],
   'рассыл': ['telegram.mailing'], 'копи': ['backup.create'], 'настрой': ['settings.update', 'settings.client_bot', 'settings.client_bot_off'], 'фото': ['photo.delete'], 'исправ': ['parcel.correct', 'weighing.correct', 'parcel.reassign'], 'перен': ['parcel.reassign'],
 };
