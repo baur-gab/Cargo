@@ -49,6 +49,7 @@ async function kpis(from, to, b) {
     (SELECT count(*)::int FROM parcels WHERE ${IN('issued_at')} AND ${BR()}) issued,
     (SELECT count(DISTINCT client_id)::int FROM parcels WHERE ${IN('received_at')} AND ${BR()}) active_clients,
     (SELECT count(*)::int FROM clients WHERE ${IN('created_at')} AND ${BR()}) new_clients,
+    (SELECT count(*)::int FROM clients WHERE active AND ${BR()}) total_clients,
     (SELECT COALESCE(sum(weight_kg),0)::float FROM weighings WHERE ${IN('created_at')} AND ${BR()}) kg,
     (SELECT avg(${DAYS('received_at', 'issued_at')})::float FROM parcels WHERE ${IN('issued_at')} AND received_at IS NOT NULL AND ${BR()}) avg_pickup`,
   [from, to, b]);
@@ -151,7 +152,7 @@ r.get('/export.xlsx', wrap(async (req, res) => {
   sheet('Сводка', [['Показатель', 'k', 42], ['Значение', 'v', 18]], [
     { k: 'Период', v: `${d.period.from} — ${d.period.to}` }, { k: 'Филиал', v: d.branch || 'Все филиалы' },
     { k: 'Принято товаров', v: k.received }, { k: 'Выдано товаров', v: k.issued },
-    { k: 'Взвешено, кг', v: r1(k.kg) }, { k: 'Клиентов с приёмкой', v: k.active_clients }, { k: 'Новых клиентов', v: k.new_clients },
+    { k: 'Взвешено при выдаче, кг', v: r1(k.kg) }, { k: 'Клиентов в базе', v: k.total_clients }, { k: 'Клиентов с приёмкой', v: k.active_clients }, { k: 'Новых клиентов', v: k.new_clients },
     { k: 'Среднее время до выдачи, дней', v: r1(k.avg_pickup) },
     { k: 'На складе сейчас', v: d.now.on_stock }, { k: `Из них лежат дольше ${d.stale} дн.`, v: d.now.stale },
     { k: 'В пути сейчас', v: d.now.in_transit }, { k: 'В пути дольше 30 дней (не приняты)', v: d.now.lost },
