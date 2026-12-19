@@ -147,7 +147,7 @@ function offer(chat, track, code, photo = null, phone = null) {
   for (const [k, v] of pending) if (Date.now() - v.t > 6 * 3600e3) pending.delete(k);
   return id;
 }
-const PHONE_ICON = { new_client: '🆕', match: '🟢', close: '🟡', no_phone: '🟡', mismatch: '🔴', no_client: '🔴', no_code: '⚪' };
+const PHONE_ICON = { new_client: '🆕', match: '🟢', close: '🟡', no_phone: '🟡', by_phone: '🟡', phone_many: '🟡', mismatch: '🔴', no_client: '🔴', unknown: '🔴', no_code: '⚪' };
 
 async function handlePhoto(msg, link, fileId) {
   const chat = msg.chat.id;
@@ -167,22 +167,91 @@ async function handlePhoto(msg, link, fileId) {
       text: `⚠️ ${esc(r.message)}\n\nМожно ввести вручную: <code>трек-код код-клиента</code>` });
   }
   const rows = r.rows.slice(0, 6), buttons = [];
+  const many = rows.length > 1;
   const parts = rows.map((x, i) => {
-    const n = rows.length > 1 ? `<b>${i + 1}.</b> ` : '';
+    const n = many ? `<b>${i + 1}.</b> ` : '', nn = many ? ` №${i + 1}` : '';
+    const fromPhone = x.code_from === 'phone';
     const lines = [
       `${n}Трек-код: <code>${esc(x.track || 'не найден')}</code>`,
-      `Код клиента: <b>${x.client_code ? `EXPO${esc(x.client_code)}` : 'не найден'}</b>${x.expo && x.client_code ? ` <i>(на фото: ${esc(x.expo)})</i>` : ''}`,
+      `Код клиента: <b>${x.client_code ? `EXPO${esc(x.client_code)}` : 'не найден'}</b>${fromPhone ? ' <i>(найден по телефону)</i>' : x.expo && x.client_code ? ` <i>(на фото: ${esc(x.expo)})</i>` : ''}`,
       `${PHONE_ICON[x.phone_check] || '⚪'} ${esc(x.phone_text || 'Телефон не проверен')}`,
     ];
     if (x.status !== 'ok') lines.push('⚠️ Распознано неуверенно, сверьте с наклейкой');
-    if (x.track && x.client_code) {
-      buttons.push([{ text: `✅ Принять${rows.length > 1 ? ` №${i + 1}` : ''}: ${x.track} → EXPO${x.client_code}`, callback_data: `r:${offer(chat, x.track, x.client_code, r.photo_id, x.phone_check === 'new_client' ? x.phone : null)}` }]);
-    } else lines.push('Не хватает данных: введите вручную <code>трек-код код-клиента</code>');
+    if (!x.track) { lines.push('Трек-код не найден: введите вручную <code>трек-код код-клиента</code>'); return lines.join('\n'); }
+    const phoneNew = x.phone_check === 'new_client' ? x.phone : null;
+    if (x.client_code && x.phone_check !== 'no_client') {
+      buttons.push([{ text: `✅ Принять${nn}: ${x.track} → EXPO${x.client_code}`, callback_data: `r:${offer(chat, x.track, x.client_code, r.photo_id, phoneNew)}` }]);
+    }
+    // другие клиенты с этим телефоном — можно принять на них одним нажатием
+    for (const c of x.candidates || []) {
+      if (String(c.code) === String(x.client_code)) continue;
+      buttons.push([{ text: `👤 Принять${nn} → EXPO${c.code} (${c.name})`.slice(0, 60), callback_data: `r:${offer(chat, x.track, String(c.code), r.photo_id)}` }]);
+    }
+    // код с фото есть, но в базе нет, а телефон принадлежит другому клиенту — можно всё же завести нового
+    if (fromPhone && x.code_read) {
+      buttons.push([{ text: `🆕 Новый клиент EXPO${x.code_read}${nn}`, callback_data: `r:${offer(chat, x.track, x.code_read, r.photo_id, x.phone)}` }]);
+    }
+    // клиент не найден уверенно — даём ввести код или телефон вручную
+    if (!['match', 'close', 'no_phone', 'by_phone'].includes(x.phone_check)) {
+      const ctx = offer(chat, x.track, ['no_client', 'new_client'].includes(x.phone_check) ? x.client_code : x.code_read || null, r.photo_id, x.phone || null);
+      buttons.push([{ text: `⌨️ Ввести код клиента${nn}`, callback_data: `k:${ctx}` }, { text: `📞 Ввести телефон${nn}`, callback_data: `p:${ctx}` }]);
+      if (!x.client_code) lines.push('Клиент не найден: введите код клиента или номер телефона кнопками ниже.');
+    }
     return lines.join('\n');
   });
-  const head = rows.length > 1 ? `На фото несколько накладных (${r.rows.length}):\n\n` : '';
+  const head = many ? `На фото несколько накладных (${r.rows.length}):\n\n` : '';
   await tg('editMessageText', { chat_id: chat, message_id: wait.message_id, parse_mode: 'HTML',
-    text: head + parts.join('\n\n') + (buttons.length ? '\n\nПроверьте и нажмите «Принять».' : ''), ...kb(buttons) });
+    text: head + parts.join('\n\n') + (buttons.length ? '\n\nПроверьте и нажмите кнопку.' : ''), ...kb(buttons) });
+}
+
+// ручной ввод кода клиента или телефона для трека с фото, когда клиент не распознан
+const asking = new Map(); // chat -> { id, kind: 'code'|'phone' }
+async function askInput(q, chat, kind, id) {
+  const p = pending.get(id);
+  if (!p || p.chat !== chat) return send(chat, 'Кнопка устарела, пришлите фото ещё раз');
+  asking.set(chat, { id, kind });
+  return send(chat, kind === 'code'
+    ? `Трек <code>${esc(p.track)}</code>.\nНапишите <b>код клиента</b>, например <code>208</code> или <code>EXPO208</code>:`
+    : `Трек <code>${esc(p.track)}</code>.\nНапишите <b>номер телефона</b> клиента, например <code>87011234567</code>:`,
+  { reply_markup: { force_reply: true, input_field_placeholder: kind === 'code' ? 'EXPO208' : '87011234567' } });
+}
+async function handleInput(msg, link, a, text) {
+  const chat = msg.chat.id, p = pending.get(a.id);
+  asking.delete(chat);
+  if (!p) return send(chat, 'Данные устарели, пришлите фото ещё раз');
+  const again = (kind) => [{ text: kind === 'code' ? '⌨️ Ввести код клиента' : '📞 Ввести телефон', callback_data: `${kind === 'code' ? 'k' : 'p'}:${a.id}` }];
+  const accept = (code, c, phone = null) => [{ text: `✅ Принять: ${p.track} → EXPO${code}${c ? ` (${c})` : ''}`.slice(0, 60), callback_data: `r:${offer(chat, p.track, String(code), p.photo, phone)}` }];
+  if (a.kind === 'code') {
+    const m = text.trim().toUpperCase().match(/^(?:EXP[OО0]?\s*)?(\d{1,4})$/);
+    if (!m || !Number(m[1])) { asking.set(chat, a); return send(chat, 'Напишите код цифрами, например <code>208</code>'); }
+    const code = String(Number(m[1]));
+    try {
+      const c = await site(link, 'GET', `/clients/by-code/${code}`);
+      return send(chat, `Трек-код: <code>${esc(p.track)}</code>\nКлиент: <b>EXPO${code}</b> — ${esc(c.first_name || 'без имени')}, тел. ${esc(c.phone)}`, kb([accept(code, c.first_name)]));
+    } catch (e) {
+      if (e.error !== 'CLIENT_NOT_FOUND') return send(chat, `🔴 ${esc(e.message)}`);
+    }
+    p.code = code;
+    if (normPhone(p.phone).length === 11) {
+      return send(chat, `Клиента EXPO${code} нет в базе. Создать его с телефоном ${esc(normPhone(p.phone))} и принять товар?`,
+        kb([[{ text: `🆕 Создать EXPO${code} и принять`, callback_data: `r:${offer(chat, p.track, code, p.photo, normPhone(p.phone))}` }], again('phone'), again('code')]));
+    }
+    return send(chat, `Клиента EXPO${code} нет в базе. Введите его номер телефона: если телефона тоже нет в базе, клиент будет создан.`, kb([again('phone'), again('code')]));
+  }
+  const ph = normPhone(text);
+  if (ph.length !== 11) { asking.set(chat, a); return send(chat, 'Напишите телефон полностью, например <code>87011234567</code>'); }
+  let r;
+  try { r = await site(link, 'GET', `/clients/by-phone/${ph}`); } catch (e) { return send(chat, `🔴 ${esc(e.message)}`); }
+  p.phone = ph;
+  if (r.clients.length) {
+    return send(chat, `Трек-код: <code>${esc(p.track)}</code>\nТелефон ${esc(ph)}: ${r.clients.map((c) => `EXPO${c.code} — ${esc(c.name)}`).join(', ')}`,
+      kb(r.clients.map((c) => accept(c.code, c.name))));
+  }
+  if (p.code) {
+    return send(chat, `Телефона ${esc(ph)} нет в базе. Создать клиента EXPO${esc(p.code)} с этим телефоном и принять товар?`,
+      kb([[{ text: `🆕 Создать EXPO${p.code} и принять`, callback_data: `r:${offer(chat, p.track, p.code, p.photo, ph)}` }], again('code')]));
+  }
+  return send(chat, `Телефона ${esc(ph)} нет в базе. Введите код клиента: если его тоже нет в базе, клиент будет создан с этим телефоном.`, kb([again('code'), again('phone')]));
 }
 
 async function handleManual(msg, link, track, codeRaw) {
@@ -612,6 +681,11 @@ async function handleCallback(q) {
     return issueFinish(q, link, data.slice(2));
   }
 
+  if (data.startsWith('k:') || data.startsWith('p:')) {
+    await answer('');
+    return askInput(q, chat, data[0] === 'k' ? 'code' : 'phone', data.slice(2));
+  }
+
   if (data.startsWith('r:')) {
     const p = pending.get(data.slice(2));
     if (!p || p.chat !== chat) return answer('Кнопка устарела, пришлите фото ещё раз');
@@ -661,6 +735,9 @@ async function handleMessage(msg) {
   if (text === '/branch') return link.role === 'owner' ? askBranch(chat) : send(chat, `Ваш филиал: ${esc(link.branch || '—')}. Он задаётся на сайте.`);
   if (!link.branch_id) return askBranch(chat);
 
+  const ask = asking.get(chat);
+  if (ask && text && !text.startsWith('/') && !['📤 Выдача', '📥 Приёмка'].includes(text) && mode.get(chat) !== 'issue') return handleInput(msg, link, ask, text);
+  asking.delete(chat);
   if (text === '📤 Выдача' || text === '/issue') {
     mode.set(chat, 'issue'); issues.delete(chat);
     return send(chat, '📤 <b>Режим выдачи.</b>\nПришлите код клиента (EXPO208), его телефон или фото наклейки любого его товара. Затем сканируйте все его товары: фото наклейки или трек-код текстом.', STAFF_KB);
