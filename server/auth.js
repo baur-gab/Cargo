@@ -24,4 +24,4 @@ class HttpError extends Error {
   constructor(status, code, message, extra = {}) { super(message); this.status = status; this.code = code; this.extra = extra; }
 }
 
-module.exports = { sign, staff: authenticate('staff'), client: authenticate('client'), roles, HttpError };
+module.exports = { SECRET, sign, staff: authenticate('staff'), client: authenticate('client'), roles, HttpError };

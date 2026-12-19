@@ -661,7 +661,7 @@ VIEWS.photos = async (el) => {
   if (S.user.role !== 'owner') { el.innerHTML = '<div class="card"><div class="empty">Галерея доступна главному администратору</div></div>'; return; }
   const P = { q: '', offset: 0, sel: new Set() };
   el.innerHTML = `<div class="card"><div class="row" style="gap:10px;flex-wrap:wrap"><input id="gq" placeholder="Трек-код или код клиента" style="flex:1;min-width:200px">
-    <button class="btn sec" id="gsa">Выбрать все на странице</button><button class="btn dng" id="gds" disabled>Удалить выбранные</button><button class="btn dng" id="gda">Удалить все фото</button></div>
+    <button class="btn sec" id="gzip" title="Все фото и таблица manifest (трек, код клиента, телефон, что распознал сканер)">⬇️ Скачать все (zip)</button><button class="btn sec" id="gsa">Выбрать все на странице</button><button class="btn dng" id="gds" disabled>Удалить выбранные</button><button class="btn dng" id="gda">Удалить все фото</button></div>
     <div id="gi" class="hint" style="margin:10px 0 0"></div><div id="gm"></div></div><div id="gg" class="gal"></div><div class="row" id="gp" style="justify-content:center;margin-top:12px"></div>`;
   const ST2 = { in_transit: 'в пути', on_stock: 'на складе', issued: 'выдано' };
   const upd = () => { $('#gds').disabled = !P.sel.size; $('#gds').textContent = P.sel.size ? `Удалить выбранные (${P.sel.size})` : 'Удалить выбранные'; };
@@ -685,6 +685,9 @@ VIEWS.photos = async (el) => {
     upd();
   };
   let t; $('#gq').oninput = () => { clearTimeout(t); t = setTimeout(() => { P.q = $('#gq').value.trim(); P.offset = 0; load(); }, 250); };
+  $('#gzip').onclick = act(async () => {
+    try { const r = await api('POST', '/photos/export-link'); location.href = r.url; msg($('#gm'), 'Архив скачивается. Чем больше фото, тем дольше: не закрывайте страницу до конца загрузки', 'ok'); } catch (e) { msg($('#gm'), e.message); }
+  });
   $('#gds').onclick = act(async () => {
     if (!confirm(`Удалить выбранные фото (${P.sel.size})? Восстановить их будет нельзя.`)) return;
     try { const r = await api('DELETE', '/photos', { ids: [...P.sel] }); P.sel.clear(); msg($('#gm'), `Удалено фото: ${r.deleted}`, 'ok'); load(); } catch (e) { msg($('#gm'), e.message); }
@@ -1068,6 +1071,7 @@ function auditText(a) {
     case 'settings.client_bot': return { t: 'Подключён бот для клиентов', o: d.bot ? '@' + d.bot : '', d: '' };
     case 'settings.client_bot_off': return { t: 'Отключён бот для клиентов', o: '', d: '' };
     case 'backup.create': return { t: d.reason === 'auto' ? 'Автоматическая резервная копия базы' : 'Резервная копия базы', o: `файл ${a.entity_id}`, d: '' };
+    case 'photo.export': return { t: 'Скачан архив фото накладных', o: 'фото', d: `фото: ${n(d.photos)}` };
     case 'photo.delete': return { t: d.all ? 'Удалены все фото накладных' : 'Удалены фото накладных', o: 'фото', d: `удалено: ${n(d.deleted)}` };
     case 'branch.create': return { t: 'Создан филиал', o: d.name || '', d: '' };
     case 'branch.update': return { t: 'Изменён филиал', o: d.name || '', d: 'active' in d ? (d.active ? 'включён' : 'отключён') : '' };

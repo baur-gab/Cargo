@@ -687,6 +687,7 @@ r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
     const best = out.rows[bestIdx] || out.rows[0];
     Object.assign(out, { client_code: best.client_code, phone: best.phone, phone_check: best.phone_check, phone_text: best.phone_text });
   }
+  if (out.photo_id) photos.saveOcr(out.photo_id, out);
   res.json(out);
 }));
 
