@@ -44,15 +44,15 @@ const BR = (col = 'branch_id') => `($3::int IS NULL OR ${col}=$3)`;
 const DAYS = (a, b) => `extract(epoch FROM ${b}-${a})/86400`;
 
 async function kpis(from, to, b) {
-  const { rows } = await pool.query(`SELECT
+  const { rows } = await pool.query(`WITH ${require('./finance').ISSUED_CHARGES(4)} SELECT
     (SELECT count(*)::int FROM parcels WHERE ${IN('received_at')} AND ${BR()}) received,
     (SELECT count(*)::int FROM parcels WHERE ${IN('issued_at')} AND ${BR()}) issued,
     (SELECT count(DISTINCT client_id)::int FROM parcels WHERE ${IN('received_at')} AND ${BR()}) active_clients,
     (SELECT count(*)::int FROM clients WHERE ${IN('created_at')} AND ${BR()}) new_clients,
     (SELECT count(*)::int FROM clients WHERE active AND ${BR()}) total_clients,
-    (SELECT COALESCE(sum(weight_kg),0)::float FROM weighings WHERE ${IN('created_at')} AND ${BR()}) kg,
+    (SELECT COALESCE(sum(kg),0)::float FROM chg WHERE ${IN('at')} AND ${BR()}) kg, -- «Взвешено при выдаче»: вес выданных посылок по дате выдачи
     (SELECT avg(${DAYS('received_at', 'issued_at')})::float FROM parcels WHERE ${IN('issued_at')} AND received_at IS NOT NULL AND ${BR()}) avg_pickup`,
-  [from, to, b]);
+  [from, to, b, await require('./finance').getTariff()]);
   return rows[0];
 }
 
