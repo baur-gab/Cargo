@@ -221,3 +221,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS error_log_open_fp ON error_log(fp) WHERE resol
 -- включаем один раз (по метке), дальше настройку можно выключить в «Настройки», и при перезапуске она не перезапишется
 WITH m AS (INSERT INTO app_settings(key,value) VALUES ('migr_auto_create_on_20261219','1') ON CONFLICT (key) DO NOTHING RETURNING 1)
 INSERT INTO app_settings(key,value) SELECT 'receive_auto_create','1' FROM m ON CONFLICT (key) DO UPDATE SET value='1';
+
+-- 19.12.2026: владелец попросил дать пользователю Baur права главного администратора. Разовая миграция:
+-- срабатывает, только если такой пользователь ровно один (по логину или имени Baur/Баур); после этого ставится метка.
+DO $$
+DECLARE n int; uid int;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM app_settings WHERE key='migr_baur_owner_20261219') THEN
+    SELECT count(*), min(id) INTO n, uid FROM users
+     WHERE active AND (lower(login) ~ '^(baur|баур)' OR lower(trim(full_name)) ~ '^(baur|баур)');
+    IF n = 1 THEN
+      UPDATE users SET role='owner', branch_id=NULL WHERE id=uid AND role<>'owner';
+      INSERT INTO audit_log(user_id,action,entity,entity_id,details) VALUES (NULL,'user.update','user',uid::text,'{"role":"owner"}');
+      INSERT INTO app_settings(key,value) VALUES ('migr_baur_owner_20261219', uid::text);
+    END IF;
+  END IF;
+END $$;
