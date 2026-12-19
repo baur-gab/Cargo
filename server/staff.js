@@ -677,7 +677,7 @@ r.post('/ocr/recognize', upload.single('image'), wrap(async (req, res) => {
   // сверка телефона с накладной и телефона клиента с этим кодом EXPO;
   // если код не распознан (или его нет в базе), клиента ищем по телефону с наклейки
   const bestIdx = out.ok ? Math.max(0, (out.rows || []).findIndex((x) => x.track === out.track && x.client_code === out.client_code)) : -1;
-  for (const row of out.rows || []) Object.assign(row, await phoneCheck(row));
+  for (const row of out.rows || []) { Object.assign(row, await phoneCheck(row)); Object.assign(row, await trackCheck(row)); }
   if (!out.ok) require('./errors').log({ source: 'scanner', level: out.error === 'NOTHING_FOUND' ? 'warn' : 'error',
     title: out.error === 'NOTHING_FOUND' ? 'Фото не распознано: не найдено ни штрих-кода, ни кода EXPO' : `Сканер: ${out.message}`,
     details: `${out.error}${out.detail ? ': ' + out.detail : ''}\nФото №${out.photo_id || '—'} (${req.body?.source === 'bot' ? 'бот' : 'сайт'}${req.body?.purpose === 'issue' ? ', выдача' : ''}), сотрудник ${req.user.name}`,
@@ -704,6 +704,24 @@ async function clientsByPhone(phone) {
   return (await pool.query(`SELECT code,first_name,phone FROM clients WHERE active AND right(regexp_replace(phone,'\\D','','g'),10)=$1 ORDER BY code LIMIT 5`, [d.slice(-10)])).rows;
 }
 const nm = (c) => c.first_name || 'без имени';
+// есть ли трек уже в базе — чтобы сразу предупредить о повторной приёмке, ещё до нажатия «Принять».
+// Сканер иногда читает трек без букв в начале (JT…, YT…): тогда ищем трек, который отличается только этими буквами.
+const ST_RU = { on_stock: 'на складе', issued: 'выдан' };
+async function trackCheck(row) {
+  const t = normTrack(row.track);
+  if (!t) return {};
+  const { rows } = await pool.query(`SELECT p.track,p.status,p.received_at,c.code FROM parcels p LEFT JOIN clients c ON c.id=p.client_id
+     WHERE p.track=$1 OR ($1 ~ '^[0-9]{10,}$' AND p.track ~ ('^[A-Z]{1,3}' || $1 || '$'))
+     ORDER BY (p.track=$1) DESC, p.id LIMIT 1`, [t]);
+  const p = rows[0];
+  if (!p) return {};
+  const fixed = p.track !== t ? { track: p.track, track_read: t } : {};
+  if (p.status === 'in_transit') return fixed;
+  const when = p.received_at ? new Date(p.received_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Almaty' }) : '';
+  return { ...fixed, already: { status: p.status, owner_code: p.code, received_at: p.received_at },
+    already_text: `Трек ${p.track} уже принят${when ? ' ' + when : ''}${p.code != null ? ` на клиента EXPO${p.code}` : ''}, сейчас ${ST_RU[p.status] || p.status}. Повторно принимать не нужно` };
+}
+
 async function phoneCheck(row) {
   const ph = row.phone ? normPhone(row.phone) : '';
   if (!row.client_code) {

@@ -564,9 +564,11 @@ VIEWS.receive = async (el) => {
     const pick = (x) => {
       $('#tr').value = x.track; $('#cc').value = x.client_code; $('#cc').focus();
       msg($('#pc'), x.phone_text, { match: 'ok', close: 'wr', no_phone: 'wr', new_client: 'wr', by_phone: 'wr' }[x.phone_check] || 'er');
+      if (x.already) { msg($('#pc'), x.already_text, 'er'); sound(false); }
+      else if (x.track_read) $('#pc').insertAdjacentHTML('beforeend', `<div class="hint">На фото прочитано ${esc(x.track_read)}, в базе трек записан как ${esc(x.track)}</div>`);
     };
     pick(r);
-    const line = (x) => `${x.track || 'трек не найден'} · ${x.expo || 'EXPO не найден'}${x.status === 'ok' ? '' : ' · проверьте'}`;
+    const line = (x) => `${x.track || 'трек не найден'} · ${x.expo || 'EXPO не найден'}${x.already ? ' · УЖЕ ПРИНЯТ' : x.status === 'ok' ? '' : ' · проверьте'}`;
     if (r.rows.length > 1) {
       msg($('#om'), `На фото несколько накладных (${r.rows.length}). Подставлена первая, нажмите нужную:`, 'ok');
       $('#om').insertAdjacentHTML('beforeend', `<div class="list" style="margin-top:6px">${r.rows.map((x, i) => `<button class="btn sec mono" data-ocr="${i}" style="text-align:left">${esc(line(x))}</button>`).join('')}</div>`);

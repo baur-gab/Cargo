@@ -182,6 +182,8 @@ async function handlePhoto(msg, link, fileId) {
     ];
     if (x.status !== 'ok') lines.push('⚠️ Распознано неуверенно, сверьте с наклейкой');
     if (!x.track) { lines.push('Трек-код не найден: введите вручную <code>трек-код код-клиента</code>'); return lines.join('\n'); }
+    if (x.track_read) lines.push(`ℹ️ На фото прочитано <code>${esc(x.track_read)}</code>, в базе этот трек записан как <code>${esc(x.track)}</code>`);
+    if (x.already) { lines.push(`🔴 <b>${esc(x.already_text)}</b>`); return lines.join('\n'); }
     const isNew = x.phone_check === 'new_client', phoneNew = isNew ? x.phone || null : null;
     if (x.client_code && x.phone_check !== 'no_client') {
       buttons.push([{ text: `✅ Принять${nn}: ${x.track} → EXPO${x.client_code}`, callback_data: `r:${offer(chat, x.track, x.client_code, r.photo_id, phoneNew, isNew)}` }]);
