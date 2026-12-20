@@ -825,11 +825,13 @@ async function weigh(req, mode) {
       [clientId, branch, mode === 'batch' ? req.body.group_id || null : null, mode, ids.length, weight, req.user.id, rate || null, rate ? Math.round(weight * rate) : null])).rows[0];
     if (mode === 'batch' && !w.group_id) await c.query('UPDATE weighings SET group_id=id WHERE id=$1', [w.id]);
     await c.query('UPDATE parcels SET weighing_id=$2 WHERE id=ANY($1)', [ids, w.id]);
+    const rt = await fin.retier(c, clientId, [w.id]); // порог — по общему весу всех взвешенных и ещё не выданных товаров клиента
+    if (rt) w.amount = (await c.query('SELECT amount FROM weighings WHERE id=$1', [w.id])).rows[0].amount;
     for (const p of ps) await audit(c, req.user.id, 'parcel.weigh', 'parcel', p.track, { weighing_id: w.id, weight_kg: weight, mode });
     const gid = w.group_id || w.id;
     const tot = (await c.query('SELECT count(*)::int n, sum(items_count)::int items, sum(weight_kg) kg, sum(COALESCE(amount,round(weight_kg*$2))) amt FROM weighings WHERE COALESCE(group_id,id)=$1', [mode === 'batch' ? (w.group_id || w.id) : w.id, tariff])).rows[0];
     return { weighing_id: w.id, group_id: mode === 'batch' ? (w.group_id || w.id) : w.id, weighings: tot.n, items: tot.items, total_kg: Number(tot.kg),
-      amount: Number(w.amount || 0), total_amount: Math.round(Number(tot.amt || 0)), tariff, rate, ...(await fin.clientDebt(c, clientId)) };
+      amount: Number(w.amount || 0), total_amount: Math.round(Number(tot.amt || 0)), tariff, rate: rt ? rt.rate : rate, tier_total_kg: rt?.total_kg, ...(await fin.clientDebt(c, clientId)) };
   });
 }
 r.post('/weighing/single', roles(OWNER, BA, WH), wrap(async (req, res) => res.json(await weigh(req, 'single'))));
@@ -846,6 +848,7 @@ r.patch('/weighing/:id', roles(OWNER, BA, WH), wrap(async (req, res) => {
     const tt = await fin.getTiers(c);
     const rate = tt.tier_kg ? fin.rateFor(weight, tt) : (Number(w.price_per_kg) || tt.tariff); // с порогом цена зависит от нового веса
     await c.query('UPDATE weighings SET weight_kg=$2, amount=$3, price_per_kg=$4 WHERE id=$1', [w.id, weight, rate ? Math.round(weight * rate) : null, rate || null]);
+    await fin.retier(c, w.client_id, [w.id]);
     await audit(c, req.user.id, 'weighing.correct', 'weighing', w.id, { old: Number(w.weight_kg), new: weight, old_rate: Number(w.price_per_kg) || null, old_amount: w.amount != null ? Number(w.amount) : null });
     return { id: w.id, weight_kg: weight };
   });
@@ -868,7 +871,8 @@ r.get('/issue/client', wrap(async (req, res) => {
   if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
   const b = branchOf(req, req.query.branch_id);
   const parcels = await pool.query(
-    `SELECT id,track,received_at,weighing_id FROM parcels WHERE client_id=$1 AND status='on_stock' AND ($2::int IS NULL OR branch_id=$2) ORDER BY received_at,id`, [cl.id, b]);
+    `SELECT p.id,p.track,p.received_at,p.weighing_id,w.weight_kg::float wkg,w.amount::float wamt FROM parcels p LEFT JOIN weighings w ON w.id=p.weighing_id
+      WHERE p.client_id=$1 AND p.status='on_stock' AND ($2::int IS NULL OR p.branch_id=$2) ORDER BY p.received_at,p.id`, [cl.id, b]);
   res.json({ client: cl, parcels: parcels.rows, expected: parcels.rows.length, ...(await fin.getTiers()), ...(await fin.clientDebt(pool, cl.id)), methods: fin.METHODS });
 }));
 
@@ -970,6 +974,8 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
         [clientId, branch, un.length, weight, req.user.id, rate || null, rate ? Math.round(weight * rate) : null])).rows[0];
       await c.query('UPDATE weighings SET group_id=id WHERE id=$1', [w.id]);
       await c.query('UPDATE parcels SET weighing_id=$2 WHERE id=ANY($1)', [un.map((p) => p.id), w.id]);
+      // порог — по общему весу этой выдачи: новый вес + уже взвешенные товары, которые выдаются сейчас
+      if (await fin.retier(c, clientId, [w.id, ...issuedPs.map((p) => p.weighing_id)], false)) w.amount = (await c.query('SELECT amount FROM weighings WHERE id=$1', [w.id])).rows[0].amount;
       for (const p of un) await audit(c, req.user.id, 'parcel.weigh', 'parcel', p.track, { weighing_id: w.id, weight_kg: weight, mode: 'batch', at_issue: true });
       weighed = { weight_kg: weight, items: un.length, amount: Number(w.amount || 0) };
     }

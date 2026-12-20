@@ -59,6 +59,7 @@ async function undoOne(c, a, logOnly) {
       const ps = (await c.query('UPDATE parcels SET weighing_id=NULL WHERE weighing_id=$1 RETURNING track', [wid])).rows;
       await c.query('DELETE FROM weighing_history WHERE weighing_id=$1', [wid]);
       await c.query('DELETE FROM weighings WHERE id=$1', [wid]);
+      await require('./finance').retier(c, w.client_id); // без этого веса общий вес мог стать меньше порога
       await delAudit(c, `(action='parcel.weigh' AND details->>'weighing_id'=$1) OR (action='weighing.correct' AND entity_id=$1)`, [String(wid)]);
       return `взвешивание ${Number(w.weight_kg)} кг удалено, товаров снова без веса: ${ps.length}`;
     }

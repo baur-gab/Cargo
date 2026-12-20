@@ -1033,7 +1033,9 @@ VIEWS.weighing = async (el) => {
   head('Взвешивание', 'Индивидуально по каждой посылке или общим весом партиями');
   let mode = 'batch', data = null, group = null;
   el.innerHTML = `<div class="card"><form class="row" id="sf"><input id="cc" data-scan inputmode="numeric" placeholder="Личный код клиента" style="min-width:220px" autofocus><button class="btn">Найти</button></form><div id="sm" style="margin-top:12px"></div></div><div id="body"></div>`;
-  const cost = (v) => { const w = Number(String(v).replace(',', '.')), r = rateOf(w, data); return r && w > 0 ? `= ${tg(w * r)}` : ''; };
+  // порог считается по общему весу: уже взвешенные товары клиента на складе + новый вес
+  const onKg = () => { const ids = new Set(data.parcels.map((p) => p.weighing_id).filter(Boolean)); return data.weighings.filter((x) => ids.has(x.id)).reduce((a, x) => a + Number(x.weight_kg), 0); };
+  const cost = (v) => { const w = Number(String(v).replace(',', '.')), base = data.tier_kg ? onKg() : 0, r = rateOf(w + base, data); return r && w > 0 ? `= ${tg(w * r)}${base && r !== rateOf(w, data) ? ` (всего на складе ${kg(w + base)}, тариф ${tg(r)} за кг для всех)` : ''}` : ''; };
   const paint = () => {
     if (!data) return;
     const un = data.unweighed;
@@ -1176,17 +1178,22 @@ VIEWS.issue = async (el) => {
       <div class="row" style="margin-top:14px"><button class="btn" id="fin" ${ok || (admin && st.done.size) ? '' : 'disabled'}>✅ Выдать${st.done.size ? ` ${st.done.size}${ok ? '' : ` из ${st.parcels.length}`}` : ''}</button>${!ok && st.done.size && !admin ? '<button class="btn sec" id="ovr">Завершить с разрешением администратора</button>' : ''}</div>
       ${!ok && st.done.size && admin ? `<p class="hint" style="margin:6px 0 0">Отсканировано не всё: выдадутся только отмеченные, остальные ${st.parcels.length - st.done.size} останутся на складе.</p>` : ''}<div id="fm" style="margin-top:10px"></div>`;
     // вес: стоимость по тарифу добавляется к сумме оплаты (если сумму не меняли вручную)
-    const wcost = () => { const w = Number(String(st.weight || '').replace(',', '.')), r = rateOf(w, st); return r && w > 0 ? Math.round(w * r) : 0; };
-    const showCost = () => { const c = wcost(); $('#iwc').innerHTML = c ? `За вес: <b>${tg(c)}</b> (тариф ${tg(rateOf(Number(String(st.weight).replace(',', '.')), st))} за кг${st.tier_kg ? `, от ${kg(st.tier_kg)} — ${tg(st.tier_rate)}` : ''}). Итого к оплате: <b>${tg(Math.max(0, st.debt) + c)}</b>` : (st.weight && !st.tariff ? 'Тариф за кг не задан: вес сохранится без суммы' : ''); };
+    // порог — по общему весу выдачи: новый вес + уже взвешенные товары из отсканированных; их сумма тоже пересчитается
+    const done = () => { const m = new Map(); for (const p of st.parcels) if (p.weighing_id && st.done.has(p.track)) m.set(p.weighing_id, p); return [...m.values()]; };
+    const wrate = () => { const w = Number(String(st.weight || '').replace(',', '.')); return w > 0 ? rateOf(w + (st.tier_kg ? done().reduce((a, p) => a + (p.wkg || 0), 0) : 0), st) : 0; };
+    const wcost = () => { const w = Number(String(st.weight || '').replace(',', '.')), r = wrate(); if (!(r && w > 0)) return 0;
+      return Math.round(w * r) + (st.tier_kg ? done().reduce((a, p) => a + Math.round((p.wkg || 0) * r) - (p.wamt || 0), 0) : 0); };
+    const showCost = () => { const c = wcost(), base = st.tier_kg ? done().reduce((a, p) => a + (p.wkg || 0), 0) : 0; const w = Number(String(st.weight || '').replace(',', '.')), adj = c - Math.round(w * (wrate() || 0));
+      $('#iwc').innerHTML = c || wrate() ? `За вес: <b>${tg(Math.round(w * wrate()))}</b> (тариф ${tg(wrate())} за кг${st.tier_kg ? `, от ${kg(st.tier_kg)} — ${tg(st.tier_rate)}` : ''}${base ? `; общий вес выдачи ${kg(base + w)}` : ''})${adj ? `, перерасчёт уже взвешенных ${kg(base)}: <b>${adj > 0 ? '+' : '−'}${tg(Math.abs(adj))}</b>` : ''}. Итого к оплате: <b>${tg(Math.max(0, st.debt + c))}</b>` : (st.weight && !st.tariff ? 'Тариф за кг не задан: вес сохранится без суммы' : ''); };
     showCost();
-    $('#iw').oninput = () => { st.weight = $('#iw').value; if (!st.pay.edited) { const total = Math.max(0, st.debt) + wcost(); st.pay.amount = total > 0 ? String(total) : ''; $('#pa').value = st.pay.amount; } showCost(); };
+    $('#iw').oninput = () => { st.weight = $('#iw').value; if (!st.pay.edited) { const total = Math.max(0, st.debt + wcost()); st.pay.amount = total > 0 ? String(total) : ''; $('#pa').value = st.pay.amount; } showCost(); };
     $('#pa').oninput = () => { st.pay.amount = $('#pa').value; st.pay.edited = true; };
     $('#pm').onchange = () => { st.pay.method = $('#pm').value; };
     const finish = async (override) => {
       if (takeScan()) { while (busy || queue.length) await new Promise((r) => setTimeout(r, 50)); if (!st) return; }
       const paid = Number(String(st.pay.amount || '').replace(',', '.').replace(/\s/g, '')) || 0;
       if (!override && st.done.size < st.parcels.length && !confirm(`Выдать ${st.done.size} из ${st.parcels.length}? Остальные ${st.parcels.length - st.done.size} останутся на складе.`)) return;
-      const due = Math.max(0, st.debt) + wcost();
+      const due = Math.max(0, st.debt + wcost());
       if (due > 0 && paid < due && !confirm(`К оплате ${tg(due)}, а оплата ${tg(paid)}. Остаток ${tg(due - paid)} останется долгом. Выдать?`)) return;
       try {
         const r = await api('POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], override, weight: st.weight || undefined, payment: paid > 0 ? { amount: paid, method: st.pay.method } : undefined });
