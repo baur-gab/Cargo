@@ -16,6 +16,13 @@ async function getTariff(q = pool) {
   const v = (await q.query("SELECT value FROM app_settings WHERE key='tariff_per_kg'")).rows[0]?.value;
   return v ? Number(v) : 0;
 }
+// пороговый тариф: от tier_kg кг (вес одного взвешивания) — цена tier_rate за 1 кг. Порог не задан — везде общий тариф.
+async function getTiers(q = pool) {
+  const s = Object.fromEntries((await q.query("SELECT key,value FROM app_settings WHERE key IN ('tariff_per_kg','tariff_tier_kg','tariff_tier_rate')")).rows.map((x) => [x.key, Number(x.value)]));
+  const tariff = s.tariff_per_kg || 0, kg = s.tariff_tier_kg || 0, rate = s.tariff_tier_rate || 0;
+  return { tariff, tier_kg: kg && rate ? kg : null, tier_rate: kg && rate ? rate : null };
+}
+const rateFor = (weight, t) => (t.tier_kg && t.tier_rate && Number(weight) >= t.tier_kg ? t.tier_rate : t.tariff);
 const money = (n) => Math.round(Number(n) || 0);
 
 // начисления по факту выдачи: client_id, branch_id, at (дата выдачи), amt, kg. T — номер параметра с тарифом.
@@ -56,14 +63,24 @@ async function clientDebt(q, clientId) {
 r.use(staff);
 const branchOf = (req, explicit) => (req.user.role === 'owner' ? (explicit ? Number(explicit) : null) : req.user.branch_id);
 
-r.get('/tariff', wrap(async (req, res) => res.json({ tariff: await getTariff() })));
-r.put('/tariff', roles('owner'), wrap(async (req, res) => {
-  const t = Number(String(req.body.tariff ?? '').replace(',', '.').replace(/\s/g, ''));
+r.get('/tariff', wrap(async (req, res) => res.json(await getTiers())));
+// общий тариф и порог (от N кг — другой тариф): главный администратор и администратор филиала
+r.put('/tariff', roles('owner', 'branch_admin'), wrap(async (req, res) => {
+  const num = (v) => Number(String(v ?? '').replace(',', '.').replace(/\s/g, ''));
+  const t = num(req.body.tariff);
   if (!(t > 0) || t > 1e6) throw new HttpError(400, 'VALIDATION', 'Введите тариф за 1 кг в тенге, например 1500');
-  const old = await getTariff();
-  await pool.query("INSERT INTO app_settings(key,value) VALUES ('tariff_per_kg',$1) ON CONFLICT (key) DO UPDATE SET value=$1", [String(t)]);
-  await audit(pool, req.user.id, 'finance.tariff', 'settings', 'tariff_per_kg', { old, new: t });
-  res.json({ tariff: t });
+  const kgRaw = String(req.body.tier_kg ?? '').trim(), rateRaw = String(req.body.tier_rate ?? '').trim();
+  let kg = null, rate = null;
+  if (kgRaw || rateRaw) {
+    kg = num(kgRaw); rate = num(rateRaw);
+    if (!(kg > 0) || kg > 5000) throw new HttpError(400, 'VALIDATION', 'Порог: вес в кг, например 30');
+    if (!(rate > 0) || rate > 1e6) throw new HttpError(400, 'VALIDATION', 'Тариф от порога: цена за 1 кг в тенге');
+  }
+  const old = await getTiers();
+  const put = (k, v) => (v == null ? pool.query('DELETE FROM app_settings WHERE key=$1', [k]) : pool.query('INSERT INTO app_settings(key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2', [k, String(v)]));
+  await put('tariff_per_kg', t); await put('tariff_tier_kg', kg); await put('tariff_tier_rate', rate);
+  await audit(pool, req.user.id, 'finance.tariff', 'settings', 'tariff_per_kg', { old: old.tariff, new: t, old_tier_kg: old.tier_kg, old_tier_rate: old.tier_rate, tier_kg: kg, tier_rate: rate });
+  res.json(await getTiers());
 }));
 
 r.get('/summary', roles('owner', 'branch_admin'), wrap(async (req, res) => {
@@ -85,11 +102,11 @@ r.get('/summary', roles('owner', 'branch_admin'), wrap(async (req, res) => {
     pool.query(`SELECT p.id,p.amount::float,p.method,p.comment,p.created_at,p.issue_id,c.code,c.first_name,c.last_name,u.full_name user_name
         FROM payments p JOIN clients c ON c.id=p.client_id LEFT JOIN users u ON u.id=p.user_id
        WHERE ($1::int IS NULL OR p.branch_id=$1) AND ${per('p.created_at', '$2', '$3')} ORDER BY p.id DESC LIMIT 300`, [b, pf, pt]),
-    getTariff(),
+    getTiers(),
   ]);
   const debtors = all.filter((x) => money(x.debt) > 0).map((x) => ({ ...x, debt: money(x.debt), charged: money(x.charged), paid: money(x.paid) })).sort((a, z) => z.debt - a.debt);
   res.json({
-    tariff, debt_total: debtors.reduce((s, x) => s + x.debt, 0), debtors_count: debtors.length,
+    tariff: tariff.tariff, tier_kg: tariff.tier_kg, tier_rate: tariff.tier_rate, debt_total: debtors.reduce((s, x) => s + x.debt, 0), debtors_count: debtors.length,
     pending_total: money(all.reduce((s, x) => s + x.pending, 0)), pending_clients: all.filter((x) => money(x.pending) > 0).length,
     overpaid: all.filter((x) => money(x.debt) < 0).map((x) => ({ code: x.code, name: `${x.first_name}`.trim(), amount: -money(x.debt) })),
     today: { charged: money(today.rows[0].charged), paid: money(today.rows[0].paid), kg: today.rows[0].kg, pay_count: today.rows[0].pay_count, from: pf, to: pt },
@@ -131,4 +148,4 @@ r.delete('/payments/:id', roles('owner'), wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-module.exports = { router: r, getTariff, clientDebt, addPayment, balances, METHODS, ISSUED_CHARGES };
+module.exports = { router: r, getTariff, getTiers, rateFor, clientDebt, addPayment, balances, METHODS, ISSUED_CHARGES };

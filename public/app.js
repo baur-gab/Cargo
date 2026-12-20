@@ -1026,17 +1026,20 @@ VIEWS.voice = async (el) => {
   const off = () => setTimeout(() => { if (!alive()) { clearTimeout(st.timer); stopRec(); try { speechSynthesis.cancel(); } catch {} window.removeEventListener('hashchange', off); } }, 0);
   window.addEventListener('hashchange', off);
 };
+// тариф с порогом: от tier_kg кг — tier_rate за 1 кг, иначе общий тариф
+const rateOf = (w, t) => (t.tier_kg && t.tier_rate && Number(w) >= t.tier_kg ? t.tier_rate : t.tariff);
+const tariffText = (t) => `${tg(t.tariff)} за 1 кг${t.tier_kg ? `, от ${kg(t.tier_kg)} — ${tg(t.tier_rate)} за 1 кг` : ''}`;
 VIEWS.weighing = async (el) => {
   head('Взвешивание', 'Индивидуально по каждой посылке или общим весом партиями');
   let mode = 'batch', data = null, group = null;
   el.innerHTML = `<div class="card"><form class="row" id="sf"><input id="cc" data-scan inputmode="numeric" placeholder="Личный код клиента" style="min-width:220px" autofocus><button class="btn">Найти</button></form><div id="sm" style="margin-top:12px"></div></div><div id="body"></div>`;
-  const cost = (v) => { const w = Number(String(v).replace(',', '.')); return data.tariff && w > 0 ? `= ${tg(w * data.tariff)}` : ''; };
+  const cost = (v) => { const w = Number(String(v).replace(',', '.')), r = rateOf(w, data); return r && w > 0 ? `= ${tg(w * r)}` : ''; };
   const paint = () => {
     if (!data) return;
     const un = data.unweighed;
     $('#body').innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h3>Клиент ${data.client.code} · ${esc(data.client.first_name)}</h3>
       <div class="seg" role="group"><button data-m="single" class="${mode === 'single' ? 'on' : ''}">Индивидуально</button><button data-m="batch" class="${mode === 'batch' ? 'on' : ''}">Общий вес</button></div></div>
-      ${data.tariff ? `<p class="hint" style="margin:0">Тариф: <b>${tg(data.tariff)} за 1 кг</b></p>` : `<div class="msg wr">Тариф за кг не задан: сумма к оплате не считается. ${S.user.role === 'owner' ? 'Задайте его в разделе <a href="#/finance">Финансы</a>.' : 'Попросите главного администратора задать его в разделе «Финансы».'}</div>`}
+      ${data.tariff ? `<p class="hint" style="margin:0">Тариф: <b>${tariffText(data)}</b></p>` : `<div class="msg wr">Тариф за кг не задан: сумма к оплате не считается. ${S.user.role === 'owner' ? 'Задайте его в разделе <a href="#/finance">Финансы</a>.' : 'Попросите главного администратора задать его в разделе «Финансы».'}</div>`}
       <p>Не взвешено: <b>${un.length}</b> из ${data.parcels.length}</p><div id="wm"></div>
       ${mode === 'single' ? `<div class="list">${un.map((p) => `<div class="li"><span class="mono" style="flex:1">${esc(p.track)}</span><input data-w="${p.id}" inputmode="decimal" placeholder="кг" style="width:110px"><b data-wc="${p.id}" class="nw" style="min-width:90px"></b><button class="btn" data-s="${p.id}">Сохранить</button></div>`).join('') || '<div class="empty">Всё взвешено</div>'}</div>`
       : `<div class="list">${un.map((p) => `<label class="li"><input type="checkbox" data-c="${p.id}" checked style="min-height:auto;width:20px;height:20px"><span class="mono">${esc(p.track)}</span></label>`).join('') || '<div class="empty">Всё взвешено</div>'}</div>
@@ -1173,8 +1176,8 @@ VIEWS.issue = async (el) => {
       <div class="row" style="margin-top:14px"><button class="btn" id="fin" ${ok || (admin && st.done.size) ? '' : 'disabled'}>✅ Выдать${st.done.size ? ` ${st.done.size}${ok ? '' : ` из ${st.parcels.length}`}` : ''}</button>${!ok && st.done.size && !admin ? '<button class="btn sec" id="ovr">Завершить с разрешением администратора</button>' : ''}</div>
       ${!ok && st.done.size && admin ? `<p class="hint" style="margin:6px 0 0">Отсканировано не всё: выдадутся только отмеченные, остальные ${st.parcels.length - st.done.size} останутся на складе.</p>` : ''}<div id="fm" style="margin-top:10px"></div>`;
     // вес: стоимость по тарифу добавляется к сумме оплаты (если сумму не меняли вручную)
-    const wcost = () => { const w = Number(String(st.weight || '').replace(',', '.')); return st.tariff && w > 0 ? Math.round(w * st.tariff) : 0; };
-    const showCost = () => { const c = wcost(); $('#iwc').innerHTML = c ? `За вес: <b>${tg(c)}</b> (тариф ${tg(st.tariff)} за кг). Итого к оплате: <b>${tg(Math.max(0, st.debt) + c)}</b>` : (st.weight && !st.tariff ? 'Тариф за кг не задан: вес сохранится без суммы' : ''); };
+    const wcost = () => { const w = Number(String(st.weight || '').replace(',', '.')), r = rateOf(w, st); return r && w > 0 ? Math.round(w * r) : 0; };
+    const showCost = () => { const c = wcost(); $('#iwc').innerHTML = c ? `За вес: <b>${tg(c)}</b> (тариф ${tg(rateOf(Number(String(st.weight).replace(',', '.')), st))} за кг${st.tier_kg ? `, от ${kg(st.tier_kg)} — ${tg(st.tier_rate)}` : ''}). Итого к оплате: <b>${tg(Math.max(0, st.debt) + c)}</b>` : (st.weight && !st.tariff ? 'Тариф за кг не задан: вес сохранится без суммы' : ''); };
     showCost();
     $('#iw').oninput = () => { st.weight = $('#iw').value; if (!st.pay.edited) { const total = Math.max(0, st.debt) + wcost(); st.pay.amount = total > 0 ? String(total) : ''; $('#pa').value = st.pay.amount; } showCost(); };
     $('#pa').oninput = () => { st.pay.amount = $('#pa').value; st.pay.edited = true; };
@@ -1183,7 +1186,7 @@ VIEWS.issue = async (el) => {
       if (takeScan()) { while (busy || queue.length) await new Promise((r) => setTimeout(r, 50)); if (!st) return; }
       const paid = Number(String(st.pay.amount || '').replace(',', '.').replace(/\s/g, '')) || 0;
       if (!override && st.done.size < st.parcels.length && !confirm(`Выдать ${st.done.size} из ${st.parcels.length}? Остальные ${st.parcels.length - st.done.size} останутся на складе.`)) return;
-      const due = Math.max(0, st.debt) + (Number(String(st.weight || '').replace(',', '.')) > 0 && st.tariff ? Math.round(Number(String(st.weight).replace(',', '.')) * st.tariff) : 0);
+      const due = Math.max(0, st.debt) + wcost();
       if (due > 0 && paid < due && !confirm(`К оплате ${tg(due)}, а оплата ${tg(paid)}. Остаток ${tg(due - paid)} останется долгом. Выдать?`)) return;
       try {
         const r = await api('POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], override, weight: st.weight || undefined, payment: paid > 0 ? { amount: paid, method: st.pay.method } : undefined });
@@ -1202,7 +1205,7 @@ VIEWS.issue = async (el) => {
 
 VIEWS.finance = async (el) => {
   head('Финансы', 'Тариф, долги клиентов и оплаты (в тенге)');
-  const owner = S.user.role === 'owner';
+  const owner = S.user.role === 'owner', canTariff = owner || S.user.role === 'branch_admin';
   const t0 = ymd(new Date()), per = { from: t0, to: t0 }; // по умолчанию — сегодня
   el.innerHTML = `<div class="row" style="margin:0 0 12px;gap:8px;align-items:center;position:relative;z-index:14"><span class="hint" style="margin:0">Период оплат</span><button class="btn sec" id="fper" type="button"></button></div><div id="fin"><div class="empty">Загрузка…</div></div>`;
   const load = async () => {
@@ -1213,7 +1216,7 @@ VIEWS.finance = async (el) => {
     <div class="cards">
       ${tile('s1', '#e5484d', 'chart', 'Должны все клиенты сейчас', tg(d.debt_total), `должников: <b>${fmt(d.debtors_count)}</b>${d.pending_total ? `<br>взвешено, ждёт выдачи: <b>${tg(d.pending_total)}</b>` : ''}`)}
       ${tile('s2', '#12a37a', 'check', `Оплачено ${pname}`, tg(d.today.paid), `оплат: <b>${fmt(d.today.pay_count)}</b>`)}
-      ${tile('s4', '#7a5af8', 'gear', 'Тариф за 1 кг', d.tariff ? tg(d.tariff) : 'не задан', owner ? '<a href="#" id="trf">изменить</a>' : 'меняет главный администратор')}
+      ${tile('s4', '#7a5af8', 'gear', 'Тариф за 1 кг', d.tariff ? tg(d.tariff) : 'не задан', `${d.tier_kg ? `от <b>${kg(d.tier_kg)}</b> — <b>${tg(d.tier_rate)}</b> за кг<br>` : ''}${canTariff ? '<a href="#" id="trf">изменить</a>' : 'меняет администратор'}`)}
     </div>
     <div class="grid2b">
       <div class="card"><h3>Топ-3 должника на сегодня</h3><div class="list">${d.top.map((c, i) => `<div class="li"><span style="font-size:26px">${medal[i]}</span><div style="flex:1"><b class="mono">EXPO${c.code}</b> ${esc(c.first_name)}<br><small style="color:var(--mut)">${esc(c.phone)} · на складе ${fmt(c.on_stock)} шт.</small></div><b class="nw" style="font-size:20px;color:var(--er)">${tg(c.debt)}</b></div>`).join('') || '<div class="empty">Должников нет 🎉</div>'}</div></div>
@@ -1226,10 +1229,20 @@ VIEWS.finance = async (el) => {
       ${d.overpaid.length ? `<p class="hint">Переплата: ${d.overpaid.map((x) => `EXPO${x.code} ${esc(x.name)} — ${tg(x.amount)}`).join('; ')}</p>` : ''}</div>
     <div class="card"><h3>${isToday ? 'Оплаты сегодня' : 'Оплаты за период'}</h3><div class="tbl"><table><thead><tr><th>Время</th><th>Клиент</th><th>Сумма</th><th>Способ</th><th>Кто принял</th><th>Комментарий</th>${owner ? '<th></th>' : ''}</tr></thead><tbody>
       ${d.payments.map((p) => `<tr><td>${dt(p.created_at)}</td><td><b class="mono">EXPO${p.code}</b> ${esc(p.first_name)}</td><td class="nw"><b>${tg(p.amount)}</b></td><td>${esc(d.methods[p.method] || p.method)}</td><td>${esc(p.user_name || '')}</td><td>${p.issue_id ? 'при выдаче ' : ''}${esc(p.comment)}</td>${owner ? `<td><button class="btn sec" data-del="${p.id}" style="min-height:36px">Отменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="empty">Оплат за этот период нет</td></tr>'}</tbody></table></div></div>`;
-    if ($('#trf')) $('#trf').onclick = act(async (e) => {
-      e.preventDefault(); const v = prompt('Тариф за 1 кг, тенге. Новый тариф применяется к следующим взвешиваниям, уже взвешенное не пересчитывается.', d.tariff || ''); if (!v) return;
-      try { await api('PUT', '/finance/tariff', { tariff: v }); load(); } catch (err) { alert(err.message); }
-    });
+    if ($('#trf')) $('#trf').onclick = (e) => {
+      e.preventDefault();
+      const box = document.createElement('div'); box.className = 'card'; box.id = 'trfbox';
+      box.innerHTML = `<h3>Тарифы</h3><p class="hint">Общий тариф действует для любого веса. Если задать порог, то взвешивание от этого веса (например, от 30 кг) считается по другому тарифу. Новые тарифы применяются к следующим взвешиваниям, уже взвешенное не пересчитывается.</p>
+        <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))"><label class="f">Общий тариф, ₸ за 1 кг<input id="tt" inputmode="decimal" value="${d.tariff || ''}"></label>
+        <label class="f">Порог, кг (необязательно)<input id="tk" inputmode="decimal" value="${d.tier_kg || ''}" placeholder="например 30"></label>
+        <label class="f">Тариф от порога, ₸ за 1 кг<input id="tr" inputmode="decimal" value="${d.tier_rate || ''}" placeholder="например 1300"></label></div>
+        <div class="row" style="margin-top:10px"><button class="btn" id="tsv">Сохранить</button>${d.tier_kg ? '<button class="btn sec" id="toff">Убрать порог (один тариф для всех)</button>' : ''}<button class="btn sec" id="tcl">Отмена</button></div><div id="tm"></div>`;
+      $('#trfbox')?.remove(); $('#fin').prepend(box); box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const save = async (kgv, rv) => { try { await api('PUT', '/finance/tariff', { tariff: $('#tt').value, tier_kg: kgv, tier_rate: rv }); load(); } catch (err) { msg($('#tm'), err.message); } };
+      $('#tsv').onclick = () => save($('#tk').value, $('#tr').value);
+      if ($('#toff')) $('#toff').onclick = () => { if (confirm('Убрать порог? Дальше всё будет считаться по общему тарифу.')) save('', ''); };
+      $('#tcl').onclick = () => box.remove();
+    };
     let cl = null;
     const findClient = async () => {
       cl = null; const v = $('#pc').value.trim(); if (!v) { $('#pci').innerHTML = ''; return; }
@@ -1296,7 +1309,7 @@ function auditText(a) {
     case 'client.telegram_linked': return { t: 'Клиент подключил Telegram', o: cli(), d: `${d.how === 'phone' ? 'по номеру телефона' : 'по ссылке'}${d.username ? ', @' + d.username : ''}` };
     case 'finance.payment': return { t: 'Оплата от клиента', o: cli(), d: `${money(d.amount)} ${PAY_RU[d.method] || d.method || ''}${d.issue_id ? ' (при выдаче)' : ''}` };
     case 'finance.payment_cancel': return { t: 'Отменена оплата', o: cli(), d: money(d.amount) };
-    case 'finance.tariff': return { t: 'Изменён тариф', o: 'цена за 1 кг', d: `${money(d.old)} → ${money(d.new)}` };
+    case 'finance.tariff': return { t: 'Изменён тариф', o: 'цена за 1 кг', d: `${money(d.old)} → ${money(d.new)}${d.tier_kg || d.old_tier_kg ? `; порог: ${d.old_tier_kg ? `от ${d.old_tier_kg} кг — ${money(d.old_tier_rate)}` : 'нет'} → ${d.tier_kg ? `от ${d.tier_kg} кг — ${money(d.tier_rate)}` : 'нет'}` : ''}` };
     case 'user.create': return { t: 'Создан сотрудник', o: usr(), d: ROLE_RU[d.role] || d.role || '' };
     case 'user.update': {
       const ch = []; if ('active' in d) ch.push(d.active ? 'включён' : 'отключён'); if (d.password) ch.push('пароль изменён'); if (d.full_name) ch.push(`имя: ${d.full_name}`); if (d.permissions) ch.push('права изменены'); if (d.role) ch.push(`роль: ${ROLE_RU[d.role] || d.role}`);

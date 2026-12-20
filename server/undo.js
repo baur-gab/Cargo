@@ -66,8 +66,8 @@ async function undoOne(c, a, logOnly) {
       const w = (await c.query('SELECT * FROM weighings WHERE id=$1 FOR UPDATE', [Number(a.entity_id)])).rows[0];
       if (!w) return 'взвешивание уже удалено';
       const old = Number(d.old); if (!(old > 0)) fail('В записи нет прежнего веса');
-      const rate = Number(w.price_per_kg) || 0;
-      await c.query('UPDATE weighings SET weight_kg=$2, amount=$3 WHERE id=$1', [w.id, old, rate ? Math.round(old * rate) : w.amount]);
+      const rate = Number(d.old_rate) || Number(w.price_per_kg) || 0; // прежняя цена (с порогом она могла поменяться вместе с весом)
+      await c.query('UPDATE weighings SET weight_kg=$2, amount=$3, price_per_kg=$4 WHERE id=$1', [w.id, old, d.old_amount != null ? d.old_amount : rate ? Math.round(old * rate) : w.amount, rate || w.price_per_kg]);
       await c.query('DELETE FROM weighing_history WHERE id=(SELECT max(id) FROM weighing_history WHERE weighing_id=$1)', [w.id]);
       return `вес возвращён: ${old} кг`;
     }
