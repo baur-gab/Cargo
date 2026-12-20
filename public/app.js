@@ -1185,12 +1185,10 @@ VIEWS.issue = async (el) => {
       return Math.round(w * r) + (st.tier_kg ? done().reduce((a, p) => a + Math.round((p.wkg || 0) * r) - (p.wamt || 0), 0) : 0); };
     const showCost = () => { const c = wcost(), base = st.tier_kg ? done().reduce((a, p) => a + (p.wkg || 0), 0) : 0; const w = Number(String(st.weight || '').replace(',', '.')), adj = c - Math.round(w * (wrate() || 0));
       $('#iwc').innerHTML = c || wrate() ? `За вес: <b>${tg(Math.round(w * wrate()))}</b> (тариф ${tg(wrate())} за кг${st.tier_kg ? `, от ${kg(st.tier_kg)} — ${tg(st.tier_rate)}` : ''}${base ? `; общий вес выдачи ${kg(base + w)}` : ''})${adj ? `, перерасчёт уже взвешенных ${kg(base)}: <b>${adj > 0 ? '+' : '−'}${tg(Math.abs(adj))}</b>` : ''}. Итого к оплате: <b>${tg(Math.max(0, st.debt + c))}</b>` : (st.weight && !st.tariff ? 'Тариф за кг не задан: вес сохранится без суммы' : ''); };
-    // оплатили меньше, чем к оплате: разница — скидка (по умолчанию) или долг
+    // оплатили меньше, чем к оплате: введённая сумма — правильная, разница всегда скидка (клиент в долгу не остаётся)
     const paidNow = () => Number(String(st.pay.amount || '').replace(',', '.').replace(/\s/g, '')) || 0;
     const gap = () => Math.max(0, Math.round(Math.max(0, st.debt + wcost()) - paidNow()));
-    const showDisc = () => { const g = gap(); $('#idc').innerHTML = g && paidNow() > 0 ? `<label class="chk" style="display:flex;gap:8px;align-items:center;margin:10px 0 0;cursor:pointer"><input type="checkbox" id="idsc" ${st.disc !== false ? 'checked' : ''} style="width:20px;height:20px;min-height:0">
-      <span>Разница <b>${tg(g)}</b> — скидка (не долг)</span></label><p class="hint" style="margin:4px 0 0">${st.disc !== false ? 'Долга после выдачи не останется. Скидка видна в «Финансах».' : `Останется долгом клиента: ${tg(g)}.`}</p>` : '';
-      if ($('#idsc')) $('#idsc').onchange = () => { st.disc = $('#idsc').checked; showDisc(); }; };
+    const showDisc = () => { const g = gap(); $('#idc').innerHTML = g && paidNow() > 0 ? `<p class="hint" style="margin:8px 0 0">🏷 Скидка: <b>${tg(g)}</b>. Долга после выдачи не останется.</p>` : ''; };
     showCost(); showDisc();
     $('#iw').oninput = () => { st.weight = $('#iw').value; if (!st.pay.edited) { const total = Math.max(0, st.debt + wcost()); st.pay.amount = total > 0 ? String(total) : ''; $('#pa').value = st.pay.amount; } showCost(); showDisc(); };
     $('#pa').oninput = () => { st.pay.amount = $('#pa').value; st.pay.edited = true; showDisc(); };
@@ -1200,7 +1198,7 @@ VIEWS.issue = async (el) => {
       const paid = Number(String(st.pay.amount || '').replace(',', '.').replace(/\s/g, '')) || 0;
       if (!override && st.done.size < st.parcels.length && !confirm(`Выдать ${st.done.size} из ${st.parcels.length}? Остальные ${st.parcels.length - st.done.size} останутся на складе.`)) return;
       const due = Math.max(0, st.debt + wcost());
-      const disc = paid > 0 && st.disc !== false ? gap() : 0;
+      const disc = paid > 0 ? gap() : 0;
       if (due > 0 && paid < due && !disc && !confirm(`К оплате ${tg(due)}, а оплата ${tg(paid)}. Остаток ${tg(due - paid)} останется долгом. Выдать?`)) return;
       try {
         const r = await api('POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], override, weight: st.weight || undefined, payment: paid > 0 ? { amount: paid, method: st.pay.method } : undefined, discount: disc || undefined });
