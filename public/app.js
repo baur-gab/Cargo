@@ -47,6 +47,7 @@ const NAV = [
   ['staff', 'Сотрудники', 'users', ['owner', 'branch_admin']],
   ['imports', 'Импорт отправлений', 'up', ['owner', 'branch_admin']],
   ['receive', 'Приёмка', 'box', ['owner', 'branch_admin', 'warehouse']],
+  ['voice', 'Голосовая приёмка (бета)', 'box', ['owner', 'branch_admin', 'warehouse']],
   ['parcels', 'Все трек-коды', 'search', ['owner', 'branch_admin', 'warehouse']],
   ['weighing', 'Взвешивание', 'scale', ['owner', 'branch_admin', 'warehouse']],
   ['issue', 'Выдача товаров', 'check', ['owner', 'branch_admin', 'warehouse']],
@@ -893,6 +894,138 @@ VIEWS.parcels = async (el) => {
 const tg = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU') + ' ₸';
 const debtBox = (d) => `<div class="kpi"><div class="l">Всего к оплате клиентом</div><div class="big" style="color:${d.debt > 0 ? 'var(--er)' : 'var(--ok)'}">${tg(Math.max(0, d.debt))}</div><small style="color:var(--mut)">начислено ${tg(d.charged)} · оплачено ${tg(d.paid)}${d.debt < 0 ? ` · переплата ${tg(-d.debt)}` : ''}</small></div>`;
 
+// ---- Голосовая приёмка (бета): трек — ручным сканером, номер клиента — голосом в гарнитуру ----
+// Отдельная страница, обычная «Приёмка» не меняется. Распознавание речи — встроенное в Chrome (Web Speech API, ru-RU).
+const RU_NUM = {
+  ноль: 0, нуль: 0, один: 1, одна: 1, одно: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9,
+  десять: 10, одиннадцать: 11, двенадцать: 12, тринадцать: 13, четырнадцать: 14, пятнадцать: 15, шестнадцать: 16, семнадцать: 17, восемнадцать: 18, девятнадцать: 19,
+  двадцать: 20, тридцать: 30, сорок: 40, пятьдесят: 50, шестьдесят: 60, семьдесят: 70, восемьдесят: 80, девяносто: 90,
+  сто: 100, двести: 200, триста: 300, четыреста: 400, пятьсот: 500, шестьсот: 600, семьсот: 700, восемьсот: 800, девятьсот: 900,
+};
+// «сто двадцать три» → 123, «ноль шесть» → 6, «один два три» → 123, «1 435» → 1435, «экспо 208» → 208
+function voiceNumber(text) {
+  const t = String(text || '').toLowerCase().replace(/ё/g, 'е').replace(/экспо|expo|эксп|код|клиент[а-я]*|номер/g, ' ').replace(/[^\dа-я ]/g, ' ').trim();
+  if (!t) return null;
+  const toks = t.split(/\s+/).filter(Boolean);
+  if (toks.every((w) => /^\d+$/.test(w))) { const n = Number(toks.join('')); return n >= 1 && n <= 9999 ? n : null; }
+  const vals = [];
+  for (const w of toks) {
+    if (/^\d+$/.test(w)) { vals.push({ v: Number(w), digit: w.length === 1 }); continue; }
+    if (/^тысяч/.test(w)) { vals.push({ k: 1000 }); continue; }
+    if (!(w in RU_NUM)) continue; // посторонние слова пропускаем
+    vals.push({ v: RU_NUM[w], digit: RU_NUM[w] < 10 });
+  }
+  if (!vals.length) return null;
+  // одни цифры по отдельности («ноль шесть», «один два три») — склеиваем
+  if (vals.length > 1 && vals.every((x) => x.digit)) { const n = Number(vals.map((x) => x.v).join('')); return n >= 1 && n <= 9999 ? n : null; }
+  let total = 0, cur = 0;
+  for (const x of vals) { if (x.k) { total += (cur || 1) * 1000; cur = 0; } else cur += x.v; }
+  const n = total + cur;
+  return n >= 1 && n <= 9999 ? n : null;
+}
+VIEWS.voice = async (el) => {
+  head('Голосовая приёмка (бета)', 'Пикните трек-код сканером и скажите номер клиента с этикетки');
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  el.innerHTML = `<div class="grid2b"><div class="card"><div class="list">
+    ${SR ? '' : '<div class="msg er">Этот браузер не умеет распознавать речь. Откройте страницу в Google Chrome (на компьютере или Android). Номер клиента можно ввести вручную ниже.</div>'}
+    <label class="f">Трек-код (сканером)<input id="vt" data-scan class="mono" autocomplete="off" autofocus style="font-size:22px"></label>
+    <div id="vs" class="vbox"><div class="vmic">🎤</div><div class="vtx">Пикните трек-код</div></div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sec" id="vr" type="button">🎤 Сказать номер ещё раз</button><button class="btn sec" id="vx" type="button">✖ Отмена</button></div>
+    <details><summary>Ввести номер клиента вручную</summary><form class="row" id="vmf" style="gap:8px;margin-top:8px"><input id="vc" inputmode="numeric" placeholder="например, 208" style="flex:1;min-width:0"><button class="btn">Принять</button></form></details>
+    <small style="color:var(--mut)">Как работает: пикнули трек, страница слушает гарнитуру. Скажите номер, например «сто двадцать три» или «ноль шесть». Через секунду посылка принимается. Если номер услышан неверно, скажите «нет» или «отмена» и повторите. «Да» принимает сразу.</small>
+    </div></div>
+    <div class="card"><h3>Лента</h3><div class="list" id="vfeed"><div class="empty">Пока пусто</div></div></div></div>`;
+  const feed = [], st = { track: '', code: null, client: null, timer: null, rec: null, phase: 'idle' };
+  const beep = (ok) => { try { const a = beep.c || (beep.c = new (window.AudioContext || window.webkitAudioContext)()), o = a.createOscillator(), g = a.createGain(); o.frequency.value = ok ? 880 : 220; g.gain.value = 0.1; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + (ok ? 0.12 : 0.35)); } catch {} };
+  const say = (t) => { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'ru-RU'; u.rate = 1.15; speechSynthesis.speak(u); } catch {} };
+  const show = (text, cls = '', mic = false) => { $('#vs').className = 'vbox ' + cls + (mic ? ' on' : ''); $('#vs .vtx').innerHTML = text; };
+  const drawFeed = () => { $('#vfeed').innerHTML = feed.slice(0, 20).map((f) => `<div class="li"><span class="tag ${f.ok ? 'ok' : 'er'}">${f.ok ? 'принято' : 'ошибка'}</span><span class="mono">${esc(f.track)}</span><span style="flex:1">${esc(f.text)}</span><small style="color:var(--mut)">${f.t}</small></div>`).join('') || '<div class="empty">Пока пусто</div>'; };
+  const stopRec = () => { if (st.rec) { try { st.rec.onresult = st.rec.onend = st.rec.onerror = null; st.rec.abort(); } catch {} st.rec = null; } };
+  const reset = (text = 'Пикните следующий трек-код') => { clearTimeout(st.timer); stopRec(); Object.assign(st, { track: '', code: null, client: null, phase: 'idle' }); $('#vt').value = ''; show(text); $('#vt').focus(); };
+  const alive = () => document.body.contains($('#vs'));
+  // слушаем один ответ; onText получает варианты распознавания
+  const listen = (onText) => {
+    stopRec(); if (!SR || !alive()) return;
+    const r = new SR(); r.lang = 'ru-RU'; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
+    let got = false;
+    r.onresult = (e) => { got = true; const alts = [...e.results[0]].map((a) => a.transcript); onText(alts); };
+    r.onerror = (e) => { if (e.error === 'not-allowed') show('Нет доступа к микрофону. Разрешите микрофон для сайта в настройках браузера.', 'er'); };
+    r.onend = () => { if (st.rec === r) st.rec = null; if (!got && alive() && (st.phase === 'code' || st.phase === 'confirm')) setTimeout(() => { if (st.rec == null && (st.phase === 'code' || st.phase === 'confirm')) listen(onText); }, 200); };
+    st.rec = r; try { r.start(); } catch {}
+  };
+  // \b в JS не работает с кириллицей, поэтому границы слов — пробелы
+  const NO = /(^|\s)(нет|не так|отмен|стоп|неверно|заново|повтор)/i, YES = /(^|\s)(да|принять|принимай|верно|правильно|ок|окей)(\s|$)/i;
+  const askCode = (hint = '') => {
+    st.phase = 'code'; st.code = null; st.client = null; clearTimeout(st.timer);
+    show(`<b class="mono">${esc(st.track)}</b><br>${hint ? esc(hint) + '<br>' : ''}Скажите номер клиента…`, '', true);
+    listen(onCode);
+  };
+  const onCode = async (alts) => {
+    const n = alts.map(voiceNumber).find((x) => x != null);
+    if (n == null) { beep(false); return askCode(`Не понял: «${alts[0] || ''}». Повторите`); }
+    await pickCode(n, alts[0]);
+  };
+  const pickCode = async (n, heard = '') => {
+    st.code = n;
+    let cl = null;
+    try { cl = (await api('GET', '/finance/client/' + n)).client; } catch {}
+    st.client = cl;
+    if (!cl) {
+      st.phase = 'confirm';
+      show(`<b class="mono">${esc(st.track)}</b><br>Клиента <b>EXPO${n}</b> нет в базе${heard ? ` (услышал «${esc(heard)}»)` : ''}.<br>Скажите «да», чтобы создать клиента и принять, или «нет», чтобы повторить.`, 'wr', true);
+      say(`Клиента ${n} нет. Создать?`);
+      setTimeout(() => listen(onConfirm), 1500);
+      return;
+    }
+    st.phase = 'confirm';
+    show(`<b class="mono">${esc(st.track)}</b> → <b style="font-size:30px">EXPO${n}</b><br>${esc(cl.first_name || 'без имени')}<br><small>Принимаю через секунду. «Нет» — отмена</small>`, 'ok', true);
+    say(String(n));
+    clearTimeout(st.timer); st.timer = setTimeout(() => save(false), 1800);
+    listen(onConfirm);
+  };
+  const onConfirm = (alts) => {
+    const t = alts.join(' ');
+    if (NO.test(t)) { beep(false); return askCode('Отменено. Повторите номер'); }
+    if (YES.test(t)) return save(!st.client);
+    const n = alts.map(voiceNumber).find((x) => x != null); // сказали другой номер — берём его
+    if (n != null && n !== st.code) { clearTimeout(st.timer); return pickCode(n, alts[0]); }
+    if (st.phase === 'confirm') listen(onConfirm);
+  };
+  const save = async (create) => {
+    if (st.phase !== 'confirm' || st.code == null) return;
+    if (!st.client && !create) return; // неизвестного клиента создаём только по «да»
+    st.phase = 'saving'; clearTimeout(st.timer); stopRec();
+    const track = st.track, code = st.code;
+    try {
+      const r = await api('POST', '/receive', { track, client_code: String(code), branch_id: brVal() || undefined, auto_create: create || undefined });
+      beep(true); say('Принято');
+      feed.unshift({ ok: 1, track: r.track, text: `EXPO${r.client_code} ${r.client_name || ''}${r.client_created ? ' (новый клиент)' : ''}`, t: new Date().toLocaleTimeString('ru-RU') });
+      drawFeed(); reset(`✅ Принято: ${esc(r.track)} → EXPO${esc(r.client_code)}. Пикните следующий трек-код`);
+    } catch (err) {
+      beep(false); say('Ошибка');
+      feed.unshift({ ok: 0, track, text: err.message, t: new Date().toLocaleTimeString('ru-RU') }); drawFeed();
+      reset(`<span style="color:var(--er)">${esc(err.message)}</span><br>Пикните следующий трек-код`);
+    }
+  };
+  const startTrack = async () => {
+    const tr = trackNorm($('#vt').value); if (!tr) return;
+    clearTimeout(st.timer); stopRec(); st.track = tr; $('#vt').value = tr;
+    // трек уже принят или выдан — говорить номер не нужно
+    try {
+      const rows = await api('GET', '/parcels?limit=5&q=' + encodeURIComponent(tr));
+      const p = rows.find((x) => x.track === tr);
+      if (p && p.status !== 'in_transit') { beep(false); say('Уже принят'); feed.unshift({ ok: 0, track: tr, text: `уже ${p.status === 'issued' ? 'выдан' : 'на складе'}${p.client_code ? ', EXPO' + p.client_code : ''}`, t: new Date().toLocaleTimeString('ru-RU') }); drawFeed(); return reset(`<span style="color:var(--er)">Трек ${esc(tr)} уже ${p.status === 'issued' ? 'выдан' : 'принят'}${p.client_code ? ' (EXPO' + p.client_code + ')' : ''}</span>. Пикните следующий`); }
+    } catch {}
+    beep(true); askCode();
+  };
+  $('#vt').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); startTrack(); } };
+  $('#vr').onclick = () => { if (st.track) askCode(); else $('#vt').focus(); };
+  $('#vx').onclick = () => reset('Отменено. Пикните трек-код');
+  $('#vmf').onsubmit = (e) => { e.preventDefault(); const n = voiceNumber($('#vc').value); if (!st.track) { st.track = trackNorm($('#vt').value); } if (!st.track || n == null) return; $('#vc').value = ''; st.phase = 'confirm'; pickCode(n); };
+  // уходим со страницы — выключаем микрофон
+  const off = () => setTimeout(() => { if (!alive()) { clearTimeout(st.timer); stopRec(); try { speechSynthesis.cancel(); } catch {} window.removeEventListener('hashchange', off); } }, 0);
+  window.addEventListener('hashchange', off);
+};
 VIEWS.weighing = async (el) => {
   head('Взвешивание', 'Индивидуально по каждой посылке или общим весом партиями');
   let mode = 'batch', data = null, group = null;
