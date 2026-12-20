@@ -22,7 +22,7 @@ input:focus{border-color:var(--acc)}
 .login{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px}.staff{color:var(--mut);font-size:14px;text-decoration:none;padding:8px 12px}.staff:hover{color:var(--acc)}.login form{width:100%;max-width:400px;display:grid;gap:12px;padding:22px}
 .brand{display:flex;gap:10px;align-items:center;font-weight:800;font-size:18px}.logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#2f6bff,#8a3bff);display:grid;place-items:center;color:#fff;font-weight:800}
 /* каркас */
-.app{max-width:1500px;margin:0 auto;padding:14px 14px calc(92px + env(safe-area-inset-bottom))}
+.app{max-width:1500px;margin:0 auto;padding:14px 14px calc(120px + env(safe-area-inset-bottom))}
 .side{display:none}
 .topb{display:flex;align-items:center;gap:10px;margin:2px 2px 12px}.topb .hi{flex:1;min-width:0}.topb small{display:block;color:var(--mut);font-size:13px}.topb b{font-size:20px}
 .ib{width:42px;height:42px;border-radius:14px;background:var(--card);border:1px solid var(--bd);display:grid;place-items:center;cursor:pointer;font-size:18px;color:var(--tx)}
@@ -34,7 +34,7 @@ input:focus{border-color:var(--acc)}
 .ready{display:flex;gap:14px;align-items:center}.ready.on{background:linear-gradient(135deg,#12a37a22,#12a37a08);border-color:#12a37a55}
 .ready .n{font-size:38px;font-weight:800;color:var(--ok);min-width:52px;text-align:center}.ready.off .n{color:var(--mut)}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.steps{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 .st{border-radius:16px;padding:10px 12px;background:var(--card);border:1px solid var(--bd);cursor:pointer}.st .v{font-size:24px;font-weight:800}.st small{color:var(--mut)}
 .st.a{background:linear-gradient(135deg,#e59b0022,transparent);border-color:#e59b0055}
 .addr{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;line-height:1.55;background:var(--in);border-radius:12px;padding:10px 12px;margin:4px 0 10px;white-space:pre-wrap;word-break:break-word}
@@ -115,21 +115,22 @@ function register(){
  $('#rf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/auth/register',{name:$('#rn').value,phone:$('#rp').value,password:$('#rpw').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';welcome=r.client.code;main()}catch(x){$('#re').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
 }
 let welcome=null;
-const ICON={on_stock:'🏬',in_transit:'🚚',issued:'✅'};
+const ICON={on_stock:'🏬',in_transit:'🚚',issued:'✅',expected:'📝'};
+const stOf=(p)=>p.status==='in_transit'&&p.self?'expected':p.status; // «Ожидается» — трек, который клиент добавил сам
 function parcelRow(p){
  let sub,tag,bar='';
  if(p.status==='on_stock'){const n=days(p.received_at);sub=`На складе ${dn(n)} · пришёл ${dd(p.received_at)}`;tag='<span class="tag s">Забрать</span>';bar=`<div class="bar${n>=14?' late':''}"><i style="width:${Math.min(100,Math.max(6,n/14*100))}%"></i></div>`}
- else if(p.status==='in_transit'){sub=p.self?'Вы добавили заранее · ждём на складе':`В пути с ${dd(p.shipped_at)}`;tag=p.self?`<span class="tag w">Ожидается</span><button class="x" data-del="${esc(p.track)}" title="Удалить">✕</button>`:'<span class="tag w">В пути</span>'}
- else{sub=`Получен ${dd(p.issued_at||p.received_at)}`;tag='<span class="tag i">Получен</span>'}
- return `<div class="pk"><div class="ic">${p.self&&p.status==='in_transit'?'📝':ICON[p.status]}</div><div class="t"><b>${esc(p.track)}</b><small>${sub}</small>${bar}</div>${tag}</div>`;
+ else if(p.status==='in_transit'){sub=p.self?`Вы добавили ${dd(p.shipped_at)} · ждём отправку из Китая`:`Отправлен из Китая ${dd(p.shipped_at)}`;tag=p.self?`<span class="tag w">Ожидается</span><button class="x" data-del="${esc(p.track)}" title="Удалить">✕</button>`:'<span class="tag w">В пути</span>'}
+ else{sub=`Выдан ${dd(p.issued_at||p.received_at)}`;tag='<span class="tag i">Выдан</span>'}
+ return `<div class="pk"><div class="ic">${ICON[stOf(p)]}</div><div class="t"><b>${esc(p.track)}</b><small>${sub}</small>${bar}</div>${tag}</div>`;
 }
 function parcelsCard(full){
  const all=D.parcels;let list=all;
- if(full){if(filt!=='all')list=list.filter(p=>p.status===filt);if(q){const s=q.toUpperCase().replace(/[^A-Z0-9]/g,'');list=list.filter(p=>p.track.replace(/[^A-Z0-9]/g,'').includes(s))}}
+ if(full){if(filt!=='all')list=list.filter(p=>stOf(p)===filt);if(q){const s=q.toUpperCase().replace(/[^A-Z0-9]/g,'');list=list.filter(p=>p.track.replace(/[^A-Z0-9]/g,'').includes(s))}}
  else list=all.filter(p=>p.status!=='issued').slice(0,8);
- const cnt=(s)=>all.filter(p=>p.status===s).length;
- return `<div class="card c-parc"><h3>${full?'Все посылки':'Мои посылки'} <span class="badge">${full?all.length:cnt('on_stock')+cnt('in_transit')}</span></h3>
-  ${full?`<input id="q" placeholder="🔎 Найти по трек-коду" value="${esc(q)}" style="margin-bottom:10px"><div class="seg">${[['all','Все'],['on_stock','На складе'],['in_transit','В пути'],['issued','Получены']].map(([k,n])=>`<button data-f="${k}" class="${filt===k?'on':''}">${n}</button>`).join('')}</div>`:''}
+ const cnt=(s)=>all.filter(p=>stOf(p)===s).length;
+ return `<div class="card c-parc"><h3>${full?'Все посылки':'Мои посылки'} <span class="badge">${full?all.length:cnt('on_stock')+cnt('in_transit')+cnt('expected')}</span></h3>
+  ${full?`<input id="q" placeholder="🔎 Найти по трек-коду" value="${esc(q)}" style="margin-bottom:10px"><div class="seg">${[['all','Все'],['expected','Ожидается'],['in_transit','В пути'],['on_stock','На складе'],['issued','Выдан']].map(([k,n])=>`<button data-f="${k}" class="${filt===k?'on':''}">${n}</button>`).join('')}</div>`:''}
   <div id="pl">${list.map(parcelRow).join('')||`<div class="empty">${full?'Ничего не найдено':'Сейчас посылок в пути и на складе нет'}</div>`}</div>
   ${!full&&all.length?`<button class="btn sec" data-go="parcels" style="margin-top:8px;width:100%">Все посылки и поиск →</button>`:''}
   <form class="add" id="addf"><input id="addt" placeholder="Добавить трек-код заранее" autocomplete="off" autocapitalize="characters"><button class="btn sec">➕</button></form><div id="addm" style="margin-top:8px"></div>
@@ -166,8 +167,8 @@ function view(){
    <div class="card ready c-ready ${ready?'on':'off'}"><div class="n">${ready}</div><div style="flex:1;min-width:0"><b>${ready?'Готово к выдаче':'На складе пока ничего нет'}</b><br>
     <small class="mut">${ready?(c.wh_hours?'Склад: '+esc(c.wh_hours):'Можно забирать')+(c.wh_address?' · '+esc(c.wh_address):''):'Как только посылка придёт, она появится здесь'+(me.telegram?' и в Telegram':'')}</small>
     ${ready&&(c.wh_address||c.wh_phone)?`<div class="btns">${c.wh_address?`<a class="btn" href="${esc(mapHref(c))}" target="_blank" rel="noopener">📍 Маршрут</a>`:''}${c.wh_phone?`<a class="btn sec" href="${esc(phoneHref(c.wh_phone))}">📞 Позвонить</a>`:''}</div>`:''}
-    <div class="dsteps"><span>🚚 В пути <b>${me.in_transit}</b></span><span>🏬 На складе <b>${me.on_stock}</b></span><span>✅ Получено <b>${me.issued}</b></span></div></div></div>
-   <div class="steps c-steps"><div class="st" data-go="parcels" data-fl="in_transit"><small>🚚 В пути</small><div class="v">${me.in_transit}</div></div><div class="st a" data-go="parcels" data-fl="on_stock"><small>🏬 На складе</small><div class="v">${me.on_stock}</div></div><div class="st" data-go="parcels" data-fl="issued"><small>✅ Получено</small><div class="v">${me.issued}</div></div></div>
+    <div class="dsteps"><span>📝 Ожидается <b>${me.expected}</b></span><span>🚚 В пути <b>${me.in_transit}</b></span><span>🏬 На складе <b>${me.on_stock}</b></span><span>✅ Выдан <b>${me.issued}</b></span></div></div></div>
+   <div class="steps c-steps"><div class="st" data-go="parcels" data-fl="expected"><small>📝 Ожидается</small><div class="v">${me.expected}</div></div><div class="st" data-go="parcels" data-fl="in_transit"><small>🚚 В пути</small><div class="v">${me.in_transit}</div></div><div class="st a" data-go="parcels" data-fl="on_stock"><small>🏬 На складе</small><div class="v">${me.on_stock}</div></div><div class="st" data-go="parcels" data-fl="issued"><small>✅ Выдан</small><div class="v">${me.issued}</div></div></div>
    ${me.telegram?'':`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;grid-column:1/-1"><span style="flex:1;min-width:200px">🔔 Подключите Telegram — пришлём сообщение, когда товар придёт на склад</span><button class="btn" data-tg="1">Подключить</button></div>`}
    ${parcelsCard(false)}
    ${chinaCard()||`<div class="c-addr">${warehouseCard()}</div>`}
@@ -175,7 +176,7 @@ function view(){
   </div>`}
  if(tab==='parcels')return `<div class="grid fade">${parcelsCard(true)}</div>`;
  if(tab==='store')return `<div class="grid two fade">${chinaCard()}${warehouseCard()}${!c.china_address&&!c.wh_address&&!c.wh_phone?'<div class="card empty">Адрес склада скоро появится здесь</div>':''}</div>`;
- return `<div class="grid two fade"><div class="grid"><div class="card"><h3>Профиль</h3><div class="pk"><div class="t"><small>Имя</small><b style="font-family:inherit">${esc(me.first_name)||'—'}</b></div></div><div class="pk"><div class="t"><small>Телефон</small><b style="font-family:inherit">${esc(me.phone)||'—'}</b></div></div><div class="pk"><div class="t"><small>Личный код</small><b style="font-family:inherit">EXPO${me.code}</b></div></div></div>${tgCard()}</div>
+ return `<div class="grid two fade"><div class="grid"><div class="card"><h3>Профиль</h3><form class="pk" id="nmf"><div class="t"><small>Имя</small><input id="nm" value="${esc(me.first_name)}" placeholder="Напишите ваше имя" autocomplete="name" style="margin-top:4px"></div><button class="btn sec" style="align-self:flex-end">Сохранить</button></form><div id="nmm"></div><div class="pk"><div class="t"><small>Телефон</small><b style="font-family:inherit">${esc(me.phone)||'—'}</b></div></div><div class="pk"><div class="t"><small>Личный код</small><b style="font-family:inherit">EXPO${me.code}</b></div></div></div>${tgCard()}</div>
   <div class="grid"><div class="card"><h3>Сменить пароль</h3><form id="pwf" style="display:grid;gap:8px"><label class="f">Текущий пароль<input id="pwo" type="password" required autocomplete="current-password"></label><label class="f">Новый пароль<input id="pwn" type="password" required minlength="6" autocomplete="new-password"></label><button class="btn">Сохранить</button><div id="pwm"></div></form></div>
   <div class="card"><h3>Оформление</h3><div class="btns" style="margin-top:0"><button class="btn sec" data-th="light">☀️ Светлая</button><button class="btn sec" data-th="dark">🌙 Тёмная</button></div></div>
   <div class="card"><h3>Приложение на телефоне</h3><small class="mut">iPhone: в Safari нажмите «Поделиться» → «На экран Домой». Android: в Chrome меню ⋮ → «Добавить на главный экран». Кабинет будет открываться как приложение.</small></div>
@@ -204,6 +205,7 @@ function bind(){
  if($('#q'))$('#q').oninput=(e)=>{q=e.target.value;const pos=e.target.selectionStart;paint();const i=$('#q');i.focus();i.setSelectionRange(pos,pos)};
  if($('#addf'))$('#addf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/tracks',{track:$('#addt').value});await load();$('#addm').innerHTML=`<div class="msg ok">Добавлен: <b>${esc(r.track)}</b></div>`}catch(x){$('#addm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Удалить трек-код '+b.dataset.del+' из ожидаемых?'))return;try{await api('/tracks/delete',{track:b.dataset.del});await load()}catch(x){alert(x.message)}});
+ if($('#nmf'))$('#nmf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/name',{name:$('#nm').value});D.me.first_name=r.name;paint();$('#nmm').innerHTML='<div class="msg ok">Имя сохранено</div>'}catch(x){$('#nmm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  if($('#pwf'))$('#pwf').onsubmit=async(e)=>{e.preventDefault();try{await api('/password',{old:$('#pwo').value,password:$('#pwn').value});$('#pwo').value=$('#pwn').value='';$('#pwm').innerHTML='<div class="msg ok">Пароль изменён</div>'}catch(x){$('#pwm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  if($('#tgoff'))$('#tgoff').onclick=async()=>{if(!confirm('Отключить Telegram? Уведомления о товарах перестанут приходить.'))return;try{await api('/telegram-unlink',{});await load()}catch(x){$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
 }
