@@ -51,7 +51,7 @@ const kb = (rows) => ({ reply_markup: { inline_keyboard: rows } });
 async function download(fileId) {
   const f = await tg('getFile', { file_id: fileId });
   const res = await fetch(`${API}/file/bot${TOKEN}/${f.file_path}`, { signal: AbortSignal.timeout(60000) });
-  if (!res.ok) throw new Error('Не удалось скачать фото из Telegram');
+  if (!res.ok) throw new Error('Не удалось скачать файл из Telegram');
   return Buffer.from(await res.arrayBuffer());
 }
 
@@ -137,8 +137,34 @@ const help = (chat, link) => send(chat,
   `Филиал: <b>${esc(link.branch || '—')}</b>\n\n` +
   '📷 Пришлите <b>фото накладной</b>: я найду трек-код, код клиента EXPO и сверю телефон. Приёмку подтверждаете кнопкой.\n' +
   '⌨️ Или напишите вручную: <code>трек-код код-клиента</code>, например <code>YT1234567890 686</code>\n\n' +
-  '📤 Чтобы выдать товары клиенту, нажмите кнопку <b>«📤 Выдача»</b> внизу.\n\n' +
+  '📤 Чтобы выдать товары клиенту, нажмите кнопку <b>«📤 Выдача»</b> внизу.\n' +
+  (['owner', 'branch_admin'].includes(link.role) ? '📄 Файл из Китая (.xlsx) просто пришлите сюда: трек-коды загрузятся как «В пути».\n' : '') + '\n' +
   '/logout — выйти из бота', STAFF_KB);
+
+// ---------- файл из Китая (как «Импорт отправлений» на сайте) ----------
+const isExcel = (d) => d && (/\.xlsx?$/i.test(d.file_name || '') || /spreadsheetml|ms-excel/.test(d.mime_type || ''));
+async function handleImportFile(msg, link) {
+  const chat = msg.chat.id, d = msg.document;
+  if (!['owner', 'branch_admin'].includes(link.role)) return send(chat, '⚠️ Загружать файл из Китая может главный администратор или администратор филиала.');
+  if (/\.xls$/i.test(d.file_name || '')) return send(chat, '⚠️ Это старый формат .xls. Откройте файл в Excel и сохраните как <b>.xlsx</b>, потом пришлите снова.');
+  if (d.file_size > 20 * 1024 * 1024) return send(chat, '⚠️ Файл больше 20 МБ, Telegram не даёт его скачать. Загрузите его на сайте в «Импорт отправлений».');
+  const wait = await send(chat, `⏳ Загружаю файл «${esc(d.file_name || 'файл')}»…`);
+  try {
+    const fd = new FormData();
+    fd.append('file', new Blob([await download(d.file_id)]), d.file_name || 'china.xlsx');
+    if (link.branch_id) fd.append('branch_id', String(link.branch_id));
+    const r = await site(link, 'POST', '/imports', fd, true);
+    const bad = (r.error_rows || []).filter((x) => x.reason !== 'Уже есть в базе').slice(0, 5);
+    return tg('editMessageText', { chat_id: chat, message_id: wait.message_id, parse_mode: 'HTML',
+      text: `✅ <b>Файл из Китая загружен</b>: «${esc(d.file_name || 'файл')}»\n\n` +
+        `Строк с трек-кодами: <b>${r.total}</b>\nДобавлено «В пути»: <b>${r.ok}</b>` +
+        (r.duplicates ? `\nУже были в базе или повторы: ${r.duplicates}` : '') +
+        (r.errors ? `\nОшибок: ${r.errors}${bad.length ? '\n' + bad.map((x) => `   • ${x.row ? 'строка ' + x.row + ': ' : ''}${esc(x.value)} — ${esc(x.reason)}`).join('\n') : ''}` : '') +
+        `\n\nТрек-коды, которые клиенты добавили сами, теперь «В пути». Отменить загрузку можно на сайте в «Импорт отправлений».` });
+  } catch (e) {
+    return tg('editMessageText', { chat_id: chat, message_id: wait.message_id, text: `⚠️ Файл не загружен: ${e.message}` });
+  }
+}
 
 // ---------- приёмка ----------
 const pending = new Map(); // id -> { chat, track, code, photo, phone, t }
@@ -905,6 +931,7 @@ async function handleMessage(msg) {
     mode.set(chat, 'receive'); issues.delete(chat);
     return send(chat, '📥 <b>Режим приёмки.</b> Пришлите фото накладной или <code>трек-код код-клиента</code>.', STAFF_KB);
   }
+  if (isExcel(msg.document)) return handleImportFile(msg, link);
   const photo = msg.photo?.length ? msg.photo[msg.photo.length - 1].file_id
     : msg.document && /^image\//.test(msg.document.mime_type || '') ? msg.document.file_id : null;
   if (mode.get(chat) === 'issue') {

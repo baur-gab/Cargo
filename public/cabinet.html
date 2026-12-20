@@ -119,10 +119,10 @@ const ICON={on_stock:'🏬',in_transit:'🚚',issued:'✅',expected:'📝'};
 const stOf=(p)=>p.status==='in_transit'&&p.self?'expected':p.status; // «Ожидается» — трек, который клиент добавил сам
 function parcelRow(p){
  let sub,tag,bar='';
- if(p.status==='on_stock'){const n=days(p.received_at);sub=`На складе ${dn(n)} · пришёл ${dd(p.received_at)}`;tag='<span class="tag s">Забрать</span>';bar=`<div class="bar${n>=14?' late':''}"><i style="width:${Math.min(100,Math.max(6,n/14*100))}%"></i></div>`}
- else if(p.status==='in_transit'){sub=p.self?`Вы добавили ${dd(p.shipped_at)} · ждём отправку из Китая`:`Отправлен из Китая ${dd(p.shipped_at)}`;tag=p.self?`<span class="tag w">Ожидается</span><button class="x" data-del="${esc(p.track)}" title="Удалить">✕</button>`:'<span class="tag w">В пути</span>'}
- else{sub=`Выдан ${dd(p.issued_at||p.received_at)}`;tag='<span class="tag i">Выдан</span>'}
- return `<div class="pk"><div class="ic">${ICON[stOf(p)]}</div><div class="t"><b>${esc(p.track)}</b><small>${sub}</small>${bar}</div>${tag}</div>`;
+ if(p.status==='on_stock'){const n=days(p.received_at);sub=`На складе ${dn(n)}`;tag='<span class="tag s">Забрать</span>';bar=`<div class="bar${n>=14?' late':''}"><i style="width:${Math.min(100,Math.max(6,n/14*100))}%"></i></div>`}
+ else if(p.status==='in_transit'){sub=p.self?'Ждём отправку из Китая':'';tag=p.self?`<span class="tag w">Ожидается</span><button class="x" data-del="${esc(p.track)}" title="Удалить">✕</button>`:'<span class="tag w">В пути</span>'}
+ else{sub='';tag='<span class="tag i">Выдан</span>'}
+ return `<div class="pk"><div class="ic">${ICON[stOf(p)]}</div><div class="t"><b>${esc(p.track)}</b>${sub?`<small>${sub}</small>`:''}${bar}</div>${tag}</div>`;
 }
 function parcelsCard(full){
  const all=D.parcels;let list=all;
