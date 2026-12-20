@@ -18,6 +18,9 @@ const UNDO_TEXT = {
   'parcel.reassign': 'товар вернётся прежнему клиенту',
   'import.manual': 'трек-код, добавленный вручную, удалится',
   'client.create': 'клиент удалится (только если у него нет товаров и оплат)',
+  'issue.edit': 'оплата и скидка выдачи вернутся к прежним',
+  'issue.return': 'товар снова будет выдан по этой выдаче',
+  'parcel.rename': 'трек-код вернётся к прежнему',
 };
 
 async function delAudit(c, sql, params) { await c.query(`DELETE FROM audit_log WHERE ${sql}`, params); }
@@ -32,7 +35,7 @@ async function undoIssue(c, issueId, onlyTrack = null) {
   if (!left && iss) {
     // выдача отменена целиком: оплата при ней — часть операции
     await c.query('DELETE FROM payments WHERE issue_id=$1', [issueId]);
-    await delAudit(c, `action IN ('finance.payment','finance.discount','issue.complete') AND details->>'issue_id'=$1`, [String(issueId)]);
+    await delAudit(c, `action IN ('finance.payment','finance.discount','issue.edit','issue.complete') AND details->>'issue_id'=$1`, [String(issueId)]);
     await c.query('DELETE FROM issues WHERE id=$1', [issueId]);
   } else if (iss) await c.query('UPDATE issues SET scanned=GREATEST(0,scanned-$2) WHERE id=$1', [issueId, ps.length]);
   return `выдача отменена, товаров снова на складе: ${ps.length}`;
@@ -108,6 +111,35 @@ async function undoOne(c, a, logOnly) {
       if (Number(used.n)) fail('У клиента уже есть товары или оплаты. Удалите клиента в разделе «Клиенты»');
       const cl = (await c.query('DELETE FROM clients WHERE id=$1 RETURNING code', [id])).rows[0];
       return cl ? `клиент EXPO${cl.code} удалён` : 'клиент уже удалён';
+    }
+    case 'issue.edit': {
+      const id = Number(d.issue_id);
+      if (!(await c.query('SELECT 1 FROM issues WHERE id=$1', [id])).rows[0]) return 'выдача уже отменена';
+      const cur = (await c.query('SELECT id FROM payments WHERE issue_id=$1', [id])).rows.map((x) => x.id);
+      const mine = (d.new_ids || []).map(Number);
+      if (cur.some((x) => !mine.includes(x))) fail('После этого изменения оплату выдачи меняли ещё раз. Сначала отмените более позднее изменение');
+      await c.query('DELETE FROM payments WHERE issue_id=$1', [id]);
+      const iss = (await c.query('SELECT client_id,branch_id FROM issues WHERE id=$1', [id])).rows[0];
+      for (const x of d.old_rows || []) await c.query('INSERT INTO payments(id,client_id,branch_id,amount,method,comment,issue_id,user_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+        [x.id, iss.client_id, iss.branch_id, x.amount, x.method, x.comment || '', id, x.user_id, x.created_at]);
+      return `оплата выдачи вернулась: ${d.old_paid} ₸, скидка ${d.old_discount} ₸`;
+    }
+    case 'issue.return': {
+      const p = (await c.query('SELECT * FROM parcels WHERE track=$1 FOR UPDATE', [norm(a.entity_id)])).rows[0];
+      if (!p) return 'трек уже удалён';
+      if (p.status !== 'on_stock') fail(`Трек ${p.track} уже не на складе`);
+      if (!(await c.query('SELECT 1 FROM issues WHERE id=$1', [Number(d.issue_id)])).rows[0]) fail('Эта выдача уже отменена');
+      await c.query(`UPDATE parcels SET status='issued', issue_id=$2, issued_at=$3, issued_by=$4 WHERE id=$1`, [p.id, Number(d.issue_id), d.issued_at || new Date(), d.issued_by || null]);
+      await c.query('UPDATE issues SET scanned=scanned+1 WHERE id=$1', [Number(d.issue_id)]);
+      return `трек ${p.track} снова выдан`;
+    }
+    case 'parcel.rename': {
+      const p = (await c.query('SELECT * FROM parcels WHERE track=$1 FOR UPDATE', [norm(a.entity_id)])).rows[0];
+      if (!p) return 'трек уже удалён';
+      if ((await c.query('SELECT 1 FROM parcels WHERE track=$1', [d.old])).rows[0]) fail(`Трек ${d.old} уже есть в базе`);
+      await c.query('UPDATE parcels SET track=$2 WHERE id=$1', [p.id, d.old]);
+      await c.query(`UPDATE audit_log SET entity_id=$2 WHERE entity='parcel' AND entity_id=$1 AND id<>$3`, [p.track, d.old, a.id]);
+      return `трек снова ${d.old}`;
     }
     default:
       if (!logOnly) fail('Эту операцию нельзя отменить автоматически');

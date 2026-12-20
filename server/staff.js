@@ -994,6 +994,92 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
   res.json(out);
 }));
 
+// ---------- документы приёма и выдачи (открываются из «Истории операций») ----------
+// смотреть — все сотрудники; менять — главный администратор и администратор филиала. Каждое изменение — отдельная строка истории.
+r.get('/docs/parcel/:track', wrap(async (req, res) => {
+  const p = (await pool.query(
+    `SELECT p.id,p.track,p.status,p.received_at,p.issued_at,p.issue_id,p.photo_id,p.weighing_id,ru.full_name received_by_name,iu.full_name issued_by_name,
+        c.id client_id,c.code client_code,c.first_name client_name,
+        w.weight_kg::float w_kg,w.amount::float w_amount,w.price_per_kg::float w_rate,w.items_count w_items,w.mode w_mode,w.created_at w_at
+       FROM parcels p LEFT JOIN users ru ON ru.id=p.received_by LEFT JOIN users iu ON iu.id=p.issued_by LEFT JOIN clients c ON c.id=p.client_id
+       LEFT JOIN weighings w ON w.id=p.weighing_id WHERE p.track=$1`, [normTrack(req.params.track)])).rows[0];
+  if (!p) throw new HttpError(404, 'NOT_FOUND', 'Трек не найден (возможно, удалён)');
+  res.json({ ...p, can_edit: [OWNER, BA].includes(req.user.role) });
+}));
+r.patch('/docs/parcel/:track', roles(OWNER, BA), wrap(async (req, res) => {
+  const old = normTrack(req.params.track), nt = normTrack(req.body.track);
+  if (!nt || nt.length < 5) throw new HttpError(400, 'VALIDATION', 'Введите трек-код');
+  const out = await tx(async (c) => {
+    const p = (await c.query('SELECT id,track FROM parcels WHERE track=$1 FOR UPDATE', [old])).rows[0];
+    if (!p) throw new HttpError(404, 'NOT_FOUND', 'Трек не найден');
+    if (nt === p.track) return { track: nt };
+    if ((await c.query('SELECT 1 FROM parcels WHERE track=$1', [nt])).rows[0]) throw new HttpError(409, 'DUPLICATE', `Трек ${nt} уже есть в базе`);
+    await c.query('UPDATE parcels SET track=$2 WHERE id=$1', [p.id, nt]);
+    await c.query(`UPDATE audit_log SET entity_id=$2 WHERE entity='parcel' AND entity_id=$1`, [p.track, nt]); // история товара остаётся при нём
+    await audit(c, req.user.id, 'parcel.rename', 'parcel', nt, { old: p.track, new: nt });
+    return { track: nt };
+  });
+  res.json(out);
+}));
+
+async function issueDoc(q, id) {
+  const iss = (await q.query(
+    `SELECT i.id,i.created_at,i.expected,i.scanned,i.client_id,c.code client_code,c.first_name client_name,u.full_name user_name,o.full_name override_name
+       FROM issues i JOIN clients c ON c.id=i.client_id LEFT JOIN users u ON u.id=i.user_id LEFT JOIN users o ON o.id=i.override_by WHERE i.id=$1`, [id])).rows[0];
+  if (!iss) throw new HttpError(404, 'NOT_FOUND', 'Выдача не найдена (возможно, отменена)');
+  const parcels = (await q.query(`SELECT p.track,p.weighing_id FROM parcels p WHERE p.issue_id=$1 ORDER BY p.track`, [id])).rows;
+  // взвешивания выданных товаров; сумма за выдачу — их доля по числу выданных товаров
+  const weighings = (await q.query(
+    `SELECT w.id,w.weight_kg::float weight_kg,COALESCE(w.amount,0)::float amount,w.price_per_kg::float rate,w.created_at,
+        (SELECT count(*)::int FROM parcels x WHERE x.weighing_id=w.id) n, (SELECT count(*)::int FROM parcels x WHERE x.weighing_id=w.id AND x.issue_id=$1) here
+       FROM weighings w WHERE w.id IN (SELECT weighing_id FROM parcels WHERE issue_id=$1) ORDER BY w.id`, [id])).rows;
+  const payments = (await q.query('SELECT id,amount::float amount,method,created_at FROM payments WHERE issue_id=$1 ORDER BY id', [id])).rows;
+  const due = Math.round(weighings.reduce((s, w) => s + (w.n ? (w.amount * w.here) / w.n : 0), 0));
+  const paid = payments.filter((x) => x.method !== 'discount').reduce((s, x) => s + x.amount, 0);
+  const discount = payments.filter((x) => x.method === 'discount').reduce((s, x) => s + x.amount, 0);
+  const method = payments.find((x) => x.method !== 'discount')?.method || 'cash';
+  return { ...iss, parcels, weighings, payments, due, paid: Math.round(paid), discount: Math.round(discount), method, debt: (await fin.clientDebt(q, iss.client_id)).debt };
+}
+r.get('/docs/issue/:id', wrap(async (req, res) => {
+  res.json({ ...(await issueDoc(pool, Number(req.params.id))), methods: fin.METHODS, can_edit: [OWNER, BA].includes(req.user.role) });
+}));
+// изменить оплату и скидку выдачи: старые строки оплаты этой выдачи заменяются новыми (для отмены старые сохраняются в истории)
+r.put('/docs/issue/:id/payment', roles(OWNER, BA), wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const num = (v) => Math.round(Number(String(v ?? '').replace(',', '.').replace(/\s/g, '')) || 0);
+  const amount = num(req.body.amount), discount = num(req.body.discount);
+  if (amount < 0 || discount < 0 || amount > 1e9 || discount > 1e9) throw new HttpError(400, 'VALIDATION', 'Проверьте суммы');
+  const method = fin.METHODS[req.body.method] ? req.body.method : 'cash';
+  const out = await tx(async (c) => {
+    const iss = (await c.query('SELECT * FROM issues WHERE id=$1 FOR UPDATE', [id])).rows[0];
+    if (!iss) throw new HttpError(404, 'NOT_FOUND', 'Выдача не найдена');
+    const old = (await c.query('DELETE FROM payments WHERE issue_id=$1 RETURNING *', [id])).rows;
+    const ins = async (a, m, comment) => (await c.query('INSERT INTO payments(client_id,branch_id,amount,method,comment,issue_id,user_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+      [iss.client_id, iss.branch_id, a, m, comment, id, req.user.id, old[0]?.created_at || iss.created_at])).rows[0].id;
+    const ids = [];
+    if (amount > 0) ids.push(await ins(amount, method, 'изменено в документе выдачи'));
+    if (discount > 0) ids.push(await ins(discount, 'discount', 'скидка при выдаче'));
+    const sum = (m) => Math.round(old.filter((x) => (m ? x.method === 'discount' : x.method !== 'discount')).reduce((s, x) => s + Number(x.amount), 0));
+    await audit(c, req.user.id, 'issue.edit', 'client', iss.client_id, { issue_id: id, old_paid: sum(false), old_discount: sum(true), paid: amount, discount, method, new_ids: ids,
+      old_rows: old.map((x) => ({ id: x.id, amount: Number(x.amount), method: x.method, comment: x.comment, user_id: x.user_id, created_at: x.created_at })) });
+    return issueDoc(c, id);
+  });
+  res.json(out);
+}));
+// вернуть один товар из выдачи на склад
+r.post('/docs/issue/:id/return', roles(OWNER, BA), wrap(async (req, res) => {
+  const id = Number(req.params.id), t = normTrack(req.body.track);
+  const out = await tx(async (c) => {
+    const p = (await c.query(`SELECT * FROM parcels WHERE track=$1 AND issue_id=$2 FOR UPDATE`, [t, id])).rows[0];
+    if (!p) throw new HttpError(404, 'NOT_FOUND', 'Этого товара нет в выдаче');
+    await c.query(`UPDATE parcels SET status='on_stock', issue_id=NULL, issued_at=NULL, issued_by=NULL WHERE id=$1`, [p.id]);
+    await c.query('UPDATE issues SET scanned=GREATEST(0,scanned-1) WHERE id=$1', [id]);
+    await audit(c, req.user.id, 'issue.return', 'parcel', p.track, { issue_id: id, issued_at: p.issued_at, issued_by: p.issued_by, client_code: (await c.query('SELECT code FROM clients WHERE id=$1', [p.client_id])).rows[0]?.code });
+    return issueDoc(c, id);
+  });
+  res.json(out);
+}));
+
 // ---------- журнал ----------
 // поиск в журнале по-русски: «выдача», «оплата», «клиент»… → коды действий
 const AUDIT_WORDS = {
@@ -1001,7 +1087,7 @@ const AUDIT_WORDS = {
   'оплат': ['finance.payment', 'finance.payment_cancel'], 'тариф': ['finance.tariff'], 'клиент': ['client.create', 'client.update', 'client.delete', 'client.import'],
   'удал': ['client.delete', 'parcel.delete', 'import.delete_parcels', 'photo.delete', 'finance.payment_cancel'], 'сотрудник': ['user.create', 'user.update', 'telegram.login'],
   'импорт': ['import.create', 'import.manual', 'import.delete_parcels', 'client.import'], 'telegram': ['settings.client_bot', 'settings.client_bot_off', 'client.telegram_link', 'client.telegram_link_self', 'client.telegram_unlink_self', 'client.telegram_linked', 'telegram.login', 'telegram.mailing'],
-  'рассыл': ['telegram.mailing'], 'копи': ['backup.create'], 'настрой': ['settings.update', 'settings.client_bot', 'settings.client_bot_off'], 'фото': ['photo.delete'], 'исправ': ['parcel.correct', 'weighing.correct', 'parcel.reassign'], 'перен': ['parcel.reassign'],
+  'рассыл': ['telegram.mailing'], 'копи': ['backup.create'], 'настрой': ['settings.update', 'settings.client_bot', 'settings.client_bot_off'], 'фото': ['photo.delete'], 'исправ': ['parcel.correct', 'weighing.correct', 'parcel.reassign'], 'перен': ['parcel.reassign'], 'документ': ['issue.edit', 'issue.return', 'parcel.rename'], 'скидк': ['finance.discount'],
 };
 const actionsByWord = (q) => { const l = q.toLowerCase(); return l.length < 3 ? [] : Object.entries(AUDIT_WORDS).filter(([k]) => k.startsWith(l) || l.startsWith(k)).flatMap(([, v]) => v); };
 r.get('/audit', roles(OWNER, BA), wrap(async (req, res) => {

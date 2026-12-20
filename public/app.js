@@ -1283,6 +1283,88 @@ const STATUS_RU = { in_transit: '«В пути»', on_stock: '«На склад�
 const FIELD_RU = { first_name: 'имя', phone: 'телефон', active: 'активен' };
 const yn = (v) => (v === true ? 'да' : v === false ? 'нет' : v);
 const money = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU') + ' ₸';
+// ---------- документы приёма и выдачи (из «Истории операций») ----------
+function docDialog(title) {
+  let dlg = $('#ddlg'); if (dlg) dlg.remove();
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="ddlg" class="dlg" style="width:min(640px,96vw)"><div class="row" style="justify-content:space-between;margin-bottom:10px;flex-wrap:nowrap"><b id="dtl" style="font-size:18px">${esc(title)}</b><button class="btn sec" type="button" id="dx" style="min-height:36px" aria-label="Закрыть">✕</button></div><div id="db"><div class="empty">Загрузка…</div></div></dialog>`);
+  dlg = $('#ddlg'); $('#dx').onclick = () => dlg.close(); dlg.addEventListener('close', () => { dlg.remove(); if (docDialog.onClose) { const f = docDialog.onClose; docDialog.onClose = null; f(); } }); dlg.showModal();
+  return dlg;
+}
+const docRow = (l, v) => `<div class="li" style="display:block"><small style="display:block;color:var(--mut);margin-bottom:2px">${l}</small><div style="min-width:0;overflow-wrap:anywhere">${v}</div></div>`;
+async function openParcelDoc(track) {
+  docDialog('Документ приёма');
+  const paint = async (t) => {
+    let p; try { p = await api('GET', '/docs/parcel/' + encodeURIComponent(t)); } catch (e) { msg($('#db'), e.message); return; }
+    const ed = p.can_edit, canMove = ed && p.status !== 'issued' && !p.weighing_id;
+    $('#dtl').textContent = `Документ приёма · ${p.track}`;
+    $('#db').innerHTML = `<div class="list">
+      ${docRow('Трек-код', ed ? `<form class="row" id="dtf" style="gap:6px;flex-wrap:nowrap"><input id="dtt" data-scan value="${esc(p.track)}" class="mono" style="flex:1;min-width:0"><button class="btn sec" style="min-height:40px;flex:0 0 auto;width:auto">Сохранить</button></form>` : `<b class="mono">${esc(p.track)}</b>`)}
+      ${docRow('Статус', esc((STATUS_RU[p.status] || p.status).replace(/[«»]/g, '')))}
+      ${docRow('Клиент', `${p.client_code != null ? `<b class="mono">EXPO${p.client_code}</b> ${esc(p.client_name || '')}` : 'не привязан'}${canMove ? `<form class="row" id="dcf" style="gap:6px;margin-top:6px;flex-wrap:nowrap"><input id="dcc" data-scan inputmode="numeric" placeholder="Новый код клиента" style="flex:1;min-width:0"><button class="btn sec" style="min-height:40px;flex:0 0 auto;width:auto">Сменить</button></form>` : ed && p.status !== 'issued' ? '<br><small style="color:var(--mut)">Товар уже взвешен: чтобы сменить клиента, сначала отмените взвешивание</small>' : ''}`)}
+      ${docRow('Принят', p.received_at ? `${dt(p.received_at)}${p.received_by_name ? ' · ' + esc(p.received_by_name) : ''}` : 'ещё не принят')}
+      ${docRow('Вес', p.weighing_id ? `${kg(p.w_kg)}${p.w_items > 1 ? ` (общим весом, товаров: ${p.w_items})` : ''}${p.w_amount ? ` · ${tg(p.w_amount)}` : ''}${p.w_rate ? ` · ${tg(p.w_rate)} за кг` : ''}
+        ${ed ? `<form class="row" id="dwf" style="gap:6px;margin-top:6px;flex-wrap:nowrap"><input id="dww" inputmode="decimal" value="${esc(String(p.w_kg))}" style="flex:1;min-width:0"><button class="btn sec" style="min-height:40px;flex:0 0 auto;width:auto">Исправить вес</button></form>` : ''}` : 'не взвешен')}
+      ${p.issue_id ? docRow('Выдан', `${dt(p.issued_at)}${p.issued_by_name ? ' · ' + esc(p.issued_by_name) : ''} · <a href="#" id="dio">документ выдачи</a>`) : ''}
+      ${p.photo_id && ed ? docRow('Фото', '<a href="#" id="dph">📷 фото накладной</a>') : ''}
+    </div><div id="dm" style="margin-top:10px"></div>`;
+    const done = (text) => { docDialog.changed = true; msg($('#dm'), text, 'ok'); };
+    if ($('#dtf')) $('#dtf').onsubmit = act(async (e) => { e.preventDefault(); try { const r = await api('PATCH', '/docs/parcel/' + encodeURIComponent(p.track), { track: $('#dtt').value }); await paint(r.track); done('Трек-код исправлен'); } catch (err) { msg($('#dm'), err.message); } });
+    if ($('#dcf')) $('#dcf').onsubmit = act(async (e) => { e.preventDefault(); try { await api('POST', '/parcels/' + encodeURIComponent(p.track) + '/reassign', { client_code: $('#dcc').value, reason: 'изменено в документе приёма' }); await paint(p.track); done('Клиент изменён'); } catch (err) { msg($('#dm'), err.message); } });
+    if ($('#dwf')) $('#dwf').onsubmit = act(async (e) => { e.preventDefault(); try { await api('PATCH', '/weighing/' + p.weighing_id, { weight: $('#dww').value, reason: 'изменено в документе приёма' }); await paint(p.track); done('Вес исправлен'); } catch (err) { msg($('#dm'), err.message); } });
+    if ($('#dio')) $('#dio').onclick = (e) => { e.preventDefault(); openIssueDoc(p.issue_id); };
+    if ($('#dph')) $('#dph').onclick = (e) => { e.preventDefault(); showPhoto(p.photo_id, p.track); };
+  };
+  await paint(track);
+}
+async function openIssueDoc(id) {
+  docDialog('Документ выдачи');
+  const paint = async () => {
+    let d; try { d = await api('GET', '/docs/issue/' + id); } catch (e) { msg($('#db'), e.message); return; }
+    const ed = d.can_edit;
+    $('#dtl').textContent = `Документ выдачи №${d.id}`;
+    $('#db').innerHTML = `<div class="list">
+      ${docRow('Клиент', `<b class="mono">EXPO${d.client_code}</b> ${esc(d.client_name || '')}`)}
+      ${docRow('Когда', `${dt(d.created_at)}${d.user_name ? ' · ' + esc(d.user_name) : ''}${d.override_name ? ` · неполная, разрешил ${esc(d.override_name)}` : ''}`)}
+      ${docRow(`Товары (${d.parcels.length})`, d.parcels.map((p) => `<div class="row" style="gap:6px;justify-content:space-between;flex-wrap:wrap;align-items:center;margin:4px 0"><a href="#" class="mono" data-dp="${esc(p.track)}" style="min-width:0;overflow-wrap:anywhere">${esc(p.track)}</a>${ed ? `<button class="btn sec" data-ret="${esc(p.track)}" style="min-height:32px;padding:0 10px;white-space:nowrap">Вернуть на склад</button>` : ''}</div>`).join('') || 'все товары возвращены на склад')}
+      ${docRow('Вес', d.weighings.map((w) => `<div style="margin:2px 0">${kg(w.weight_kg)}${w.n > 1 ? ` (товаров: ${w.n}${w.here < w.n ? `, в этой выдаче ${w.here}` : ''})` : ''} · ${tg(w.amount)}${ed ? ` <a href="#" data-wf="${w.id}" data-wk="${w.weight_kg}">исправить</a>` : ''}</div>`).join('') || 'без веса')}
+      ${docRow('К оплате', `<b>${tg(d.due)}</b> <small style="color:var(--mut)">по весу этой выдачи</small>`)}
+    </div>
+    <form id="dpf" class="form" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+      <label class="f">Оплата, ₸<input id="dpa" inputmode="decimal" value="${d.paid || ''}" placeholder="0" ${ed ? '' : 'disabled'}></label>
+      <label class="f">Способ<select id="dpm" ${ed ? '' : 'disabled'}>${Object.entries(d.methods).map(([k, v]) => `<option value="${k}" ${d.method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="f">Скидка, ₸<input id="dpd" inputmode="decimal" value="${d.discount || ''}" placeholder="0" ${ed ? '' : 'disabled'}></label>
+      ${ed ? '<button class="btn" style="align-self:end">Сохранить оплату</button>' : ''}
+    </form>
+    <p class="hint" style="margin:8px 0 0">Долг клиента сейчас: <b>${tg(Math.max(0, d.debt))}</b>${d.debt < 0 ? ` (переплата ${tg(-d.debt)})` : ''}</p><div id="dm" style="margin-top:10px"></div>`;
+    const done = (text) => { docDialog.changed = true; msg($('#dm'), text, 'ok'); };
+    document.querySelectorAll('[data-dp]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openParcelDoc(a.dataset.dp); }));
+    if (!ed) return;
+    // оплата меньше суммы к оплате → разница скидкой (как при выдаче), пока скидку не меняли руками
+    let discEdited = false;
+    const num = (v) => Number(String(v || '').replace(',', '.').replace(/\s/g, '')) || 0;
+    $('#dpa').oninput = () => { if (!discEdited) { const g = Math.max(0, d.due - num($('#dpa').value)); $('#dpd').value = g && num($('#dpa').value) > 0 ? g : ''; } };
+    $('#dpd').oninput = () => { discEdited = true; };
+    $('#dpf').onsubmit = act(async (e) => { e.preventDefault(); try { await api('PUT', `/docs/issue/${id}/payment`, { amount: $('#dpa').value, method: $('#dpm').value, discount: $('#dpd').value }); await paint(); done('Оплата выдачи сохранена'); } catch (err) { msg($('#dm'), err.message); } });
+    document.querySelectorAll('[data-ret]').forEach((b) => (b.onclick = act(async () => {
+      if (!confirm(`Вернуть ${b.dataset.ret} на склад? Он снова будет «На складе», оплата выдачи не изменится.`)) return;
+      try { await api('POST', `/docs/issue/${id}/return`, { track: b.dataset.ret }); await paint(); done('Товар возвращён на склад'); } catch (err) { msg($('#dm'), err.message); }
+    })));
+    document.querySelectorAll('[data-wf]').forEach((a) => (a.onclick = act(async (e) => {
+      e.preventDefault();
+      const v = prompt('Новый вес, кг', a.dataset.wk); if (v == null || !v.trim()) return;
+      try { await api('PATCH', '/weighing/' + a.dataset.wf, { weight: v, reason: 'изменено в документе выдачи' }); await paint(); done('Вес исправлен. Если нужно, поправьте оплату и скидку'); } catch (err) { msg($('#dm'), err.message); }
+    })));
+  };
+  await paint();
+}
+// какая строка истории открывает какой документ
+const DOC_P = ['parcel.receive', 'parcel.weigh', 'parcel.reassign', 'parcel.rename', 'parcel.correct', 'import.manual'];
+const docOf = (a) => {
+  const d = a.details || {};
+  if (DOC_P.includes(a.action) && a.entity === 'parcel') return 'p:' + a.entity_id;
+  if (['parcel.issue', 'issue.return', 'issue.complete', 'issue.edit', 'finance.payment', 'finance.discount'].includes(a.action) && d.issue_id) return 'i:' + d.issue_id;
+  return '';
+};
 function auditText(a) {
   const d = a.details || {};
   const cli = (code = a.client_code ?? d.code, name = a.client_name || d.name) => (code ? `клиент EXPO${code}${name ? ' — ' + name : ''}` : name ? 'клиент ' + name : 'клиент (удалён)');
@@ -1320,7 +1402,10 @@ function auditText(a) {
     case 'settings.cabinet': return { t: 'Изменены данные для кабинета клиента', o: '', d: '' };
     case 'client.telegram_linked': return { t: 'Клиент подключил Telegram', o: cli(), d: `${d.how === 'phone' ? 'по номеру телефона' : 'по ссылке'}${d.username ? ', @' + d.username : ''}` };
     case 'finance.payment': return { t: 'Оплата от клиента', o: cli(), d: `${money(d.amount)} ${PAY_RU[d.method] || d.method || ''}${d.issue_id ? ' (при выдаче)' : ''}` };
-    case 'finance.discount': return { t: 'Скидка клиенту', o: cli(), d: `${money(d.amount)}${d.issue_id ? ' (при выдаче)' : ''}` };
+    case 'finance.discount': return { t: 'Скидка клиенту', o: cli(), d: `${money(d.amount)}${d.old_fix ? ' (старая выдача: разница была записана долгом)' : d.issue_id ? ' (при выдаче)' : ''}` };
+    case 'issue.edit': return { t: 'Изменён документ выдачи', o: cli(), d: `выдача №${d.issue_id}: оплата ${money(d.old_paid)} → ${money(d.paid)}, скидка ${money(d.old_discount)} → ${money(d.discount)}` };
+    case 'issue.return': return { t: 'Товар возвращён из выдачи на склад', o: trk(), d: `выдача №${d.issue_id}${d.client_code != null ? `, клиент EXPO${d.client_code}` : ''}` };
+    case 'parcel.rename': return { t: 'Исправлен трек-код', o: trk(), d: `${d.old} → ${d.new}` };
     case 'finance.payment_cancel': return { t: 'Отменена оплата', o: cli(), d: money(d.amount) };
     case 'finance.tariff': return { t: 'Изменён тариф', o: 'цена за 1 кг', d: `${money(d.old)} → ${money(d.new)}${d.tier_kg || d.old_tier_kg ? `; порог: ${d.old_tier_kg ? `от ${d.old_tier_kg} кг — ${money(d.old_tier_rate)}` : 'нет'} → ${d.tier_kg ? `от ${d.tier_kg} кг — ${money(d.tier_rate)}` : 'нет'}` : ''}` };
     case 'user.create': return { t: 'Создан сотрудник', o: usr(), d: ROLE_RU[d.role] || d.role || '' };
@@ -1375,7 +1460,12 @@ VIEWS.audit = async (el) => {
   if ($('#adel')) $('#adel').onclick = () => del([...sel]);
   const list = async () => {
     const rows = (await api('GET', '/audit?q=' + encodeURIComponent($('#q').value))).map((a) => ({ ...a, id: Number(a.id) })); shown = rows; // id приходит строкой (bigserial)
-    $('#tb').innerHTML = `<table><thead><tr>${own ? '<th><input type="checkbox" id="aall" aria-label="Выбрать все" style="width:18px;height:18px;min-height:auto"></th>' : ''}<th>Время</th><th>Кто</th><th>Что сделано</th><th>С чем</th><th>Подробности</th>${own ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((a) => { const x = auditText(a); return `<tr>${own ? `<td><input type="checkbox" data-as="${a.id}" ${sel.has(a.id) ? 'checked' : ''} aria-label="Выбрать" style="width:18px;height:18px;min-height:auto"></td>` : ''}<td class="nw">${dt(a.created_at)}</td><td>${esc(a.user_name || (a.action.startsWith('client.') && !a.user_name ? 'Клиент' : 'Система'))}</td><td><b>${esc(x.t)}</b></td><td>${esc(x.o)}</td><td style="color:var(--mut)">${esc(x.d)}</td>${own ? `<td><button class="btn sec" data-ad="${a.id}" title="Удалить операцию" style="min-height:30px;padding:0 8px">🗑</button></td>` : ''}</tr>`; }).join('') || `<tr><td colspan="${own ? 7 : 5}" class="empty">Ничего не найдено</td></tr>`}</tbody></table>`;
+    $('#tb').innerHTML = `<table><thead><tr>${own ? '<th><input type="checkbox" id="aall" aria-label="Выбрать все" style="width:18px;height:18px;min-height:auto"></th>' : ''}<th>Время</th><th>Кто</th><th>Что сделано</th><th>С чем</th><th>Подробности</th>${own ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((a) => { const x = auditText(a); return `<tr>${own ? `<td><input type="checkbox" data-as="${a.id}" ${sel.has(a.id) ? 'checked' : ''} aria-label="Выбрать" style="width:18px;height:18px;min-height:auto"></td>` : ''}<td class="nw">${dt(a.created_at)}</td><td>${esc(a.user_name || (a.action.startsWith('client.') && !a.user_name ? 'Клиент' : 'Система'))}</td><td>${docOf(a) ? `<a href="#" data-doc="${esc(docOf(a))}" title="Открыть документ"><b>${esc(x.t)}</b> ›</a>` : `<b>${esc(x.t)}</b>`}</td><td>${esc(x.o)}</td><td style="color:var(--mut)">${esc(x.d)}</td>${own ? `<td><button class="btn sec" data-ad="${a.id}" title="Удалить операцию" style="min-height:30px;padding:0 8px">🗑</button></td>` : ''}</tr>`; }).join('') || `<tr><td colspan="${own ? 7 : 5}" class="empty">Ничего не найдено</td></tr>`}</tbody></table>`;
+    document.querySelectorAll('[data-doc]').forEach((l) => (l.onclick = (e) => {
+      e.preventDefault(); const [k, v] = l.dataset.doc.split(/:(.*)/s);
+      docDialog.changed = false; (k === 'p' ? openParcelDoc(v) : openIssueDoc(Number(v)));
+      docDialog.onClose = () => { if (docDialog.changed) list(); };
+    }));
     if (own) {
       document.querySelectorAll('[data-as]').forEach((c) => (c.onchange = () => { const id = Number(c.dataset.as); c.checked ? sel.add(id) : sel.delete(id); upd(); }));
       document.querySelectorAll('[data-ad]').forEach((b) => (b.onclick = () => del([Number(b.dataset.ad)])));

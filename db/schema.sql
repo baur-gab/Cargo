@@ -285,3 +285,30 @@ DO $$ BEGIN
     ON CONFLICT (key) DO UPDATE SET value=excluded.value;
   END IF;
 END $$;
+
+-- старые выдачи, где скидку за наличные записало долгом (владелец 2026-12-20: «клиент в долгу не остаётся», закрыть скидкой), один раз.
+-- Берутся клиенты, у которых есть оплата при выдаче, а по выданным товарам остался долг; долг закрывается строкой «скидка» на их последнюю выдачу с оплатой.
+DO $$ DECLARE r record; v_n int := 0; v_s numeric := 0; BEGIN
+  IF NOT EXISTS (SELECT 1 FROM app_settings WHERE key='migr_old_disc_20261220') THEN
+    FOR r IN
+      WITH t AS (SELECT COALESCE((SELECT value::numeric FROM app_settings WHERE key='tariff_per_kg'),0) tr),
+        wa AS (SELECT w.id, w.client_id, COALESCE(w.amount, round(w.weight_kg*(SELECT tr FROM t))) amt, (SELECT count(*) FROM parcels p WHERE p.weighing_id=w.id) n FROM weighings w),
+        ch AS (SELECT wa.client_id, wa.amt/wa.n amt FROM wa JOIN parcels p ON p.weighing_id=wa.id WHERE wa.n>0 AND p.status='issued'
+               UNION ALL SELECT client_id, amt FROM wa WHERE n=0),
+        cs AS (SELECT client_id, sum(amt) s FROM ch GROUP BY client_id),
+        pa AS (SELECT client_id, sum(amount) s FROM payments GROUP BY client_id)
+      SELECT cs.client_id, round(cs.s - COALESCE(pa.s,0)) debt,
+             (SELECT x.issue_id FROM payments x WHERE x.client_id=cs.client_id AND x.issue_id IS NOT NULL AND x.method<>'discount' ORDER BY x.id DESC LIMIT 1) iss
+        FROM cs LEFT JOIN pa ON pa.client_id=cs.client_id
+       WHERE round(cs.s - COALESCE(pa.s,0)) >= 1
+         AND EXISTS (SELECT 1 FROM payments x WHERE x.client_id=cs.client_id AND x.issue_id IS NOT NULL AND x.method<>'discount')
+    LOOP
+      INSERT INTO payments(client_id,branch_id,amount,method,comment,issue_id)
+        SELECT r.client_id, i.branch_id, r.debt, 'discount', 'скидка: исправление старых выдач', r.iss FROM issues i WHERE i.id=r.iss;
+      INSERT INTO audit_log(action,entity,entity_id,details)
+        VALUES ('finance.discount','client',r.client_id::text, jsonb_build_object('amount',r.debt,'issue_id',r.iss,'old_fix',true,'payment_id',currval('payments_id_seq')));
+      v_n := v_n + 1; v_s := v_s + r.debt;
+    END LOOP;
+    INSERT INTO app_settings(key,value) VALUES ('migr_old_disc_20261220', v_n || ' клиентов, ' || v_s || ' тг');
+  END IF;
+END $$;
