@@ -1276,7 +1276,7 @@ function auditText(a) {
     case 'import.create': return { t: 'Импорт отправлений из Китая', o: d.file ? `файл «${d.file}»` : 'файл', d: `добавлено трек-кодов: ${n(d.ok)}${d.dups ? `, дублей: ${n(d.dups)}` : ''}${d.errors ? `, ошибок: ${n(d.errors)}` : ''}` };
     case 'import.manual': return { t: 'Трек-код добавлен вручную', o: trk(), d: d.client_code ? `для клиента EXPO${d.client_code}` : 'без клиента' };
     case 'import.delete_parcels': return { t: 'Удалены непринятые трек-коды', o: a.import_file ? `загрузка «${a.import_file}»` : 'загрузка', d: `удалено: ${n(d.deleted)}${d.protected ? `, осталось (уже приняты): ${n(d.protected)}` : ''}` };
-    case 'client.create': return { t: d.self_registered ? 'Клиент зарегистрировался сам в Telegram' : d.auto_created ? 'Клиент создан автоматически при приёмке' : 'Создан клиент', o: cli(), d: d.auto_created ? (d.phone ? `по коду и телефону с наклейки, тел. ${d.phone}` : 'по коду с наклейки, без телефона') : d.manual_code ? 'личный код задан вручную' : d.self_registered ? (d.username ? '@' + d.username : '') : 'код выдан автоматически' };
+    case 'client.create': return { t: d.self_registered ? (d.via === 'site' ? 'Клиент зарегистрировался сам на сайте' : 'Клиент зарегистрировался сам в Telegram') : d.auto_created ? 'Клиент создан автоматически при приёмке' : 'Создан клиент', o: cli(), d: d.auto_created ? (d.phone ? `по коду и телефону с наклейки, тел. ${d.phone}` : 'по коду с наклейки, без телефона') : d.manual_code ? 'личный код задан вручную' : d.self_registered ? (d.username ? '@' + d.username : '') : 'код выдан автоматически' };
     case 'client.update': {
       const ch = Object.entries(d).filter(([k]) => FIELD_RU[k] && d[k] && typeof d[k] === 'object').map(([k, v]) => `${FIELD_RU[k]}: ${yn(v.old) ?? '—'} → ${yn(v.new) ?? '—'}`);
       if (d.password) ch.push('пароль кабинета сброшен'); if (d.telegram) ch.push('Telegram отвязан');
@@ -1289,6 +1289,9 @@ function auditText(a) {
     case 'client.telegram_unlink_self': return { t: 'Клиент отключил Telegram в кабинете', o: cli(), d: '' };
     case 'client.password_reset_bot': return { t: 'Клиент получил новый пароль в Telegram-боте', o: cli(), d: '' };
     case 'client.password_self': return { t: 'Клиент сменил пароль в кабинете', o: cli(), d: '' };
+    case 'client.track_add': return { t: 'Клиент добавил трек-код заранее в кабинете', o: cli(), d: '' };
+    case 'client.track_delete': return { t: 'Клиент удалил ожидаемый трек-код в кабинете', o: cli(), d: '' };
+    case 'settings.cabinet': return { t: 'Изменены данные для кабинета клиента', o: '', d: '' };
     case 'client.telegram_linked': return { t: 'Клиент подключил Telegram', o: cli(), d: `${d.how === 'phone' ? 'по номеру телефона' : 'по ссылке'}${d.username ? ', @' + d.username : ''}` };
     case 'finance.payment': return { t: 'Оплата от клиента', o: cli(), d: `${money(d.amount)} ${PAY_RU[d.method] || d.method || ''}${d.issue_id ? ' (при выдаче)' : ''}` };
     case 'finance.payment_cancel': return { t: 'Отменена оплата', o: cli(), d: money(d.amount) };
@@ -1590,6 +1593,7 @@ VIEWS.reports = async (el) => {
 VIEWS.settings = async (el) => {
   head('Настройки', 'Приёмка и резервные копии базы');
   const s = await autoSettings();
+  const cab = await api('GET', '/settings/cabinet').catch(() => ({}));
   const mb = (n) => (n / 1048576).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' МБ';
   el.innerHTML = `<div class="card"><h3>Проверка трек-кода при приёмке</h3>
     <p class="hint">Если включено, принять можно только трек-код, который уже есть в «Импорте отправлений». Если выключено, новый трек-код заводится в базу прямо при приёмке.</p>
@@ -1597,6 +1601,12 @@ VIEWS.settings = async (el) => {
       <label class="row" style="gap:8px;font-weight:600"><input type="checkbox" id="rac" ${s.receive_auto_create ? 'checked' : ''} style="width:22px;height:22px;min-height:auto">Создавать клиента автоматически, если его нет в базе</label>
       <p class="hint" style="margin:0">Если выключено, товар на неизвестный код EXPO не принимается: сначала создайте клиента в «Клиенты».</p>
     <div><button class="btn sec" id="rsv">Сохранить</button></div><div id="rim"></div></div></div>
+    <div class="card"><h3>Личный кабинет клиента</h3>
+    <p class="hint">Эти данные клиенты видят в кабинете. Пустое поле — блок в кабинете не показывается.</p>
+    <div class="list"><label class="f">Адрес склада в Китае (клиенты копируют его в заказы)<textarea id="cba" rows="4" placeholder="收货人: EXPO{код} …&#10;电话: …&#10;广东省…">${esc(cab.china_address)}</textarea></label>
+      <p class="hint" style="margin:0">Напишите <b>{код}</b> там, где нужен код клиента: в кабинете он заменится на его EXPO-код.</p>
+      <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><label class="f">Адрес склада в Астане<input id="cbw" value="${esc(cab.wh_address)}" placeholder="ул. …, 1"></label><label class="f">Телефон склада<input id="cbp" value="${esc(cab.wh_phone)}" placeholder="8 7XX XXX XX XX"></label><label class="f">Часы работы<input id="cbh" value="${esc(cab.wh_hours)}" placeholder="Пн–Сб 10:00–20:00"></label><label class="f">Ссылка на карту (2ГИС, необязательно)<input id="cbm" value="${esc(cab.wh_map)}" placeholder="https://2gis.kz/…"></label></div>
+      <div><button class="btn sec" id="cbsv">Сохранить</button> <a class="btn sec" href="/cabinet.html" target="_blank" rel="noopener">Открыть кабинет</a></div><div id="cbmm"></div></div></div>
     <div class="card"><h3>Резервные копии базы</h3>
     <p class="hint">Раз в сутки, пока компьютер включён, сайт сам сохраняет копию всей базы (клиенты, посылки, взвешивания, оплаты). Если компьютер был выключен, копия сделается при следующем запуске. Старые копии удаляются, остаются последние.</p>
     ${s.backup_error ? `<div class="msg er">Последняя попытка не удалась: ${esc(s.backup_error)}</div>` : ''}
@@ -1605,6 +1615,7 @@ VIEWS.settings = async (el) => {
     <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><label class="f">Сколько копий хранить<input id="bk" type="number" min="3" max="365" value="${s.backup_keep}"></label><button class="btn sec" id="bs" style="align-self:end">Сохранить</button><button class="btn" id="bn" style="align-self:end">Сделать копию сейчас</button></div><div id="bm" style="margin-top:10px"></div>
     <div class="tbl" style="margin-top:12px"><table><thead><tr><th>Файл</th><th>Когда</th><th>Размер</th></tr></thead><tbody>${s.backups.map((b) => `<tr><td class="mono">${esc(b.name)}</td><td>${dt(b.at)}</td><td>${mb(b.size)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">Пока нет</td></tr>'}</tbody></table></div></div>`;
   $('#rsv').onclick = act(async () => { try { await api('PUT', '/settings/auto', { receive_require_import: $('#ri').checked, receive_auto_create: $('#rac').checked }); msg($('#rim'), 'Сохранено', 'ok'); } catch (e) { msg($('#rim'), e.message); } });
+  $('#cbsv').onclick = act(async () => { try { await api('PUT', '/settings/cabinet', { china_address: $('#cba').value, wh_address: $('#cbw').value, wh_phone: $('#cbp').value, wh_hours: $('#cbh').value, wh_map: $('#cbm').value }); msg($('#cbmm'), 'Сохранено', 'ok'); } catch (e) { msg($('#cbmm'), e.message); } });
   $('#bs').onclick = act(async () => { try { await api('PUT', '/settings/auto', { backup_keep: $('#bk').value }); msg($('#bm'), 'Сохранено', 'ok'); } catch (e) { msg($('#bm'), e.message); } });
   $('#bn').onclick = act(async () => { $('#bn').disabled = true; msg($('#bm'), 'Сохраняю…', 'wr'); try { await api('POST', '/settings/backup-now'); VIEWS.settings(el); } catch (e) { msg($('#bm'), e.message); $('#bn').disabled = false; } });
 };
