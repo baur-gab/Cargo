@@ -305,3 +305,8 @@ html[data-theme=dark] .stat:hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.08)
 
 /* открытый календарь периода — поверх соседних карточек (но под шапкой) */
 .card:has(.pp){position:relative;z-index:14}
+
+/* «Клиенты»: список ниже, с прокруткой внутри — чтобы блоки «Новый клиент» и «Загрузить базу» были видны без прокрутки страницы */
+.cl-list{max-height:min(46vh,420px);overflow:auto;border-radius:12px}
+.cl-list thead th{position:sticky;top:0;z-index:1;background:var(--card,#fff)}
+html[data-theme=dark] .cl-list thead th{background:#161930}
