@@ -219,11 +219,22 @@ function areaChart(series) {
     <defs>${grad('gIn', '#2f6bff')}${grad('gOut', '#12a37a')}</defs>${grid}${lab}${area('received', '#2f6bff', 'gIn')}${area('issued', '#12a37a', 'gOut')}${hits}</svg>`;
 }
 function donut(c) {
-  const parts = [['В пути', c.in_transit, '#2f6bff'], ['На складе', c.on_stock, '#f5b44a'], ['Выдано', c.issued, '#12a37a']];
+  // «Ожидается» — трек добавил сам клиент, файла из Китая ещё нет; «В пути» — остальные in_transit
+  const exp = c.expected || 0;
+  const parts = [['Ожидается', exp, '#8a94a6'], ['В пути', c.in_transit - exp, '#2f6bff'], ['На складе', c.on_stock, '#f5b44a'], ['Выдано', c.issued, '#12a37a']];
   const tot = parts.reduce((a, b) => a + b[1], 0) || 1; let acc = 0; const R = 70, C = 2 * Math.PI * R;
   const arcs = parts.map(([, v, col]) => { const len = (v / tot) * C; const a = `<circle r="${R}" cx="90" cy="90" fill="none" stroke="${col}" stroke-width="26" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-acc}" transform="rotate(-90 90 90)"/>`; acc += len; return a; }).join('');
+  // точки легенды — тоже svg с тем же цветом, чтобы в тёмной теме цвет менялся так же, как у кольца
+  const dot = (col) => `<svg width="10" height="10" viewBox="0 0 10 10" style="margin-right:6px;vertical-align:0" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="${col}"/></svg>`;
+  const kpi = (l, v, warn) => `<div class="li" style="display:block;padding:10px 12px"><small style="color:var(--mut)">${l}</small><div style="font-size:22px;font-weight:800${warn && v ? ';color:var(--er)' : ''}">${fmt(v || 0)}</div></div>`;
   return `<div class="row" style="justify-content:center;gap:20px"><svg viewBox="0 0 180 180" width="170" role="img" aria-label="Статусы отправлений">${arcs}<text x="90" y="88" text-anchor="middle" font-size="26" font-weight="800" fill="#14181f">${fmt(c.total)}</text><text x="90" y="108" text-anchor="middle" font-size="12" fill="#5a6579">Всего</text></svg>
-  <div class="list" style="gap:10px">${parts.map(([n, v, col]) => `<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${col};margin-right:6px"></span>${n}<br><b>${fmt(v)}</b> <small style="color:var(--mut)">(${Math.round((v / tot) * 100)}%)</small></div>`).join('')}</div></div>`;
+  <div class="list" style="gap:10px">${parts.map(([n, v, col]) => `<div>${dot(col)}${n}<br><b>${fmt(v)}</b> <small style="color:var(--mut)">(${Math.round((v / tot) * 100)}%)</small></div>`).join('')}</div></div>
+  <h3 style="margin:18px 0 10px">Склад сейчас</h3>
+  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+    ${kpi('Принято сегодня', c.recv_today)}${kpi('Выдано сегодня', c.iss_today)}
+    ${kpi('Клиентов ждут выдачи', c.clients_waiting)}${kpi('Не взвешено на складе', c.unweighed)}
+    ${kpi('Лежат больше 14 дней', c.stale14, true)}${kpi('Ожидается (добавили клиенты)', exp)}
+  </div>`;
 }
 const spark = (c) => `<svg class="spark" width="90" height="36" viewBox="0 0 90 36" aria-hidden="true">${[8, 14, 12, 20, 26, 34].map((h, i) => `<rect x="${i * 15}" y="${36 - h}" width="9" rx="3" height="${h}" fill="${c}" opacity="${0.35 + i * 0.13}"/>`).join('')}</svg>`;
 const dl = (v) => `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '↑ +' : '↓ '}${v}%</span> к прошлому периоду`;
@@ -330,14 +341,12 @@ async function editClient(c, onDone) {
 VIEWS.clients = async (el) => {
   head('Клиенты', 'Поиск по коду или телефону, правка данных и Telegram');
   const canEdit = ['owner', 'branch_admin'].includes(S.user.role), owner = S.user.role === 'owner';
-  el.innerHTML = `<div class="card"><h3>Найти клиента</h3><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Код (208 или EXPO208), телефон (8 775… или +7 775…) или имя" style="flex:1;min-width:220px;font-size:17px" autofocus></div><div class="tbl" id="tb"></div></div>
-    <div class="card"><h3>Новый клиент</h3><form class="form" id="nf">
+  el.innerHTML = `<div class="card"><h3>Найти клиента</h3><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Код (208 или EXPO208), телефон (8 775… или +7 775…) или имя" style="flex:1;min-width:220px;font-size:17px" autofocus></div><div class="tbl cl-list" id="tb"></div></div>
+    <div class="${owner ? 'grid2b' : ''}"><div class="card"><h3>Новый клиент</h3><form class="form" id="nf">
     <label class="f">Имя (необязательно)<input id="fn"></label><label class="f">Телефон<input id="ph" type="tel" required></label>${owner ? '<label class="f">Личный код вручную (необязательно)<input id="mc" inputmode="numeric" maxlength="8" placeholder="пусто = выдать автоматически"></label>' : ''}${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
     ${owner ? `<div class="card"><h3>Загрузить базу клиентов из файла</h3>
-      <p class="hint" style="margin-top:0">Для запуска системы с уже существующими клиентами. Файл Excel (.xlsx) или CSV, первая строка — названия столбцов:</p>
-      <div class="tbl" style="max-width:640px"><table><thead><tr><th>Код</th><th>Имя</th><th>Телефон</th></tr></thead><tbody><tr><td>208</td><td>Айгерим</td><td>87751234567</td></tr><tr><td>EXPO1435</td><td>Ерлан</td><td>+7 701 765 43 21</td></tr></tbody></table></div>
-      <p class="hint">Код можно писать «208» или «EXPO208». Телефон — в любом виде. Столбец «Фамилия» в старых файлах просто пропускается. Клиенты с кодом, который уже есть в базе, пропускаются (ничего не перезаписывается). Новые коды после загрузки продолжатся после самого большого из файла.</p>
-      <form class="form" id="cif">${branchSelect('cib')}<label class="f">Файл .xlsx или .csv<input type="file" id="cifl" accept=".xlsx,.csv" required></label><button class="btn sec">Проверить файл</button><button class="btn sec" type="button" id="ctpl">⬇ Скачать шаблон</button></form><div id="cim" style="margin-top:12px"></div></div>` : ''}`;
+      <p class="hint" style="margin-top:0">Файл Excel (.xlsx) или CSV, столбцы: <b>Код | Имя | Телефон</b> (код — «208» или «EXPO208», телефон в любом виде). <details style="display:inline"><summary style="display:inline;cursor:pointer;color:var(--blue)">подробнее</summary> Столбец «Фамилия» в старых файлах пропускается. Клиенты с кодом, который уже есть в базе, пропускаются (ничего не перезаписывается). Новые коды продолжатся после самого большого из файла.</details></p>
+      <form class="form" id="cif">${branchSelect('cib')}<label class="f">Файл .xlsx или .csv<input type="file" id="cifl" accept=".xlsx,.csv" required></label><button class="btn sec">Проверить файл</button><button class="btn sec" type="button" id="ctpl">⬇ Скачать шаблон</button></form><div id="cim" style="margin-top:12px"></div></div>` : ''}</div>`;
   let rows = [];
   const list = async () => {
     rows = await api('GET', '/clients?q=' + encodeURIComponent($('#q').value));
