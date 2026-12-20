@@ -382,6 +382,21 @@ r.get('/clients-import-template.xlsx', roles(OWNER), wrap(async (req, res) => {
 }));
 
 // ---------- импорт ----------
+// трек, который клиент добавил сам («Ожидается»), а в файле из Китая он записан иначе (без букв JT/YT/SF… в начале или с ними):
+// товар из файла получает этого клиента и становится «В пути», а запись клиента удаляется. Только при однозначном совпадении.
+const MERGE_SELF = `WITH m AS (
+  SELECT s.id sid, s.client_id cid, min(x.id) xid
+    FROM parcels s JOIN imports si ON si.id=s.import_id AND si.filename='Кабинет клиента'
+    JOIN parcels x ON regexp_replace(x.track,'^[A-Z]{1,3}','')=regexp_replace(s.track,'^[A-Z]{1,3}','') AND x.id<>s.id
+    JOIN imports xi ON xi.id=x.import_id AND xi.filename<>'Кабинет клиента'
+   WHERE s.status='in_transit' AND s.client_id IS NOT NULL AND x.status='in_transit' AND x.client_id IS NULL
+     AND length(regexp_replace(s.track,'^[A-Z]{1,3}',''))>=8
+   GROUP BY s.id, s.client_id HAVING count(*)=1),
+ u AS (UPDATE parcels x SET client_id=m.cid FROM m WHERE x.id=m.xid RETURNING x.track),
+ d AS (DELETE FROM parcels s USING m WHERE s.id=m.sid RETURNING s.import_id),
+ di AS (DELETE FROM imports i WHERE i.id IN (SELECT import_id FROM d) AND i.filename='Кабинет клиента')
+SELECT track FROM u`;
+
 r.post('/imports', roles(OWNER, BA), upload.single('file'), wrap(async (req, res) => {
   if (!req.file) throw new HttpError(400, 'VALIDATION', 'Прикрепите Excel-файл');
   const branch = await needBranch(req, req.body.branch_id);
@@ -412,6 +427,7 @@ r.post('/imports', roles(OWNER, BA), upload.single('file'), wrap(async (req, res
       `UPDATE parcels p SET import_id=$2, shipped_at=now() FROM imports i
         WHERE i.id=p.import_id AND i.filename='Кабинет клиента' AND p.status='in_transit' AND p.track = ANY($1::text[]) RETURNING p.track`, [valid, id]);
     for (const x of own.rows) added.add(x.track);
+    await c.query(MERGE_SELF);
     for (const t of valid) if (!added.has(t)) { dups++; errorRows.push({ value: t, reason: 'Уже есть в базе' }); }
     const ok = added.size, errors = errorRows.length - dups;
     await c.query('UPDATE imports SET total=$2,ok=$3,duplicates=$4,errors=$5,error_rows=$6 WHERE id=$1',
@@ -436,9 +452,13 @@ r.post('/imports/manual', roles(OWNER, BA), wrap(async (req, res) => {
       if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', `Клиент EXPO${codeRaw} не найден`);
       if (!cl.active) throw new HttpError(409, 'CLIENT_DISABLED', 'Клиент отключён');
     }
-    if ((await c.query('SELECT 1 FROM parcels WHERE track=$1', [track])).rows[0]) throw new HttpError(409, 'TRACK_EXISTS', `Трек-код ${track} уже есть в базе`);
+    const ex = (await c.query(`SELECT p.id,p.client_id,p.status,i.filename FROM parcels p LEFT JOIN imports i ON i.id=p.import_id WHERE p.track=$1`, [track])).rows[0];
+    const self = ex && ex.filename === 'Кабинет клиента' && ex.status === 'in_transit'; // клиент добавил сам → переходит в «В пути»
+    if (ex && !self) throw new HttpError(409, 'TRACK_EXISTS', `Трек-код ${track} уже есть в базе`);
     const imp = (await c.query(`INSERT INTO imports(filename,user_id,branch_id,total,ok) VALUES ('Ручной ввод',$1,$2,1,1) RETURNING id`, [req.user.id, branch])).rows[0];
-    await c.query('INSERT INTO parcels(track,import_id,branch_id,client_id) VALUES ($1,$2,$3,$4)', [track, imp.id, branch, cl?.id || null]);
+    if (self) await c.query('UPDATE parcels SET import_id=$2, shipped_at=now(), client_id=COALESCE($3, client_id) WHERE id=$1', [ex.id, imp.id, cl?.id || null]);
+    else await c.query('INSERT INTO parcels(track,import_id,branch_id,client_id) VALUES ($1,$2,$3,$4)', [track, imp.id, branch, cl?.id || null]);
+    await c.query(MERGE_SELF);
     await audit(c, req.user.id, 'import.manual', 'parcel', track, { client_code: cl?.code || null });
     return { track, client_code: cl?.code || null, client_name: cl ? `${cl.first_name}` : null };
   });

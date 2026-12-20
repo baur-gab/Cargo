@@ -312,3 +312,18 @@ DO $$ DECLARE r record; v_n int := 0; v_s numeric := 0; BEGIN
     INSERT INTO app_settings(key,value) VALUES ('migr_old_disc_20261220', v_n || ' клиентов, ' || v_s || ' тг');
   END IF;
 END $$;
+
+-- каждый запуск: треки «Ожидается» (клиент добавил сам), которые в файле из Китая записаны иначе (с буквами JT/YT/SF… или без них),
+-- привязываются к товару из файла и становятся «В пути» (то же делает загрузка файла). Только при однозначном совпадении.
+WITH m AS (
+  SELECT s.id sid, s.client_id cid, min(x.id) xid
+    FROM parcels s JOIN imports si ON si.id=s.import_id AND si.filename='Кабинет клиента'
+    JOIN parcels x ON regexp_replace(x.track,'^[A-Z]{1,3}','')=regexp_replace(s.track,'^[A-Z]{1,3}','') AND x.id<>s.id
+    JOIN imports xi ON xi.id=x.import_id AND xi.filename<>'Кабинет клиента'
+   WHERE s.status='in_transit' AND s.client_id IS NOT NULL AND x.status='in_transit' AND x.client_id IS NULL
+     AND length(regexp_replace(s.track,'^[A-Z]{1,3}',''))>=8
+   GROUP BY s.id, s.client_id HAVING count(*)=1),
+ u AS (UPDATE parcels x SET client_id=m.cid FROM m WHERE x.id=m.xid RETURNING x.track),
+ d AS (DELETE FROM parcels s USING m WHERE s.id=m.sid RETURNING s.import_id),
+ di AS (DELETE FROM imports i WHERE i.id IN (SELECT import_id FROM d) AND i.filename='Кабинет клиента')
+SELECT track FROM u;
