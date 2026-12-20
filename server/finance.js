@@ -111,7 +111,7 @@ async function addPayment(q, req, { client_id, amount, method, comment, issue_id
   const m = METHODS[method] ? method : 'cash';
   const p = (await q.query('INSERT INTO payments(client_id,branch_id,amount,method,comment,issue_id,user_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
     [client_id, branch_id || null, a, m, String(comment || '').slice(0, 300), issue_id || null, req.user.id])).rows[0];
-  await audit(q, req.user.id, 'finance.payment', 'client', client_id, { amount: a, method: m, issue_id: issue_id || null });
+  await audit(q, req.user.id, 'finance.payment', 'client', client_id, { amount: a, method: m, issue_id: issue_id || null, payment_id: p.id });
   return p.id;
 }
 r.post('/payments', roles('owner', 'branch_admin', 'warehouse'), wrap(async (req, res) => {

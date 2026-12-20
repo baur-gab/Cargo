@@ -1315,10 +1315,39 @@ function auditText(a) {
 }
 VIEWS.audit = async (el) => {
   head('История операций', 'Кто, что и когда сделал');
-  el.innerHTML = `<div class="card"><input id="q" placeholder="Поиск: трек-код, код клиента, имя, сотрудник или слово («выдача», «оплата», «тариф»)" style="width:100%;max-width:560px;margin-bottom:12px"><div class="tbl" id="tb"></div></div>`;
+  const own = S.user.role === 'owner';
+  el.innerHTML = `<div class="card"><div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px"><input id="q" placeholder="Поиск: трек-код, код клиента, имя, сотрудник или слово («выдача», «оплата», «тариф»)" style="flex:1;min-width:220px;max-width:560px">${own ? '<button class="btn dng" id="adel" type="button" disabled>🗑 Удалить выбранные</button>' : ''}</div>${own ? '<p class="hint" style="margin:0 0 8px">Удаление записи отменяет и саму операцию в базе: приёмку, взвешивание, выдачу, оплату, перенос товара.</p><div id="aum"></div>' : ''}<div class="tbl" id="tb"></div></div>`;
+  const sel = new Set();
+  const upd = () => { if ($('#adel')) { $('#adel').disabled = !sel.size; $('#adel').textContent = `🗑 Удалить выбранные${sel.size ? ` (${sel.size})` : ''}`; } };
+  let shown = [], UNDO = {};
+  if (own) api('GET', '/audit/undo-info').then((r) => { UNDO = r.undo || {}; }).catch(() => {});
+  const del = async (ids) => {
+    if (!ids.length) return;
+    const recs = ids.map((i) => shown.find((a) => a.id === i)).filter(Boolean);
+    const can = recs.filter((a) => UNDO[a.action]), cant = recs.filter((a) => !UNDO[a.action]);
+    const line = (a) => `• ${auditText(a).t}${a.entity === 'parcel' ? ' ' + a.entity_id : ''}`;
+    let text = `Удалить ${recs.length === 1 ? 'эту операцию' : `операций: ${recs.length}`}?\n\n`;
+    if (can.length) text += `Будет отменено в базе:\n${[...new Set(can.map((a) => `${auditText(a).t}: ${UNDO[a.action]}`))].join('\n')}\n\n`;
+    if (cant.length) text += `Нельзя отменить автоматически, удалится только запись истории:\n${cant.slice(0, 8).map(line).join('\n')}${cant.length > 8 ? '\n…' : ''}\n\n`;
+    text += 'Это действие нельзя вернуть.';
+    if (!confirm(text)) return;
+    try {
+      const r = await api('POST', '/audit/undo', { ids, log_only: cant.length > 0 });
+      const bad = r.results.filter((x) => !x.ok);
+      msg($('#aum'), `Отменено: ${r.done} из ${r.results.length}.${bad.length ? ' Не отменено: ' + bad.map((x) => x.text).join('; ') : ''}`, bad.length ? 'wr' : 'ok');
+      r.results.filter((x) => x.ok).forEach((x) => sel.delete(x.id)); await list();
+    } catch (err) { msg($('#aum'), err.message, 'er'); }
+  };
+  if ($('#adel')) $('#adel').onclick = () => del([...sel]);
   const list = async () => {
-    const rows = await api('GET', '/audit?q=' + encodeURIComponent($('#q').value));
-    $('#tb').innerHTML = `<table><thead><tr><th>Время</th><th>Кто</th><th>Что сделано</th><th>С чем</th><th>Подробности</th></tr></thead><tbody>${rows.map((a) => { const x = auditText(a); return `<tr><td class="nw">${dt(a.created_at)}</td><td>${esc(a.user_name || (a.action.startsWith('client.') && !a.user_name ? 'Клиент' : 'Система'))}</td><td><b>${esc(x.t)}</b></td><td>${esc(x.o)}</td><td style="color:var(--mut)">${esc(x.d)}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
+    const rows = (await api('GET', '/audit?q=' + encodeURIComponent($('#q').value))).map((a) => ({ ...a, id: Number(a.id) })); shown = rows; // id приходит строкой (bigserial)
+    $('#tb').innerHTML = `<table><thead><tr>${own ? '<th><input type="checkbox" id="aall" aria-label="Выбрать все" style="width:18px;height:18px;min-height:auto"></th>' : ''}<th>Время</th><th>Кто</th><th>Что сделано</th><th>С чем</th><th>Подробности</th>${own ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((a) => { const x = auditText(a); return `<tr>${own ? `<td><input type="checkbox" data-as="${a.id}" ${sel.has(a.id) ? 'checked' : ''} aria-label="Выбрать" style="width:18px;height:18px;min-height:auto"></td>` : ''}<td class="nw">${dt(a.created_at)}</td><td>${esc(a.user_name || (a.action.startsWith('client.') && !a.user_name ? 'Клиент' : 'Система'))}</td><td><b>${esc(x.t)}</b></td><td>${esc(x.o)}</td><td style="color:var(--mut)">${esc(x.d)}</td>${own ? `<td><button class="btn sec" data-ad="${a.id}" title="Удалить операцию" style="min-height:30px;padding:0 8px">🗑</button></td>` : ''}</tr>`; }).join('') || `<tr><td colspan="${own ? 7 : 5}" class="empty">Ничего не найдено</td></tr>`}</tbody></table>`;
+    if (own) {
+      document.querySelectorAll('[data-as]').forEach((c) => (c.onchange = () => { const id = Number(c.dataset.as); c.checked ? sel.add(id) : sel.delete(id); upd(); }));
+      document.querySelectorAll('[data-ad]').forEach((b) => (b.onclick = () => del([Number(b.dataset.ad)])));
+      if ($('#aall')) $('#aall').onchange = () => { document.querySelectorAll('[data-as]').forEach((c) => { c.checked = $('#aall').checked; const id = Number(c.dataset.as); c.checked ? sel.add(id) : sel.delete(id); }); upd(); };
+      upd();
+    }
   };
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); }; await list();
 };
