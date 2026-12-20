@@ -981,8 +981,14 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
     }
     // оплата при выдаче (необязательно): уменьшает долг клиента
     if (Number(req.body.payment?.amount) > 0) await fin.addPayment(c, req, { client_id: clientId, amount: req.body.payment.amount, method: req.body.payment.method, issue_id: iss.id, branch_id: branch });
+    // скидка при выдаче (например, за наличные): остаток к оплате не становится долгом. Не больше текущего долга.
+    let discount = 0;
+    if (Number(req.body.discount) > 0) {
+      discount = Math.min(Math.round(Number(req.body.discount)), (await fin.clientDebt(c, clientId)).debt);
+      if (discount > 0) await fin.addPayment(c, req, { client_id: clientId, amount: discount, comment: 'скидка при выдаче', issue_id: iss.id, branch_id: branch }, true);
+    }
     await audit(c, req.user.id, 'issue.complete', 'client', clientId, { issue_id: iss.id, expected: ps.length, scanned: issuedPs.length, override_by: overrideBy });
-    return { issue_id: iss.id, issued: issuedPs.length, left: missing.length, weighed, ...(await fin.clientDebt(c, clientId)) };
+    return { issue_id: iss.id, issued: issuedPs.length, left: missing.length, weighed, discount, ...(await fin.clientDebt(c, clientId)) };
   });
   photos.cleanup().catch((e) => console.error('Очистка фото:', e.message)); // фото выданных посылок больше не нужны
   res.json(out);

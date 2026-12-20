@@ -11,6 +11,8 @@ const { staff, roles, HttpError } = require('./auth');
 const r = express.Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const METHODS = { cash: 'Наличные', kaspi: 'Kaspi', transfer: 'Перевод', card: 'Карта' };
+// скидка при выдаче — строка в payments с method='discount': уменьшает долг, но это не полученные деньги
+const DISCOUNT = 'discount', LABELS = { ...METHODS, discount: 'Скидка' };
 
 async function getTariff(q = pool) {
   const v = (await q.query("SELECT value FROM app_settings WHERE key='tariff_per_kg'")).rows[0]?.value;
@@ -110,8 +112,9 @@ r.get('/summary', roles('owner', 'branch_admin'), wrap(async (req, res) => {
     balances(pool, { branch: b, issuedOnly: true }),
     pool.query(`WITH ${ISSUED_CHARGES(2)} SELECT
         (SELECT COALESCE(sum(amt),0)::float FROM chg WHERE ${per('at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) charged,
-        (SELECT COALESCE(sum(amount),0)::float FROM payments WHERE ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) paid,
-        (SELECT count(*)::int FROM payments WHERE ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) pay_count,
+        (SELECT COALESCE(sum(amount),0)::float FROM payments WHERE method<>'discount' AND ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) paid,
+        (SELECT count(*)::int FROM payments WHERE method<>'discount' AND ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) pay_count,
+        (SELECT COALESCE(sum(amount),0)::float FROM payments WHERE method='discount' AND ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) discount,
         (SELECT COALESCE(sum(kg),0)::float FROM chg WHERE ${per('at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) kg`, [b, await getTariff(), pf, pt]),
     pool.query(`SELECT p.id,p.amount::float,p.method,p.comment,p.created_at,p.issue_id,c.code,c.first_name,c.last_name,u.full_name user_name
         FROM payments p JOIN clients c ON c.id=p.client_id LEFT JOIN users u ON u.id=p.user_id
@@ -123,8 +126,8 @@ r.get('/summary', roles('owner', 'branch_admin'), wrap(async (req, res) => {
     tariff: tariff.tariff, tier_kg: tariff.tier_kg, tier_rate: tariff.tier_rate, debt_total: debtors.reduce((s, x) => s + x.debt, 0), debtors_count: debtors.length,
     pending_total: money(all.reduce((s, x) => s + x.pending, 0)), pending_clients: all.filter((x) => money(x.pending) > 0).length,
     overpaid: all.filter((x) => money(x.debt) < 0).map((x) => ({ code: x.code, name: `${x.first_name}`.trim(), amount: -money(x.debt) })),
-    today: { charged: money(today.rows[0].charged), paid: money(today.rows[0].paid), kg: today.rows[0].kg, pay_count: today.rows[0].pay_count, from: pf, to: pt },
-    top: debtors.slice(0, 3), debtors: debtors.slice(0, 200), payments: pays.rows, methods: METHODS,
+    today: { charged: money(today.rows[0].charged), paid: money(today.rows[0].paid), discount: money(today.rows[0].discount), kg: today.rows[0].kg, pay_count: today.rows[0].pay_count, from: pf, to: pt },
+    top: debtors.slice(0, 3), debtors: debtors.slice(0, 200), payments: pays.rows, methods: METHODS, labels: LABELS,
   });
 }));
 
@@ -136,13 +139,13 @@ r.get('/client/:code', wrap(async (req, res) => {
 }));
 
 // принять оплату (при выдаче или отдельно)
-async function addPayment(q, req, { client_id, amount, method, comment, issue_id, branch_id }) {
+async function addPayment(q, req, { client_id, amount, method, comment, issue_id, branch_id }, discount = false) {
   const a = Math.round(Number(String(amount ?? '').replace(',', '.').replace(/\s/g, '')) * 100) / 100;
   if (!(a > 0) || a > 1e9) throw new HttpError(400, 'VALIDATION', 'Введите сумму оплаты');
-  const m = METHODS[method] ? method : 'cash';
+  const m = discount ? DISCOUNT : METHODS[method] ? method : 'cash';
   const p = (await q.query('INSERT INTO payments(client_id,branch_id,amount,method,comment,issue_id,user_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
     [client_id, branch_id || null, a, m, String(comment || '').slice(0, 300), issue_id || null, req.user.id])).rows[0];
-  await audit(q, req.user.id, 'finance.payment', 'client', client_id, { amount: a, method: m, issue_id: issue_id || null, payment_id: p.id });
+  await audit(q, req.user.id, discount ? 'finance.discount' : 'finance.payment', 'client', client_id, { amount: a, method: m, issue_id: issue_id || null, payment_id: p.id });
   return p.id;
 }
 r.post('/payments', roles('owner', 'branch_admin', 'warehouse'), wrap(async (req, res) => {
@@ -162,4 +165,4 @@ r.delete('/payments/:id', roles('owner'), wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-module.exports = { router: r, getTariff, getTiers, rateFor, retier, clientDebt, addPayment, balances, METHODS, ISSUED_CHARGES };
+module.exports = { router: r, getTariff, getTiers, rateFor, retier, clientDebt, addPayment, balances, METHODS, LABELS, ISSUED_CHARGES };
