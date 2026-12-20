@@ -1289,6 +1289,7 @@ function auditText(a) {
     case 'client.telegram_unlink_self': return { t: 'Клиент отключил Telegram в кабинете', o: cli(), d: '' };
     case 'client.password_reset_bot': return { t: 'Клиент получил новый пароль в Telegram-боте', o: cli(), d: '' };
     case 'client.password_self': return { t: 'Клиент сменил пароль в кабинете', o: cli(), d: '' };
+    case 'client.name_self': return { t: 'Клиент указал имя в кабинете', o: cli(), d: d.name || '' };
     case 'client.track_add': return { t: 'Клиент добавил трек-код заранее в кабинете', o: cli(), d: '' };
     case 'client.track_delete': return { t: 'Клиент удалил ожидаемый трек-код в кабинете', o: cli(), d: '' };
     case 'settings.cabinet': return { t: 'Изменены данные для кабинета клиента', o: '', d: '' };

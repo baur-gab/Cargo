@@ -65,8 +65,10 @@ r.use(client);
 // клиент видит только свои данные; веса, цены и финансы не отдаются
 r.get('/me', wrap(async (req, res) => {
   const c = (await pool.query('SELECT code,first_name,last_name,phone,(telegram_chat_id IS NOT NULL) telegram,telegram_username,telegram_linked_at FROM clients WHERE id=$1', [req.user.id])).rows[0];
-  const s = (await pool.query(`SELECT count(*) FILTER (WHERE status='in_transit')::int in_transit, count(*) FILTER (WHERE status='on_stock')::int on_stock,
-    count(*) FILTER (WHERE status='issued')::int issued FROM parcels WHERE client_id=$1`, [req.user.id])).rows[0];
+  // 4 статуса для клиента: «Ожидается» — трек добавил сам клиент, «В пути» — пришёл файлом из Китая, «На складе», «Выдан»
+  const s = (await pool.query(`SELECT count(*) FILTER (WHERE p.status='in_transit' AND i.filename=$2)::int expected,
+    count(*) FILTER (WHERE p.status='in_transit' AND i.filename IS DISTINCT FROM $2)::int in_transit, count(*) FILTER (WHERE p.status='on_stock')::int on_stock,
+    count(*) FILTER (WHERE p.status='issued')::int issued FROM parcels p LEFT JOIN imports i ON i.id=p.import_id WHERE p.client_id=$1`, [req.user.id, SELF])).rows[0];
   const cab = Object.fromEntries((await pool.query("SELECT key,value FROM app_settings WHERE key LIKE 'cab\\_%'")).rows.map((x) => [x.key.slice(4), x.value]));
   res.json({ ...c, ...s, cab, bot: await clientBotUsername() });
 }));
@@ -137,6 +139,15 @@ r.post('/tracks/delete', wrap(async (req, res) => {
     await audit(c, null, 'client.track_delete', 'parcel', track, { code: req.user.code });
   });
   res.json({ ok: true });
+}));
+
+// клиент сам указывает имя
+r.post('/name', wrap(async (req, res) => {
+  const name = String(req.body?.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  if (name.length < 2) throw new HttpError(400, 'VALIDATION', 'Укажите имя');
+  await pool.query('UPDATE clients SET first_name=$2 WHERE id=$1', [req.user.id, name]);
+  await audit(pool, null, 'client.name_self', 'client', req.user.id, { code: req.user.code, name });
+  res.json({ ok: true, name });
 }));
 
 // клиент сам меняет пароль в кабинете
