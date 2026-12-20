@@ -1,46 +1,203 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Личный кабинет · EXPO CARGO AST</title><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#16296b"><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/app.css">
-<style>.wrap{max-width:560px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px}.hero{background:linear-gradient(135deg,#2f6bff,#16296b);color:#fff;border-radius:18px;padding:20px}.hero .big{font-size:44px}.tabs{display:flex;gap:6px}.tabs button{flex:1}</style></head>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Личный кабинет · Expo Cargo AST</title><link rel="manifest" href="/cabinet.webmanifest"><meta name="theme-color" content="#2f6bff"><link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon.svg"><meta name="apple-mobile-web-app-capable" content="yes">
+<script>document.documentElement.dataset.theme=localStorage.getItem('ctheme')||'light'</script>
+<style>
+:root{--bg:#eef3ff;--card:rgba(255,255,255,.78);--bd:rgba(20,40,90,.09);--tx:#0f1b3d;--mut:#64708f;--acc:#2f6bff;--ok:#12a37a;--wr:#c98500;--er:#d92d4b;--in:#00000008}
+[data-theme=dark]{--bg:#070b1d;--card:rgba(255,255,255,.07);--bd:rgba(255,255,255,.12);--tx:#eef2ff;--mut:#97a3c7;--wr:#ffc24d;--in:#ffffff0d}
+*{box-sizing:border-box}html,body{margin:0}
+body{font-family:Inter,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--tx);background:var(--bg);min-height:100vh;-webkit-font-smoothing:antialiased}
+[data-theme=dark] body{background:radial-gradient(circle at 10% 0%,#2a3cff55,transparent 45%),radial-gradient(circle at 100% 30%,#a63bff40,transparent 45%),radial-gradient(circle at 30% 100%,#00c2ff30,transparent 50%),#070b1d;background-attachment:fixed}
+a{color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:22px;padding:16px;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+h3{margin:0 0 10px;font-size:16px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;background:var(--acc);color:#fff;border-radius:12px;padding:10px 14px;font-weight:600;font-size:14px;line-height:1.2;font-family:inherit;cursor:pointer;text-decoration:none;transition:transform .12s,opacity .12s}
+.btn:active{transform:scale(.97)}.btn.sec{background:transparent;color:var(--tx);border:1px solid var(--bd)}.btn:disabled{opacity:.5}
+.f{display:flex;flex-direction:column;gap:6px;color:var(--mut);font-size:14px}
+input{font-size:16px;font-family:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:11px 12px;width:100%;outline:none}
+input:focus{border-color:var(--acc)}
+.msg{border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.45}.msg.ok{background:#12a37a1f;color:var(--ok)}.msg.er{background:#d92d4b1a;color:var(--er)}.msg.wr{background:#e59b001f;color:var(--wr)}
+.mut{color:var(--mut)}small{font-size:12px}
+/* вход */
+.login{min-height:100vh;display:grid;place-items:center;padding:16px}.login form{width:100%;max-width:400px;display:grid;gap:12px;padding:22px}
+.brand{display:flex;gap:10px;align-items:center;font-weight:800;font-size:18px}.logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#2f6bff,#8a3bff);display:grid;place-items:center;color:#fff;font-weight:800}
+/* каркас */
+.app{max-width:1500px;margin:0 auto;padding:14px 14px calc(92px + env(safe-area-inset-bottom))}
+.side{display:none}
+.topb{display:flex;align-items:center;gap:10px;margin:2px 2px 12px}.topb .hi{flex:1;min-width:0}.topb small{display:block;color:var(--mut);font-size:13px}.topb b{font-size:20px}
+.ib{width:42px;height:42px;border-radius:14px;background:var(--card);border:1px solid var(--bd);display:grid;place-items:center;cursor:pointer;font-size:18px;color:var(--tx)}
+.grid{display:grid;gap:12px}
+.mcard{border-radius:24px;padding:18px;color:#fff;background:linear-gradient(135deg,#2f6bff 0%,#6a3bff 60%,#b23bff 100%);position:relative;overflow:hidden;box-shadow:0 12px 40px #3b4bff44}
+.mcard:after{content:"";position:absolute;width:220px;height:220px;border-radius:50%;background:#ffffff1f;right:-70px;top:-90px;pointer-events:none}
+.mcard .l{opacity:.85;font-size:13px}.mcard .code{font-size:40px;font-weight:800;letter-spacing:1px;margin:2px 0 12px}
+.mcard .row{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}.pill{background:#ffffff2e;color:#fff;border:0;border-radius:999px;padding:8px 13px;font-weight:600;font-size:13px;font-family:inherit;cursor:pointer}
+.ready{display:flex;gap:14px;align-items:center}.ready.on{background:linear-gradient(135deg,#12a37a22,#12a37a08);border-color:#12a37a55}
+.ready .n{font-size:38px;font-weight:800;color:var(--ok);min-width:52px;text-align:center}.ready.off .n{color:var(--mut)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.st{border-radius:16px;padding:10px 12px;background:var(--card);border:1px solid var(--bd);cursor:pointer}.st .v{font-size:24px;font-weight:800}.st small{color:var(--mut)}
+.st.a{background:linear-gradient(135deg,#e59b0022,transparent);border-color:#e59b0055}
+.addr{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;line-height:1.55;background:var(--in);border-radius:12px;padding:10px 12px;margin:4px 0 10px;white-space:pre-wrap;word-break:break-word}
+.pk{display:flex;gap:10px;align-items:center;padding:11px 0;border-top:1px solid var(--bd)}.pk:first-child{border-top:0}
+.pk .ic{width:38px;height:38px;flex:none;border-radius:12px;display:grid;place-items:center;font-size:18px;background:#2f6bff1c}
+.pk .t{flex:1;min-width:0}.pk .t b{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;word-break:break-all}.pk .t small{display:block;color:var(--mut)}
+.tag{font-size:12px;font-weight:700;border-radius:999px;padding:4px 9px;white-space:nowrap}.tag.s{background:#e59b0026;color:var(--wr)}.tag.w{background:#2f6bff22;color:var(--acc)}.tag.i{background:#12a37a22;color:var(--ok)}
+.x{border:0;background:none;color:var(--mut);font-size:16px;cursor:pointer;padding:4px}
+.bar{height:6px;border-radius:9px;background:var(--bd);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:linear-gradient(90deg,#2f6bff,#b23bff);border-radius:9px}
+.bar.late i{background:linear-gradient(90deg,#e59b00,#d92d4b)}
+.seg{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.seg button{border:1px solid var(--bd);background:transparent;color:var(--mut);border-radius:999px;padding:7px 12px;font-weight:600;font-size:13px;font-family:inherit;cursor:pointer}.seg button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.add{display:flex;gap:8px;margin-top:10px}.add input{flex:1}
+.empty{color:var(--mut);text-align:center;padding:18px 0}
+.tabbar{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));display:flex;justify-content:space-around;padding:9px 6px;border-radius:22px;background:var(--card);border:1px solid var(--bd);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);z-index:10;box-shadow:0 8px 30px #0f1b3d1f}
+.tabbar button{border:0;background:none;text-align:center;font-weight:500;font-size:11px;font-family:inherit;color:var(--mut);cursor:pointer;flex:1}.tabbar button b{display:block;font-size:20px;line-height:1.3}.tabbar .on{color:var(--acc);font-weight:700}
+.badge{display:inline-block;background:var(--acc);color:#fff;font-size:11px;border-radius:9px;padding:1px 7px;margin-left:4px;vertical-align:middle}
+.fade>*{animation:up .35s ease both}.fade>*:nth-child(2){animation-delay:.04s}.fade>*:nth-child(3){animation-delay:.08s}.fade>*:nth-child(4){animation-delay:.12s}.fade>*:nth-child(5){animation-delay:.16s}.fade>*:nth-child(6){animation-delay:.2s}
+@keyframes up{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.fade>*{animation:none}}
+/* компьютер */
+@media (min-width:1000px){
+ .app{display:grid;grid-template-columns:230px 1fr;gap:24px;padding:24px 28px}
+ .side{display:flex;flex-direction:column;gap:6px;position:sticky;top:24px;height:calc(100vh - 48px)}
+ .side .brand{margin:4px 6px 18px}
+ .side button{border:0;background:none;text-align:left;padding:11px 14px;border-radius:14px;color:var(--mut);font-weight:600;font-size:15px;font-family:inherit;cursor:pointer}
+ .side button.on{background:var(--card);border:1px solid var(--bd);color:var(--acc)}
+ .tabbar{display:none}
+ .home{grid-template-columns:1fr 1fr 1fr;align-items:stretch}
+ .home .c-card{grid-column:1}.home .c-ready{grid-column:2/4}.home .c-steps{display:none}
+ .home .c-parc{grid-column:1/3}.home .c-addr{grid-column:3}
+ .ready .dsteps{display:flex}
+ .two{grid-template-columns:1fr 1fr;align-items:start}
+}
+.dsteps{display:none;gap:8px;margin-top:12px;flex-wrap:wrap}.dsteps span{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:7px 12px;font-size:14px;color:var(--mut)}.dsteps b{color:var(--tx);font-size:16px;margin-left:4px}
+</style></head>
 <body><div id="app"></div>
 <script>
 const $=(s)=>document.querySelector(s),esc=(s)=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dd=(d)=>d?new Date(d).toLocaleDateString('ru-RU'):'—';
-const ST={in_transit:['В пути','in'],on_stock:['На складе','wr'],issued:['Выдано','ok']};
-let tok=localStorage.getItem('ctok'),tab='parcels';
-const api=async(p,b)=>{const r=await fetch('/api/client'+p,{method:b?'POST':'GET',headers:{'Content-Type':'application/json',...(tok?{Authorization:'Bearer '+tok}:{})},body:b?JSON.stringify(b):undefined});const j=await r.json();if(r.status===401&&tok){tok=null;localStorage.removeItem('ctok');}if(!r.ok)throw new Error(j.message||'Ошибка');return j};
-// Telegram: одноразовая ссылка на бота, клиент нажимает «Старт» — и уведомления подключены
-const tgBox=(me)=>`<div class="card"><h3 style="margin:0 0 8px">Telegram</h3>${me.telegram
- ?`<div class="msg ok">Подключён${me.telegram_username?': <b>@'+esc(me.telegram_username)+'</b>':''}${me.telegram_linked_at?' · с '+dd(me.telegram_linked_at):''}. Сообщения о прибытии товаров приходят в Telegram.</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sec" data-tg="1">Подключить другой аккаунт</button><button class="btn sec" id="tgoff">Отключить</button></div>`
- :`<p style="margin:0 0 10px;color:var(--mut)">Подключите Telegram, и мы сообщим, когда ваш товар придёт на склад.</p><button class="btn" data-tg="1">Подключить Telegram</button>`}<div id="tgm" style="margin-top:10px"></div></div>`;
+const days=(d)=>Math.max(0,Math.floor((Date.now()-new Date(d))/864e5));
+const dn=(n)=>{const a=n%10,b=n%100;return n+' '+(a===1&&b!==11?'день':a>=2&&a<=4&&(b<10||b>=20)?'дня':'дней')};
+let tok=localStorage.getItem('ctok'),tab='home',filt='all',q='';
+let D=null; // me + parcels
+const api=async(p,b)=>{const r=await fetch('/api/client'+p,{method:b?'POST':'GET',headers:{'Content-Type':'application/json',...(tok?{Authorization:'Bearer '+tok}:{})},body:b?JSON.stringify(b):undefined});const j=await r.json().catch(()=>({}));if(r.status===401&&tok){tok=null;localStorage.removeItem('ctok');}if(!r.ok)throw new Error(j.message||'Ошибка');return j};
+const copy=(text,btn)=>{const done=()=>{const t=btn.textContent;btn.textContent='Скопировано ✓';setTimeout(()=>btn.textContent=t,1500)};
+ if(navigator.clipboard)navigator.clipboard.writeText(text).then(done,()=>prompt('Скопируйте:',text));else prompt('Скопируйте:',text)};
+const hello=()=>{const h=new Date().getHours();return h<5?'Доброй ночи':h<12?'Доброе утро':h<18?'Добрый день':'Добрый вечер'};
+const phoneHref=(p)=>'tel:'+String(p).replace(/[^\d+]/g,'');
+const mapHref=(c)=>c.wh_map||('https://2gis.kz/search/'+encodeURIComponent(c.wh_address));
+
+function login(){
+ $('#app').innerHTML=`<div class="login"><form class="card fade" id="f"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div><h2 style="margin:0">Личный кабинет</h2>
+  <label class="f">Личный код или телефон<input id="l" required autofocus autocomplete="username"></label><label class="f">Пароль<input id="p" type="password" required autocomplete="current-password"></label>
+  <div id="e"></div><button class="btn">Войти</button><a href="#" id="fg" style="text-align:center;font-size:14px">Забыли пароль?</a><div id="fgm"></div>
+  <div style="border-top:1px solid var(--bd);padding-top:12px;text-align:center"><span class="mut">Ещё нет кода EXPO?</span><br><button type="button" class="btn sec" id="rg" style="margin-top:8px;width:100%">Зарегистрироваться</button></div></form></div>`;
+ $('#rg').onclick=register;
+ $('#f').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/auth/login',{login:$('#l').value,password:$('#p').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';main()}catch(x){$('#e').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
+ $('#fg').onclick=async(e)=>{e.preventDefault();let b=null;try{b=(await api('/bot')).bot}catch(x){}
+  $('#fgm').innerHTML=`<div class="msg ok">Новый пароль можно получить в нашем Telegram-боте${b?` <a href="https://t.me/${esc(b)}" target="_blank" rel="noopener"><b>@${esc(b)}</b></a>`:''}: нажмите «🔑 Пароль от кабинета». Если Telegram ещё не подключён, сначала нажмите в боте «Старт» и «📱 Поделиться номером».</div>`};
+}
+
+function register(){
+ $('#app').innerHTML=`<div class="login"><form class="card fade" id="rf"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div><h2 style="margin:0">Регистрация</h2>
+  <p class="mut" style="margin:0">Получите личный код EXPO сразу после регистрации. Его нужно писать на каждой посылке вместе с телефоном.</p>
+  <label class="f">Имя<input id="rn" required autocomplete="name"></label><label class="f">Телефон<input id="rp" required type="tel" inputmode="tel" placeholder="8 7XX XXX XX XX" autocomplete="tel"></label>
+  <label class="f">Придумайте пароль<input id="rpw" type="password" required minlength="6" autocomplete="new-password"></label>
+  <div id="re"></div><button class="btn">Получить код</button><a href="#" id="bk" style="text-align:center;font-size:14px">У меня уже есть код — войти</a></form></div>`;
+ $('#bk').onclick=(e)=>{e.preventDefault();login()};
+ $('#rf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/auth/register',{name:$('#rn').value,phone:$('#rp').value,password:$('#rpw').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';welcome=r.client.code;main()}catch(x){$('#re').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
+}
+let welcome=null;
+const ICON={on_stock:'🏬',in_transit:'🚚',issued:'✅'};
+function parcelRow(p){
+ let sub,tag,bar='';
+ if(p.status==='on_stock'){const n=days(p.received_at);sub=`На складе ${dn(n)} · пришёл ${dd(p.received_at)}`;tag='<span class="tag s">Забрать</span>';bar=`<div class="bar${n>=14?' late':''}"><i style="width:${Math.min(100,Math.max(6,n/14*100))}%"></i></div>`}
+ else if(p.status==='in_transit'){sub=p.self?'Вы добавили заранее · ждём на складе':`В пути с ${dd(p.shipped_at)}`;tag=p.self?`<span class="tag w">Ожидается</span><button class="x" data-del="${esc(p.track)}" title="Удалить">✕</button>`:'<span class="tag w">В пути</span>'}
+ else{sub=`Получен ${dd(p.issued_at||p.received_at)}`;tag='<span class="tag i">Получен</span>'}
+ return `<div class="pk"><div class="ic">${p.self&&p.status==='in_transit'?'📝':ICON[p.status]}</div><div class="t"><b>${esc(p.track)}</b><small>${sub}</small>${bar}</div>${tag}</div>`;
+}
+function parcelsCard(full){
+ const all=D.parcels;let list=all;
+ if(full){if(filt!=='all')list=list.filter(p=>p.status===filt);if(q){const s=q.toUpperCase().replace(/[^A-Z0-9]/g,'');list=list.filter(p=>p.track.replace(/[^A-Z0-9]/g,'').includes(s))}}
+ else list=all.filter(p=>p.status!=='issued').slice(0,8);
+ const cnt=(s)=>all.filter(p=>p.status===s).length;
+ return `<div class="card c-parc"><h3>${full?'Все посылки':'Мои посылки'} <span class="badge">${full?all.length:cnt('on_stock')+cnt('in_transit')}</span></h3>
+  ${full?`<input id="q" placeholder="🔎 Найти по трек-коду" value="${esc(q)}" style="margin-bottom:10px"><div class="seg">${[['all','Все'],['on_stock','На складе'],['in_transit','В пути'],['issued','Получены']].map(([k,n])=>`<button data-f="${k}" class="${filt===k?'on':''}">${n}</button>`).join('')}</div>`:''}
+  <div id="pl">${list.map(parcelRow).join('')||`<div class="empty">${full?'Ничего не найдено':'Сейчас посылок в пути и на складе нет'}</div>`}</div>
+  ${!full&&all.length?`<button class="btn sec" data-go="parcels" style="margin-top:8px;width:100%">Все посылки и поиск →</button>`:''}
+  <form class="add" id="addf"><input id="addt" placeholder="Добавить трек-код заранее" autocomplete="off" autocapitalize="characters"><button class="btn sec">➕</button></form><div id="addm" style="margin-top:8px"></div>
+  <small class="mut">Добавьте трек-код, как только продавец отправит товар: вы будете видеть его в списке, а на складе он сразу найдёт вас.</small></div>`;
+}
+function chinaCard(){const a=D.me.cab.china_address;if(!a)return'';const full=a.replace(/\{код\}/gi,'EXPO'+D.me.code);
+ return `<div class="card c-addr"><h3>Мой адрес склада в Китае</h3><div class="addr" id="cn">${esc(full)}</div>
+  <div class="btns" style="margin-top:0"><button class="btn" id="cpa">📋 Скопировать адрес</button></div>
+  <small class="mut" style="display:block;margin-top:10px">Указывайте ваш код <b>EXPO${D.me.code}</b> и номер телефона в каждом заказе (Taobao, 1688, Pinduoduo, Poizon), иначе посылку будет сложно найти.</small></div>`}
+function warehouseCard(){const c=D.me.cab;if(!c.wh_address&&!c.wh_phone&&!c.wh_hours)return'';
+ return `<div class="card"><h3>Склад Expo Cargo AST</h3>${c.wh_address?`<div>📍 ${esc(c.wh_address)}</div>`:''}${c.wh_hours?`<div class="mut" style="margin-top:4px">🕘 ${esc(c.wh_hours)}</div>`:''}${c.wh_phone?`<div class="mut" style="margin-top:4px">📞 ${esc(c.wh_phone)}</div>`:''}
+  <div class="btns">${c.wh_address?`<a class="btn" href="${esc(mapHref(c))}" target="_blank" rel="noopener">📍 Маршрут</a>`:''}${c.wh_phone?`<a class="btn sec" href="${esc(phoneHref(c.wh_phone))}">📞 Позвонить</a>`:''}</div></div>`}
+function tgCard(){const me=D.me;return `<div class="card"><h3>Telegram</h3>${me.telegram
+ ?`<div class="msg ok">Подключён${me.telegram_username?': <b>@'+esc(me.telegram_username)+'</b>':''}${me.telegram_linked_at?' · с '+dd(me.telegram_linked_at):''}. Сообщения о прибытии товаров приходят в Telegram.</div><div class="btns"><button class="btn sec" data-tg="1">Подключить другой аккаунт</button><button class="btn sec" id="tgoff">Отключить</button></div>`
+ :`<p class="mut" style="margin:0 0 10px">Подключите Telegram, и мы сообщим, когда ваш товар придёт на склад.</p><button class="btn" data-tg="1">Подключить Telegram</button>`}<div id="tgm" style="margin-top:10px"></div></div>`}
+
+function view(){
+ const me=D.me,c=me.cab;
+ if(tab==='home'){
+  const ready=me.on_stock;
+  const w=welcome;welcome=null;
+  return `<div class="grid home fade">
+   ${w?`<div class="card msg ok" style="grid-column:1/-1">🎉 Готово! Ваш личный код <b>EXPO${w}</b>. Пишите его на каждой посылке вместе с номером телефона. Подключите Telegram ниже — пришлём сообщение, когда товар придёт.</div>`:''}
+   <div class="mcard c-card"><div class="l">Карта клиента Expo Cargo AST</div><div class="code">EXPO${me.code}</div><div class="row"><button class="pill" id="cpc">📋 Скопировать код</button><span style="font-size:28px">📦</span></div></div>
+   <div class="card ready c-ready ${ready?'on':'off'}"><div class="n">${ready}</div><div style="flex:1;min-width:0"><b>${ready?'Готово к выдаче':'На складе пока ничего нет'}</b><br>
+    <small class="mut">${ready?(c.wh_hours?'Склад: '+esc(c.wh_hours):'Можно забирать')+(c.wh_address?' · '+esc(c.wh_address):''):'Как только посылка придёт, она появится здесь'+(me.telegram?' и в Telegram':'')}</small>
+    ${ready&&(c.wh_address||c.wh_phone)?`<div class="btns">${c.wh_address?`<a class="btn" href="${esc(mapHref(c))}" target="_blank" rel="noopener">📍 Маршрут</a>`:''}${c.wh_phone?`<a class="btn sec" href="${esc(phoneHref(c.wh_phone))}">📞 Позвонить</a>`:''}</div>`:''}
+    <div class="dsteps"><span>🚚 В пути <b>${me.in_transit}</b></span><span>🏬 На складе <b>${me.on_stock}</b></span><span>✅ Получено <b>${me.issued}</b></span></div></div></div>
+   <div class="steps c-steps"><div class="st" data-go="parcels" data-fl="in_transit"><small>🚚 В пути</small><div class="v">${me.in_transit}</div></div><div class="st a" data-go="parcels" data-fl="on_stock"><small>🏬 На складе</small><div class="v">${me.on_stock}</div></div><div class="st" data-go="parcels" data-fl="issued"><small>✅ Получено</small><div class="v">${me.issued}</div></div></div>
+   ${me.telegram?'':`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;grid-column:1/-1"><span style="flex:1;min-width:200px">🔔 Подключите Telegram — пришлём сообщение, когда товар придёт на склад</span><button class="btn" data-tg="1">Подключить</button></div>`}
+   ${parcelsCard(false)}
+   ${chinaCard()||`<div class="c-addr">${warehouseCard()}</div>`}
+  </div>`}
+ if(tab==='parcels')return `<div class="grid fade">${parcelsCard(true)}</div>`;
+ if(tab==='store')return `<div class="grid two fade">${chinaCard()}${warehouseCard()}${!c.china_address&&!c.wh_address&&!c.wh_phone?'<div class="card empty">Адрес склада скоро появится здесь</div>':''}</div>`;
+ return `<div class="grid two fade"><div class="grid"><div class="card"><h3>Профиль</h3><div class="pk"><div class="t"><small>Имя</small><b style="font-family:inherit">${esc(me.first_name)||'—'}</b></div></div><div class="pk"><div class="t"><small>Телефон</small><b style="font-family:inherit">${esc(me.phone)||'—'}</b></div></div><div class="pk"><div class="t"><small>Личный код</small><b style="font-family:inherit">EXPO${me.code}</b></div></div></div>${tgCard()}</div>
+  <div class="grid"><div class="card"><h3>Сменить пароль</h3><form id="pwf" style="display:grid;gap:8px"><label class="f">Текущий пароль<input id="pwo" type="password" required autocomplete="current-password"></label><label class="f">Новый пароль<input id="pwn" type="password" required minlength="6" autocomplete="new-password"></label><button class="btn">Сохранить</button><div id="pwm"></div></form></div>
+  <div class="card"><h3>Оформление</h3><div class="btns" style="margin-top:0"><button class="btn sec" data-th="light">☀️ Светлая</button><button class="btn sec" data-th="dark">🌙 Тёмная</button></div></div>
+  <div class="card"><h3>Приложение на телефоне</h3><small class="mut">iPhone: в Safari нажмите «Поделиться» → «На экран Домой». Android: в Chrome меню ⋮ → «Добавить на главный экран». Кабинет будет открываться как приложение.</small></div>
+  <button class="btn sec" id="o">Выйти</button></div></div>`;
+}
+const TABS=[['home','🏠','Главная'],['parcels','📦','Посылки'],['store','📍','Склад'],['profile','👤','Профиль']];
+function paint(){
+ const me=D.me;
+ $('#app').innerHTML=`<div class="app"><nav class="side"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div>${TABS.map(([k,i,n])=>`<button data-t="${k}" class="${tab===k?'on':''}">${i} ${n}</button>`).join('')}<div style="flex:1"></div><button id="o2">↪ Выйти</button></nav>
+  <main><div class="topb"><div class="logo" style="width:42px;height:42px;border-radius:14px">${esc((me.first_name||'E')[0].toUpperCase())}</div><div class="hi"><small>${hello()},</small><b>${esc(me.first_name)||'EXPO'+me.code}</b></div><button class="ib" id="th" title="Тема">${document.documentElement.dataset.theme==='dark'?'☀️':'🌙'}</button></div>
+  <div id="v">${view()}</div></main></div>
+  <nav class="tabbar">${TABS.map(([k,i,n])=>`<button data-t="${k}" class="${tab===k?'on':''}"><b>${i}</b>${n}</button>`).join('')}</nav>`;
+ bind();
+}
+const setTheme=(t)=>{document.documentElement.dataset.theme=t;localStorage.setItem('ctheme',t);paint()};
+function bind(){
+ document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;paint();scrollTo(0,0)});
+ document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{tab=b.dataset.go;filt=b.dataset.fl||'all';paint();scrollTo(0,0)});
+ document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{filt=b.dataset.f;paint()});
+ document.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>setTheme(b.dataset.th));
+ document.querySelectorAll('[data-tg]').forEach(b=>b.onclick=connectTg);
+ $('#th').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
+ const out=()=>{tok=null;localStorage.removeItem('ctok');login()};$('#o2').onclick=out;if($('#o'))$('#o').onclick=out;
+ if($('#cpc'))$('#cpc').onclick=(e)=>copy('EXPO'+D.me.code,e.currentTarget);
+ if($('#cpa'))$('#cpa').onclick=(e)=>copy($('#cn').textContent,e.currentTarget);
+ if($('#q'))$('#q').oninput=(e)=>{q=e.target.value;const pos=e.target.selectionStart;paint();const i=$('#q');i.focus();i.setSelectionRange(pos,pos)};
+ if($('#addf'))$('#addf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/tracks',{track:$('#addt').value});await load();$('#addm').innerHTML=`<div class="msg ok">Добавлен: <b>${esc(r.track)}</b></div>`}catch(x){$('#addm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Удалить трек-код '+b.dataset.del+' из ожидаемых?'))return;try{await api('/tracks/delete',{track:b.dataset.del});await load()}catch(x){alert(x.message)}});
+ if($('#pwf'))$('#pwf').onsubmit=async(e)=>{e.preventDefault();try{await api('/password',{old:$('#pwo').value,password:$('#pwn').value});$('#pwo').value=$('#pwn').value='';$('#pwm').innerHTML='<div class="msg ok">Пароль изменён</div>'}catch(x){$('#pwm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
+ if($('#tgoff'))$('#tgoff').onclick=async()=>{if(!confirm('Отключить Telegram? Уведомления о товарах перестанут приходить.'))return;try{await api('/telegram-unlink',{});await load()}catch(x){$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
+}
 async function connectTg(){
  const w=window.open('','_blank'); // открываем окно сразу по нажатию, иначе браузер его заблокирует
- if(tab!=='profile'){tab='profile';await main()}
+ if(tab!=='profile'){tab='profile';paint()}
  try{const r=await api('/telegram-link',{});
   if(w){w.location=r.url}else{location.href=r.url}
-  if($('#tgm'))$('#tgm').innerHTML=`<div class="msg ok">Откроется бот <b>@${esc(r.bot)}</b>. Нажмите в нём <b>«Старт»</b> — и Telegram подключится. Если бот не открылся: <a href="${esc(r.url)}" target="_blank" rel="noopener">открыть ссылку</a>.<br><button class="btn sec" style="margin-top:8px" onclick="main()">Я нажал «Старт» — обновить</button></div>`;
+  $('#tgm').innerHTML=`<div class="msg ok">Откроется бот <b>@${esc(r.bot)}</b>. Нажмите в нём <b>«Старт»</b> — и Telegram подключится. Если бот не открылся: <a href="${esc(r.url)}" target="_blank" rel="noopener">открыть ссылку</a>.<br><button class="btn sec" style="margin-top:8px" id="tgr">Я нажал «Старт» — обновить</button></div>`;
+  $('#tgr').onclick=load;
  }catch(x){if(w)w.close();if($('#tgm'))$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`;else alert(x.message)}
 }
-async function main(){
- if(!tok){$('#app').innerHTML=`<div class="login"><form class="card" id="f"><div class="brand" style="color:var(--navy);padding:0"><img src="/icon.svg" alt="">EXPO CARGO AST</div><h2 style="margin:0">Личный кабинет</h2><label class="f">Личный код или телефон<input id="l" required autofocus></label><label class="f">Пароль<input id="p" type="password" required></label><div id="e"></div><button class="btn">Войти</button><a href="#" id="fg" style="text-align:center;font-size:14px">Забыли пароль?</a><div id="fgm"></div></form></div>`;
-  $('#fg').onclick=async(e)=>{e.preventDefault();let b=null;try{b=(await api('/bot')).bot}catch(x){}
-   $('#fgm').innerHTML=`<div class="msg ok">Новый пароль можно получить в нашем Telegram-боте${b?` <a href="https://t.me/${esc(b)}" target="_blank" rel="noopener"><b>@${esc(b)}</b></a>`:''}: нажмите «🔑 Пароль от кабинета». Если Telegram ещё не подключён, сначала нажмите в боте «Старт» и «📱 Поделиться номером».</div>`};
-  $('#f').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/auth/login',{login:$('#l').value,password:$('#p').value});tok=r.token;localStorage.setItem('ctok',tok);main()}catch(x){$('#e').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};return}
- try{
-  const [me,parcels,arr]=await Promise.all([api('/me'),api('/parcels'),api('/arrivals')]);
-  const body=tab==='parcels'?`<div class="list">${parcels.map(p=>`<div class="li"><span class="mono" style="flex:1">${esc(p.track)}</span><span class="tag ${ST[p.status][1]}">${ST[p.status][0]}</span><small style="color:var(--mut);width:100%">Отправлен ${dd(p.shipped_at)} · Поступил ${dd(p.received_at)}</small></div>`).join('')||'<div class="empty">Товаров пока нет</div>'}</div>`
-  :tab==='arrivals'?`<div class="list">${arr.map(a=>`<div class="li" style="flex-direction:column;align-items:flex-start"><b>${dd(a.day)} · ${a.items} тов.</b><small class="mono" style="color:var(--mut)">${a.tracks.map(esc).join(', ')}</small></div>`).join('')||'<div class="empty">Поступлений пока нет</div>'}</div>`
-  :`<div class="list"><div class="li">Имя: <b>${esc(me.first_name)}</b></div><div class="li">Телефон: <b>${esc(me.phone)}</b></div><div class="li">Личный код: <b>${me.code}</b></div></div>${tgBox(me)}<div class="card"><h3 style="margin:0 0 8px">Сменить пароль</h3><form id="pwf" style="display:grid;gap:8px"><label class="f">Текущий пароль<input id="pwo" type="password" required autocomplete="current-password"></label><label class="f">Новый пароль<input id="pwn" type="password" required minlength="6" autocomplete="new-password"></label><button class="btn">Сохранить</button><div id="pwm"></div></form></div>`;
-  $('#app').innerHTML=`<div class="wrap"><div class="hero"><div>Ваш личный код</div><div class="big">${me.code}</div><div>${esc(me.first_name)}</div></div>
-  <div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="kpi"><div class="l">В пути</div><div class="big">${me.in_transit}</div></div><div class="kpi"><div class="l">На складе</div><div class="big">${me.on_stock}</div></div><div class="kpi"><div class="l">Выдано</div><div class="big">${me.issued}</div></div></div>
-  ${me.telegram||tab==='profile'?'':`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:200px">🔔 Подключите Telegram — пришлём сообщение, когда товар придёт на склад</span><button class="btn" data-tg="1">Подключить Telegram</button></div>`}
-  <div class="tabs seg" style="display:flex">${[['parcels','Мои товары'],['arrivals','Поступления'],['profile','Профиль']].map(([k,n])=>`<button data-t="${k}" class="${tab===k?'on':''}">${n}</button>`).join('')}</div>${body}
-  <button class="btn sec" id="o">Выйти</button></div>`;
-  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;main()});
-  document.querySelectorAll('[data-tg]').forEach(b=>b.onclick=connectTg);
-  if($('#pwf'))$('#pwf').onsubmit=async(e)=>{e.preventDefault();try{await api('/password',{old:$('#pwo').value,password:$('#pwn').value});$('#pwo').value=$('#pwn').value='';$('#pwm').innerHTML='<div class="msg ok">Пароль изменён</div>'}catch(x){$('#pwm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
-  if($('#tgoff'))$('#tgoff').onclick=async()=>{if(!confirm('Отключить Telegram? Уведомления о товарах перестанут приходить.'))return;try{await api('/telegram-unlink',{});main()}catch(x){$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};$('#o').onclick=()=>{tok=null;localStorage.removeItem('ctok');main()};
- }catch(e){tok=null;localStorage.removeItem('ctok');main()}
-}
+async function load(){const [me,parcels]=await Promise.all([api('/me'),api('/parcels')]);D={me,parcels};paint()}
+async function main(){if(!tok)return login();try{await load()}catch(e){tok=null;localStorage.removeItem('ctok');login()}}
 main();if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 </script></body></html>

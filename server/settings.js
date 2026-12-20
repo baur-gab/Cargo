@@ -170,4 +170,22 @@ r.delete('/report-bot/chat', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// данные для личного кабинета клиента: адрес склада в Китае, адрес/телефон/часы склада в Астане. Пустое поле — блок в кабинете скрыт.
+const CAB_KEYS = { china_address: 3000, wh_address: 300, wh_phone: 60, wh_hours: 120, wh_map: 500 };
+r.get('/cabinet', wrap(async (req, res) => {
+  const s = await getAll();
+  res.json(Object.fromEntries(Object.keys(CAB_KEYS).map((k) => [k, s['cab_' + k] || ''])));
+}));
+r.put('/cabinet', wrap(async (req, res) => {
+  ownerOnly(req);
+  const b = req.body || {}, set = {};
+  for (const [k, max] of Object.entries(CAB_KEYS)) if (b[k] != null) set[k] = String(b[k]).trim().slice(0, max);
+  if (set.wh_map && !/^https:\/\//i.test(set.wh_map)) throw new HttpError(400, 'VALIDATION', 'Ссылка на карту должна начинаться с https://');
+  for (const [k, v] of Object.entries(set)) {
+    if (v) await put('cab_' + k, v); else await pool.query('DELETE FROM app_settings WHERE key=$1', ['cab_' + k]);
+  }
+  await audit(pool, req.user.id, 'settings.cabinet', 'settings', 'cabinet', { fields: Object.keys(set) });
+  res.json({ ok: true });
+}));
+
 module.exports = r;
