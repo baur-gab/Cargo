@@ -1152,7 +1152,8 @@ VIEWS.issue = async (el) => {
     const left = st.parcels.filter((p) => !st.done.has(p.track));
     const ok = left.length === 0 && st.parcels.length > 0;
     const admin = ['owner', 'branch_admin'].includes(S.user.role);
-    const unw = st.parcels.filter((p) => st.done.has(p.track) && !p.weighing_id).length;
+    // поле веса активно сразу, до скана: вес можно ввести заранее, он запишется на выдаваемые невзвешенные товары
+    const unw = st.parcels.filter((p) => !p.weighing_id).length;
     if (!$('#sc') || $('#body').dataset.cid !== String(st.client.id)) {
       $('#body').dataset.cid = st.client.id;
       $('#body').innerHTML = `<div class="card"><h3>Клиент ${st.client.code} · ${esc(st.client.first_name)}</h3><div id="ikpi"></div>
