@@ -64,10 +64,17 @@ input:focus{border-color:var(--acc)}
  .tabbar{display:none}
  .home{grid-template-columns:1fr 1fr 1fr;align-items:stretch}
  .home .c-card{grid-column:1}.home .c-ready{grid-column:2/4}.home .c-steps{display:none}
- .home .c-parc{grid-column:1/3}.home .c-addr{grid-column:3}
+ .home .c-parc{grid-column:1/3;grid-row:span 2}.home .c-addr{grid-column:3}.home .c-chart{grid-column:3}
  .ready .dsteps{display:flex}
  .two{grid-template-columns:1fr 1fr;align-items:start}
 }
+.chart{display:flex;align-items:flex-end;gap:6px;height:130px;margin-top:8px}.chart .b{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;gap:4px;min-width:0}
+.chart .b i{display:block;width:100%;border-radius:8px 8px 3px 3px;background:linear-gradient(180deg,#8a3bff,#2f6bff);min-height:3px;transform-origin:bottom;animation:grow .6s ease both}
+.chart .b.z i{background:var(--bd)}.chart .b span{font-size:11px;font-weight:700;color:var(--tx)}.chart .b.z span{color:transparent}
+.chl{display:flex;gap:6px;margin-top:4px}.chl span{flex:1;text-align:center;color:var(--mut);font-size:11px;min-width:0}
+.kp{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:13px;color:var(--mut)}.kp b{color:var(--tx);font-size:15px}
+@keyframes grow{from{transform:scaleY(0)}to{transform:none}}
+@media (prefers-reduced-motion:reduce){.chart .b i{animation:none}}
 .dsteps{display:none;gap:8px;margin-top:12px;flex-wrap:wrap}.dsteps span{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:7px 12px;font-size:14px;color:var(--mut)}.dsteps b{color:var(--tx);font-size:16px;margin-left:4px}
 </style></head>
 <body><div id="app"></div>
@@ -137,6 +144,15 @@ function tgCard(){const me=D.me;return `<div class="card"><h3>Telegram</h3>${me.
  ?`<div class="msg ok">Подключён${me.telegram_username?': <b>@'+esc(me.telegram_username)+'</b>':''}${me.telegram_linked_at?' · с '+dd(me.telegram_linked_at):''}. Сообщения о прибытии товаров приходят в Telegram.</div><div class="btns"><button class="btn sec" data-tg="1">Подключить другой аккаунт</button><button class="btn sec" id="tgoff">Отключить</button></div>`
  :`<p class="mut" style="margin:0 0 10px">Подключите Telegram, и мы сообщим, когда ваш товар придёт на склад.</p><button class="btn" data-tg="1">Подключить Telegram</button>`}<div id="tgm" style="margin-top:10px"></div></div>`}
 
+const MON=['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'];
+const MONG=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+function chartCard(){const m=D.monthly;if(!m)return'';const ms=m.months.slice(innerWidth<1000?-6:-12);
+ const max=Math.max(1,...ms.map(x=>x.received)),tot=m.months.reduce((a,x)=>a+x.received,0),best=m.months.reduce((a,x)=>x.received>a.received?x:a,m.months[0]);
+ const sd=m.since?new Date(m.since):null;
+ return `<div class="card c-chart"><h3>Мои заказы по месяцам</h3>
+  <div class="chart">${ms.map(x=>`<div class="b${x.received?'':' z'}" title="${x.received} шт."><span>${x.received}</span><i style="height:${Math.max(3,x.received/max*100)}%"></i></div>`).join('')}</div>
+  <div class="chl">${ms.map(x=>`<span>${MON[+x.month.slice(5)-1]}</span>`).join('')}</div>
+  <div class="kp"><span>За год пришло: <b>${tot}</b></span>${tot?`<span>Больше всего: <b>${MON[+best.month.slice(5)-1]} ${best.month.slice(0,4)}</b> (${best.received})</span>`:''}${sd?`<span>С нами с <b>${MONG[sd.getMonth()]} ${sd.getFullYear()}</b></span>`:''}</div></div>`}
 function view(){
  const me=D.me,c=me.cab;
  if(tab==='home'){
@@ -153,6 +169,7 @@ function view(){
    ${me.telegram?'':`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;grid-column:1/-1"><span style="flex:1;min-width:200px">🔔 Подключите Telegram — пришлём сообщение, когда товар придёт на склад</span><button class="btn" data-tg="1">Подключить</button></div>`}
    ${parcelsCard(false)}
    ${chinaCard()||`<div class="c-addr">${warehouseCard()}</div>`}
+   ${chartCard()}
   </div>`}
  if(tab==='parcels')return `<div class="grid fade">${parcelsCard(true)}</div>`;
  if(tab==='store')return `<div class="grid two fade">${chinaCard()}${warehouseCard()}${!c.china_address&&!c.wh_address&&!c.wh_phone?'<div class="card empty">Адрес склада скоро появится здесь</div>':''}</div>`;
@@ -197,7 +214,7 @@ async function connectTg(){
   $('#tgr').onclick=load;
  }catch(x){if(w)w.close();if($('#tgm'))$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`;else alert(x.message)}
 }
-async function load(){const [me,parcels]=await Promise.all([api('/me'),api('/parcels')]);D={me,parcels};paint()}
+async function load(){const [me,parcels,monthly]=await Promise.all([api('/me'),api('/parcels'),api('/monthly').catch(()=>null)]);D={me,parcels,monthly};paint()}
 async function main(){if(!tok)return login();try{await load()}catch(e){tok=null;localStorage.removeItem('ctok');login()}}
 main();if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 </script></body></html>

@@ -77,6 +77,18 @@ r.get('/parcels', wrap(async (req, res) => {
       ORDER BY (p.status='on_stock') DESC, (p.status='in_transit') DESC, p.id DESC LIMIT 500`, [req.user.id, SELF]);
   res.json(rows);
 }));
+// заказы клиента по месяцам за год: сколько пришло на склад и сколько получено
+r.get('/monthly', wrap(async (req, res) => {
+  const { rows } = await pool.query(
+    `WITH m AS (SELECT generate_series(date_trunc('month', now() - interval '11 months'), date_trunc('month', now()), interval '1 month') AS mon)
+     SELECT to_char(m.mon,'YYYY-MM') AS month,
+       (SELECT count(*)::int FROM parcels p WHERE p.client_id=$1 AND date_trunc('month', p.received_at)=m.mon) AS received,
+       (SELECT count(*)::int FROM parcels p WHERE p.client_id=$1 AND date_trunc('month', p.issued_at)=m.mon) AS issued
+     FROM m ORDER BY m.mon`, [req.user.id]);
+  const c = (await pool.query('SELECT created_at, (SELECT min(received_at) FROM parcels WHERE client_id=$1) first FROM clients WHERE id=$1', [req.user.id])).rows[0];
+  const since = [c?.created_at, c?.first].filter(Boolean).sort((a, b) => a - b)[0] || null;
+  res.json({ months: rows, since });
+}));
 r.get('/arrivals', wrap(async (req, res) => {
   const { rows } = await pool.query(
     `SELECT received_at::date AS day, count(*)::int items, array_agg(track ORDER BY id) tracks FROM parcels WHERE client_id=$1 AND received_at IS NOT NULL GROUP BY 1 ORDER BY 1 DESC`, [req.user.id]);
