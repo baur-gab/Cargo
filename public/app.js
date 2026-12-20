@@ -1374,20 +1374,16 @@ VIEWS.telegram = async (el) => {
       <div class="card"><h3>Напоминания клиентам</h3><p class="hint">Если товар лежит на складе долго, бот сам напомнит клиенту и напишет, сколько к оплате. Одно сообщение на каждый срок, только днём (10:00–20:00).</p>
         <div class="list">${sw('re', s.reminders_enabled)}<label class="f">Напоминать, когда товар лежит (дней)<input id="rd" value="${esc(s.reminder_days.split(',').join(', '))}" placeholder="3, 7, 14"></label>
         <button class="btn" id="rs">Сохранить</button><div id="rm"></div></div></div>
-      <div class="card"><h3>Вечерний отчёт администратору филиала</h3><p class="hint">Каждый день в это время бот пришлёт администратору филиала итоги дня: сколько принято и выдано, сколько денег получено и долги.</p>
+      <div class="card"><h3>Вечерний финансовый отчёт</h3><p class="hint">Каждый день в это время отдельный бот для отчёта пришлёт итоги дня по деньгам: взвешено при выдаче, получено денег, долги клиентов.</p>
         <div class="list">${sw('pe', s.report_enabled)}<label class="f">Время<input id="pt" type="time" value="${esc(s.report_time)}"></label>
-        <div class="msg ${s.report_chat || s.owners.length ? 'ok' : 'wr'}">${s.report_chat ? `Получит: ${esc(s.report_chat)} через бота @${esc(s.report_bot)}` : s.owners.length ? `Получат: ${s.owners.map((o) => esc(o.full_name)).join(', ')}` : `Администратор филиала ещё не вошёл в бота. Откройте ${link ? `<a href="${link}" target="_blank" rel="noopener">@${esc(s.bot)}</a>` : 'бота'}, нажмите «Старт» → «Я сотрудник» и введите логин и пароль сайта.`}</div>
+        <div class="msg ${s.report_chat ? 'ok' : 'wr'}">${s.report_chat ? `Получит: ${esc(s.report_chat)} через бота <a href="https://t.me/${esc(s.report_bot)}" target="_blank" rel="noopener">@${esc(s.report_bot)}</a>` : s.report_bot ? `Бот <a href="https://t.me/${esc(s.report_bot)}" target="_blank" rel="noopener">@${esc(s.report_bot)}</a> задан, но получатель ещё не подключён: нажмите «Ссылка для получателя» и отправьте ссылку ему.` : 'Бот для отчёта не задан, отчёт никому не приходит. Вставьте токен ниже.'}</div>
+        <div id="rberr"></div>
         ${s.report_last ? `<small style="color:var(--mut)">Последний отчёт: ${dshort(s.report_last)}</small>` : ''}
-        <div class="row"><button class="btn" id="ps">Сохранить</button><button class="btn sec" id="pn" ${s.report_chat || s.owners.length ? '' : 'disabled'}>Прислать отчёт сейчас</button></div><div id="pm"></div>
-        <details id="rbx" ${s.report_bot ? 'open' : ''}><summary><b>Отдельный бот для отчёта</b> (необязательно)</summary>
-          <p class="hint">Если задать отдельного бота и подключить к нему получателя, отчёт будет приходить только туда. Без него отчёт идёт как сейчас, через бот сотрудников.</p>
-          <div class="list">
-            <div class="msg ${s.report_chat ? 'ok' : 'wr'}">${s.report_bot ? `Бот для отчёта: <a href="https://t.me/${esc(s.report_bot)}" target="_blank" rel="noopener">@${esc(s.report_bot)}</a> · ${s.report_chat ? `получатель: ${esc(s.report_chat)}` : 'получатель ещё не подключён: нажмите «Ссылка для получателя» и отправьте ссылку ему'}` : 'Не задан.'}</div>
-            <div id="rberr"></div>
-            ${s.report_bot ? '' : `<ol style="margin:0;padding-left:20px;line-height:1.7"><li>В <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> отправьте <b>/newbot</b>, придумайте название и имя на <b>bot</b>.</li><li>Скопируйте токен вида <b>1234567890:AAH…</b> и вставьте ниже. В чат его присылать не нужно.</li></ol>`}
-            <label class="f">Токен бота для отчётов<input id="rbt" autocomplete="off" spellcheck="false" placeholder="${s.report_bot ? 'сохранён, введите новый, чтобы заменить' : '1234567890:AAH…'}"></label>
-            <div class="row wa-btns"><button class="btn" id="rbs">Сохранить токен</button>${s.report_bot ? `<button class="btn sec" id="rbl">Ссылка для получателя</button><button class="btn sec" id="rbd">Отключить</button>` : ''}</div>
-            <div id="rbm"></div></div></details></div></div>
+        <div class="row"><button class="btn" id="ps">Сохранить</button><button class="btn sec" id="pn" ${s.report_chat ? '' : 'disabled'}>Прислать отчёт сейчас</button></div><div id="pm"></div>
+        ${s.report_bot ? '' : `<ol style="margin:0;padding-left:20px;line-height:1.7"><li>В <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> отправьте <b>/newbot</b>, придумайте название и имя на <b>bot</b>.</li><li>Скопируйте токен вида <b>1234567890:AAH…</b> и вставьте ниже. В чат его присылать не нужно.</li></ol>`}
+        <label class="f">Токен бота для отчёта<input id="rbt" autocomplete="off" spellcheck="false" placeholder="${s.report_bot ? 'сохранён, введите новый, чтобы заменить' : '1234567890:AAH…'}"></label>
+        <div class="row wa-btns"><button class="btn sec" id="rbs">Сохранить токен</button>${s.report_bot ? `<button class="btn sec" id="rbl">Ссылка для получателя</button><button class="btn sec" id="rbd">Отключить</button>` : ''}</div>
+        <div id="rbm"></div></div></div>
     </div>
     <div class="card"><h3>Отдельный бот для клиентов</h3>
       <p class="hint">Бот ${s.bot ? '@' + esc(s.bot) : 'сотрудников'} остаётся для приёмки и выдачи. Клиенты подключаются к своему боту: там посылки, сумма к оплате, история и уведомления.</p>
@@ -1431,7 +1427,7 @@ VIEWS.telegram = async (el) => {
   });
   if ($('#rbl')) $('#rbl').onclick = act(async () => { try { showRbLink((await api('POST', '/settings/report-bot/link')).url); } catch (e) { msg($('#rbm'), e.message); } });
   if ($('#rbd')) $('#rbd').onclick = act(async () => {
-    if (!confirm('Отключить бота для отчёта? Отчёт снова пойдёт администратору филиала через бот сотрудников.')) return;
+    if (!confirm('Отключить бота для отчёта? Вечерний отчёт перестанет приходить.')) return;
     await api('DELETE', '/settings/report-bot'); render();
   });
 };
