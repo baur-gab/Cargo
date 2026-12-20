@@ -407,6 +407,11 @@ r.post('/imports', roles(OWNER, BA), upload.single('file'), wrap(async (req, res
       `INSERT INTO parcels(track,import_id,branch_id) SELECT t,$2,$3 FROM unnest($1::text[]) t ON CONFLICT (track) DO NOTHING RETURNING track`,
       [valid, id, branch]);
     const added = new Set(ins.rows.map((x) => x.track));
+    // трек-коды, которые клиент заранее добавил в кабинете («Ожидается»), переходят в этот файл и становятся «В пути»
+    const own = await c.query(
+      `UPDATE parcels p SET import_id=$2, shipped_at=now() FROM imports i
+        WHERE i.id=p.import_id AND i.filename='Кабинет клиента' AND p.status='in_transit' AND p.track = ANY($1::text[]) RETURNING p.track`, [valid, id]);
+    for (const x of own.rows) added.add(x.track);
     for (const t of valid) if (!added.has(t)) { dups++; errorRows.push({ value: t, reason: 'Уже есть в базе' }); }
     const ok = added.size, errors = errorRows.length - dups;
     await c.query('UPDATE imports SET total=$2,ok=$3,duplicates=$4,errors=$5,error_rows=$6 WHERE id=$1',
