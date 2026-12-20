@@ -1287,6 +1287,8 @@ function auditText(a) {
     case 'client.telegram_link': return { t: 'Сделана ссылка для подключения Telegram', o: cli(), d: 'ссылку отправляют клиенту' };
     case 'client.telegram_link_self': return { t: 'Клиент открыл подключение Telegram в кабинете', o: cli(), d: '' };
     case 'client.telegram_unlink_self': return { t: 'Клиент отключил Telegram в кабинете', o: cli(), d: '' };
+    case 'client.password_reset_bot': return { t: 'Клиент получил новый пароль в Telegram-боте', o: cli(), d: '' };
+    case 'client.password_self': return { t: 'Клиент сменил пароль в кабинете', o: cli(), d: '' };
     case 'client.telegram_linked': return { t: 'Клиент подключил Telegram', o: cli(), d: `${d.how === 'phone' ? 'по номеру телефона' : 'по ссылке'}${d.username ? ', @' + d.username : ''}` };
     case 'finance.payment': return { t: 'Оплата от клиента', o: cli(), d: `${money(d.amount)} ${PAY_RU[d.method] || d.method || ''}${d.issue_id ? ' (при выдаче)' : ''}` };
     case 'finance.payment_cancel': return { t: 'Отменена оплата', o: cli(), d: money(d.amount) };

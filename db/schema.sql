@@ -263,3 +263,13 @@ DELETE FROM parcels WHERE track='JT5553564540467' AND status='in_transit' AND cl
 WITH u AS (UPDATE parcels SET track='JT5553564540467' WHERE track='5553564540467'
              AND NOT EXISTS (SELECT 1 FROM parcels WHERE track='JT5553564540467') RETURNING track)
 INSERT INTO audit_log(user_id,action,entity,entity_id,details) SELECT NULL,'parcel.correct','parcel',track,'{"status":"on_stock","reason":"трек был записан без букв (5553564540467)"}' FROM u;
+
+-- предложения клиентов из Telegram-бота; бот сотрудников пересылает их владельцу (чат из вкладки «Ошибки»)
+CREATE TABLE IF NOT EXISTS client_feedback (
+  id serial PRIMARY KEY,
+  client_id int REFERENCES clients(id) ON DELETE SET NULL,
+  chat_id bigint,
+  text text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  sent_at timestamptz
+);
