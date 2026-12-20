@@ -23,6 +23,20 @@ async function getTiers(q = pool) {
   return { tariff, tier_kg: kg && rate ? kg : null, tier_rate: kg && rate ? rate : null };
 }
 const rateFor = (weight, t) => (t.tier_kg && t.tier_rate && Number(weight) >= t.tier_kg ? t.tier_rate : t.tariff);
+// порог по общему весу: все взвешивания клиента, чьи товары ещё на складе (одна будущая выдача), плюс extra —
+// их общий вес решает, по какому тарифу считать каждое из них. Без порога ничего не пересчитывается.
+async function retier(c, clientId, extra = [], onStock = true) {
+  const t = await getTiers(c);
+  if (!t.tier_kg || !t.tariff) return null;
+  const ids = (await c.query(
+    `SELECT DISTINCT w.id FROM weighings w JOIN parcels p ON p.weighing_id=w.id WHERE $3::boolean AND w.client_id=$1 AND p.status='on_stock'
+     UNION SELECT unnest($2::int[])`, [clientId, extra.filter(Boolean).map(Number), onStock])).rows.map((x) => x.id);
+  if (!ids.length) return null;
+  const total = Number((await c.query('SELECT COALESCE(sum(weight_kg),0) s FROM weighings WHERE id=ANY($1)', [ids])).rows[0].s);
+  const rate = rateFor(total, t);
+  await c.query('UPDATE weighings SET price_per_kg=$2, amount=round(weight_kg*$2) WHERE id=ANY($1)', [ids, rate]);
+  return { total_kg: total, rate, ids };
+}
 const money = (n) => Math.round(Number(n) || 0);
 
 // начисления по факту выдачи: client_id, branch_id, at (дата выдачи), amt, kg. T — номер параметра с тарифом.
@@ -148,4 +162,4 @@ r.delete('/payments/:id', roles('owner'), wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-module.exports = { router: r, getTariff, getTiers, rateFor, clientDebt, addPayment, balances, METHODS, ISSUED_CHARGES };
+module.exports = { router: r, getTariff, getTiers, rateFor, retier, clientDebt, addPayment, balances, METHODS, ISSUED_CHARGES };
