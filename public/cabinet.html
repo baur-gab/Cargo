@@ -138,8 +138,7 @@ function parcelsCard(full){
 }
 function chinaCard(){const a=D.me.cab.china_address;if(!a)return'';const full=a.replace(/\{код\}/gi,String(D.me.code)).replace(/\{телефон\}/gi,D.me.phone||'');
  return `<div class="card c-addr"><h3>Мой адрес склада в Китае</h3><div class="addr" id="cn">${esc(full)}</div>
-  <div class="btns" style="margin-top:0"><button class="btn" id="cpa">📋 Скопировать адрес</button></div>
-  <small class="mut" style="display:block;margin-top:10px">Указывайте ваш код <b>EXPO${D.me.code}</b> и номер телефона в каждом заказе (Taobao, 1688, Pinduoduo, Poizon), иначе посылку будет сложно найти.</small></div>`}
+  <div class="btns" style="margin-top:0"><button class="btn" id="cpa">📋 Скопировать адрес</button></div></div>`}
 function warehouseCard(){const c=D.me.cab;if(!c.wh_address&&!c.wh_phone&&!c.wh_hours)return'';
  return `<div class="card"><h3>Склад Expo Cargo AST</h3>${c.wh_address?`<div>📍 ${esc(c.wh_address)}</div>`:''}${c.wh_hours?`<div class="mut" style="margin-top:4px">🕘 ${esc(c.wh_hours)}</div>`:''}${c.wh_phone?`<div class="mut" style="margin-top:4px">📞 ${esc(c.wh_phone)}</div>`:''}
   <div class="btns">${c.wh_address?`<a class="btn" href="${esc(mapHref(c))}" target="_blank" rel="noopener">📍 Маршрут</a>`:''}${c.wh_phone?`<a class="btn sec" href="${esc(phoneHref(c.wh_phone))}">📞 Позвонить</a>`:''}</div></div>`}
