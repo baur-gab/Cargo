@@ -1287,6 +1287,8 @@ function auditText(a) {
     case 'client.telegram_link': return { t: 'Сделана ссылка для подключения Telegram', o: cli(), d: 'ссылку отправляют клиенту' };
     case 'client.telegram_link_self': return { t: 'Клиент открыл подключение Telegram в кабинете', o: cli(), d: '' };
     case 'client.telegram_unlink_self': return { t: 'Клиент отключил Telegram в кабинете', o: cli(), d: '' };
+    case 'client.password_reset_bot': return { t: 'Клиент получил новый пароль в Telegram-боте', o: cli(), d: '' };
+    case 'client.password_self': return { t: 'Клиент сменил пароль в кабинете', o: cli(), d: '' };
     case 'client.telegram_linked': return { t: 'Клиент подключил Telegram', o: cli(), d: `${d.how === 'phone' ? 'по номеру телефона' : 'по ссылке'}${d.username ? ', @' + d.username : ''}` };
     case 'finance.payment': return { t: 'Оплата от клиента', o: cli(), d: `${money(d.amount)} ${PAY_RU[d.method] || d.method || ''}${d.issue_id ? ' (при выдаче)' : ''}` };
     case 'finance.payment_cancel': return { t: 'Отменена оплата', o: cli(), d: money(d.amount) };
@@ -1305,6 +1307,8 @@ function auditText(a) {
     }
     case 'settings.client_bot': return { t: 'Подключён бот для клиентов', o: d.bot ? '@' + d.bot : '', d: '' };
     case 'settings.client_bot_off': return { t: 'Отключён бот для клиентов', o: '', d: '' };
+    case 'settings.report_bot': return { t: 'Подключён бот для отчёта', o: d.bot ? '@' + d.bot : '', d: '' };
+    case 'settings.report_bot_off': return { t: 'Отключён бот для отчёта', o: '', d: '' };
     case 'backup.create': return { t: d.reason === 'auto' ? 'Автоматическая резервная копия базы' : 'Резервная копия базы', o: `файл ${a.entity_id}`, d: '' };
     case 'photo.export': return { t: 'Скачан архив фото накладных', o: 'фото', d: `фото: ${n(d.photos)}` };
     case 'photo.delete': return { t: d.all ? 'Удалены все фото накладных' : 'Удалены фото накладных', o: 'фото', d: `удалено: ${n(d.deleted)}` };
@@ -1372,9 +1376,18 @@ VIEWS.telegram = async (el) => {
         <button class="btn" id="rs">Сохранить</button><div id="rm"></div></div></div>
       <div class="card"><h3>Вечерний отчёт администратору филиала</h3><p class="hint">Каждый день в это время бот пришлёт администратору филиала итоги дня: сколько принято и выдано, сколько денег получено и долги.</p>
         <div class="list">${sw('pe', s.report_enabled)}<label class="f">Время<input id="pt" type="time" value="${esc(s.report_time)}"></label>
-        <div class="msg ${s.owners.length ? 'ok' : 'wr'}">${s.owners.length ? `Получат: ${s.owners.map((o) => esc(o.full_name)).join(', ')}` : `Администратор филиала ещё не вошёл в бота. Откройте ${link ? `<a href="${link}" target="_blank" rel="noopener">@${esc(s.bot)}</a>` : 'бота'}, нажмите «Старт» → «Я сотрудник» и введите логин и пароль сайта.`}</div>
+        <div class="msg ${s.report_chat || s.owners.length ? 'ok' : 'wr'}">${s.report_chat ? `Получит: ${esc(s.report_chat)} через бота @${esc(s.report_bot)}` : s.owners.length ? `Получат: ${s.owners.map((o) => esc(o.full_name)).join(', ')}` : `Администратор филиала ещё не вошёл в бота. Откройте ${link ? `<a href="${link}" target="_blank" rel="noopener">@${esc(s.bot)}</a>` : 'бота'}, нажмите «Старт» → «Я сотрудник» и введите логин и пароль сайта.`}</div>
         ${s.report_last ? `<small style="color:var(--mut)">Последний отчёт: ${dshort(s.report_last)}</small>` : ''}
-        <div class="row"><button class="btn" id="ps">Сохранить</button><button class="btn sec" id="pn" ${s.owners.length ? '' : 'disabled'}>Прислать отчёт сейчас</button></div><div id="pm"></div></div></div>
+        <div class="row"><button class="btn" id="ps">Сохранить</button><button class="btn sec" id="pn" ${s.report_chat || s.owners.length ? '' : 'disabled'}>Прислать отчёт сейчас</button></div><div id="pm"></div>
+        <details id="rbx" ${s.report_bot ? 'open' : ''}><summary><b>Отдельный бот для отчёта</b> (необязательно)</summary>
+          <p class="hint">Если задать отдельного бота и подключить к нему получателя, отчёт будет приходить только туда. Без него отчёт идёт как сейчас, через бот сотрудников.</p>
+          <div class="list">
+            <div class="msg ${s.report_chat ? 'ok' : 'wr'}">${s.report_bot ? `Бот для отчёта: <a href="https://t.me/${esc(s.report_bot)}" target="_blank" rel="noopener">@${esc(s.report_bot)}</a> · ${s.report_chat ? `получатель: ${esc(s.report_chat)}` : 'получатель ещё не подключён: нажмите «Ссылка для получателя» и отправьте ссылку ему'}` : 'Не задан.'}</div>
+            <div id="rberr"></div>
+            ${s.report_bot ? '' : `<ol style="margin:0;padding-left:20px;line-height:1.7"><li>В <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> отправьте <b>/newbot</b>, придумайте название и имя на <b>bot</b>.</li><li>Скопируйте токен вида <b>1234567890:AAH…</b> и вставьте ниже. В чат его присылать не нужно.</li></ol>`}
+            <label class="f">Токен бота для отчётов<input id="rbt" autocomplete="off" spellcheck="false" placeholder="${s.report_bot ? 'сохранён, введите новый, чтобы заменить' : '1234567890:AAH…'}"></label>
+            <div class="row wa-btns"><button class="btn" id="rbs">Сохранить токен</button>${s.report_bot ? `<button class="btn sec" id="rbl">Ссылка для получателя</button><button class="btn sec" id="rbd">Отключить</button>` : ''}</div>
+            <div id="rbm"></div></div></details></div></div>
     </div>
     <div class="card"><h3>Отдельный бот для клиентов</h3>
       <p class="hint">Бот ${s.bot ? '@' + esc(s.bot) : 'сотрудников'} остаётся для приёмки и выдачи. Клиенты подключаются к своему боту: там посылки, сумма к оплате, история и уведомления.</p>
@@ -1405,6 +1418,22 @@ VIEWS.telegram = async (el) => {
     await api('DELETE', '/settings/client-bot'); render();
   });
   $('#pn').onclick = act(async () => { await api('POST', '/settings/report-now'); msg($('#pm'), 'Отчёт придёт в Telegram в течение минуты', 'ok'); });
+  api('GET', '/settings/report-bot').then((c) => {
+    if (c.error) msg($('#rberr'), c.error); else if (c.token) $('#rbt').placeholder = 'сохранён: ' + c.token;
+    if (c.link && !c.chat) showRbLink(c.link);
+  }).catch(() => {});
+  const showRbLink = (url) => {
+    $('#rbm').innerHTML = `<div class="msg ok">Отправьте эту ссылку получателю отчёта. Он открывает её и нажимает «Старт». Ссылка одноразовая и действует сутки.<br><a href="${esc(url)}" target="_blank" rel="noopener" style="word-break:break-all">${esc(url)}</a></div><div class="row"><button class="btn sec" id="rbc">Скопировать ссылку</button></div>`;
+    $('#rbc').onclick = () => navigator.clipboard?.writeText(url).then(() => { $('#rbc').textContent = 'Скопировано ✓'; }, () => {});
+  };
+  $('#rbs').onclick = act(async () => {
+    try { const r = await api('PUT', '/settings/report-bot', { token: $('#rbt').value }); $('#rbt').value = ''; msg($('#rbm'), `Сохранено: @${r.bot}. Теперь нажмите «Ссылка для получателя».`, 'ok'); setTimeout(() => render(), 1500); } catch (e) { msg($('#rbm'), e.message); }
+  });
+  if ($('#rbl')) $('#rbl').onclick = act(async () => { try { showRbLink((await api('POST', '/settings/report-bot/link')).url); } catch (e) { msg($('#rbm'), e.message); } });
+  if ($('#rbd')) $('#rbd').onclick = act(async () => {
+    if (!confirm('Отключить бота для отчёта? Отчёт снова пойдёт администратору филиала через бот сотрудников.')) return;
+    await api('DELETE', '/settings/report-bot'); render();
+  });
 };
 
 // ---------- отчёты ----------

@@ -15,6 +15,9 @@ r.post('/auth/login', wrap(async (req, res) => {
   res.json({ token: sign({ kind: 'client', id: c.id, code: c.code }), client: { code: c.code, name: `${c.first_name}` } });
 }));
 
+// для страницы входа: в каком боте клиент может получить новый пароль
+r.get('/bot', wrap(async (req, res) => res.json({ bot: await clientBotUsername() })));
+
 r.use(client);
 
 // клиент видит только свои данные; веса, цены и финансы не отдаются
@@ -47,6 +50,17 @@ r.post('/telegram-link', wrap(async (req, res) => {
 r.post('/telegram-unlink', wrap(async (req, res) => {
   await pool.query('UPDATE clients SET telegram_chat_id=NULL,telegram_username=NULL,telegram_linked_at=NULL,telegram_link_token=NULL WHERE id=$1', [req.user.id]);
   await audit(pool, null, 'client.telegram_unlink_self', 'client', req.user.id, { code: req.user.code });
+  res.json({ ok: true });
+}));
+
+// клиент сам меняет пароль в кабинете
+r.post('/password', wrap(async (req, res) => {
+  const old = String(req.body?.old || ''), nw = String(req.body?.password || '');
+  const c = (await pool.query('SELECT password_hash FROM clients WHERE id=$1', [req.user.id])).rows[0];
+  if (!c || !bcrypt.compareSync(old, c.password_hash)) throw new HttpError(400, 'VALIDATION', 'Текущий пароль неверный');
+  if (nw.length < 6) throw new HttpError(400, 'VALIDATION', 'Новый пароль — не короче 6 символов');
+  await pool.query('UPDATE clients SET password_hash=$2 WHERE id=$1', [req.user.id, bcrypt.hashSync(nw, 10)]);
+  await audit(pool, null, 'client.password_self', 'client', req.user.id, { code: req.user.code });
   res.json({ ok: true });
 }));
 

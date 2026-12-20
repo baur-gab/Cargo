@@ -29,6 +29,8 @@ r.get('/auto', wrap(async (req, res) => {
     bot: s.telegram_bot_username || null, bot_alive: !!s.telegram_bot_seen && Date.now() - new Date(s.telegram_bot_seen) < 3 * 60e3,
     client_bot: s.telegram_client_token ? (s.telegram_client_bot_username || null) : null,
     client_bot_alive: !!s.telegram_client_token && !!s.telegram_client_bot_seen && Date.now() - new Date(s.telegram_client_bot_seen) < 3 * 60e3,
+    report_bot: s.report_bot_token ? (s.report_bot_username || null) : null,
+    report_chat: s.report_bot_token && s.report_chat_id ? (s.report_chat_name || 'подключён') : null,
     owners, clients_linked: linked, backups: backup.list().slice(0, 10), backup_dir: backup.DIR,
   });
 }));
@@ -108,6 +110,63 @@ r.put('/client-bot', wrap(async (req, res) => {
 r.delete('/client-bot', wrap(async (req, res) => {
   await pool.query("DELETE FROM app_settings WHERE key IN ('telegram_client_token','telegram_client_bot_username','telegram_client_bot_error','telegram_client_bot_seen')");
   await audit(pool, req.user.id, 'settings.client_bot_off', 'settings', 'client_bot', {});
+  res.json({ ok: true });
+}));
+
+// отдельный бот только для вечернего отчёта: токен хранится на сервере (маскируется при чтении),
+// получатель подключается по одноразовой ссылке. Пока бот не задан или получатель не подключён — отчёт идёт как раньше через бот сотрудников.
+const crypto = require('crypto');
+r.get('/report-bot', wrap(async (req, res) => {
+  const s = await getAll();
+  const t = s.report_bot_token || null;
+  const [tok, at] = String(s.report_link_token || '').split('|');
+  res.json({
+    set: !!t, token: mask(t), bot: t ? s.report_bot_username || null : null,
+    chat: t && s.report_chat_id ? (s.report_chat_name || 'подключён') : null,
+    link: t && tok && Date.now() - Number(at) < 24 * 3600e3 ? `https://t.me/${s.report_bot_username}?start=r${tok}` : null,
+    error: t ? s.report_bot_error || null : null,
+  });
+}));
+
+r.put('/report-bot', wrap(async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  if (!/^\d{5,15}:[A-Za-z0-9_-]{30,60}$/.test(token)) throw new HttpError(400, 'VALIDATION', 'Это не похоже на токен. Он выглядит так: 1234567890:AAH…, скопируйте его из @BotFather целиком');
+  const s = await getAll();
+  let me;
+  try {
+    const r2 = await fetch(`${TG_API}/bot${token}/getMe`, { signal: AbortSignal.timeout(10000) });
+    me = await r2.json();
+  } catch (e) { throw new HttpError(502, 'TG', 'Не удалось связаться с Telegram, попробуйте ещё раз'); }
+  if (!me?.ok) throw new HttpError(400, 'VALIDATION', 'Telegram не принял этот токен. Проверьте, что скопировали его полностью');
+  const u = me.result.username;
+  if (s.telegram_bot_username && u === s.telegram_bot_username) throw new HttpError(400, 'VALIDATION', 'Это бот для сотрудников. Для отчёта нужен отдельный новый бот');
+  if (s.telegram_client_token && u === s.telegram_client_bot_username) throw new HttpError(400, 'VALIDATION', 'Это бот для клиентов. Для отчёта нужен отдельный новый бот');
+  const same = s.report_bot_token && s.report_bot_username === u;
+  await put('report_bot_token', token);
+  await put('report_bot_username', u);
+  // другой бот — прежний получатель к нему не подключён
+  await pool.query(`DELETE FROM app_settings WHERE key IN ('report_bot_error','report_bot_offset'${same ? '' : ",'report_chat_id','report_chat_name'"})`);
+  await audit(pool, req.user.id, 'settings.report_bot', 'settings', 'report_bot', { bot: u });
+  res.json({ ok: true, bot: u });
+}));
+
+r.delete('/report-bot', wrap(async (req, res) => {
+  await pool.query("DELETE FROM app_settings WHERE key IN ('report_bot_token','report_bot_username','report_bot_error','report_bot_offset','report_chat_id','report_chat_name','report_link_token')");
+  await audit(pool, req.user.id, 'settings.report_bot_off', 'settings', 'report_bot', {});
+  res.json({ ok: true });
+}));
+
+// одноразовая ссылка для получателя отчёта, действует сутки
+r.post('/report-bot/link', wrap(async (req, res) => {
+  const s = await getAll();
+  if (!s.report_bot_token) throw new HttpError(409, 'NO_BOT', 'Сначала сохраните токен бота для отчётов');
+  const tok = crypto.randomBytes(9).toString('base64url');
+  await put('report_link_token', `${tok}|${Date.now()}`);
+  res.json({ url: `https://t.me/${s.report_bot_username}?start=r${tok}` });
+}));
+
+r.delete('/report-bot/chat', wrap(async (req, res) => {
+  await pool.query("DELETE FROM app_settings WHERE key IN ('report_chat_id','report_chat_name')");
   res.json({ ok: true });
 }));
 
