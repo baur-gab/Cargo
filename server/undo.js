@@ -14,6 +14,7 @@ const UNDO_TEXT = {
   'parcel.issue': 'выдача этого товара отменится: он снова «На складе»',
   'issue.complete': 'вся выдача отменится: товары снова «На складе», оплата при этой выдаче удалится',
   'finance.payment': 'оплата удалится, долг клиента увеличится',
+  'finance.discount': 'скидка удалится, долг клиента увеличится',
   'parcel.reassign': 'товар вернётся прежнему клиенту',
   'import.manual': 'трек-код, добавленный вручную, удалится',
   'client.create': 'клиент удалится (только если у него нет товаров и оплат)',
@@ -31,7 +32,7 @@ async function undoIssue(c, issueId, onlyTrack = null) {
   if (!left && iss) {
     // выдача отменена целиком: оплата при ней — часть операции
     await c.query('DELETE FROM payments WHERE issue_id=$1', [issueId]);
-    await delAudit(c, `action IN ('finance.payment','issue.complete') AND details->>'issue_id'=$1`, [String(issueId)]);
+    await delAudit(c, `action IN ('finance.payment','finance.discount','issue.complete') AND details->>'issue_id'=$1`, [String(issueId)]);
     await c.query('DELETE FROM issues WHERE id=$1', [issueId]);
   } else if (iss) await c.query('UPDATE issues SET scanned=GREATEST(0,scanned-$2) WHERE id=$1', [issueId, ps.length]);
   return `выдача отменена, товаров снова на складе: ${ps.length}`;
@@ -74,6 +75,7 @@ async function undoOne(c, a, logOnly) {
     }
     case 'parcel.issue': return undoIssue(c, Number(d.issue_id), norm(a.entity_id));
     case 'issue.complete': return undoIssue(c, Number(d.issue_id));
+    case 'finance.discount':
     case 'finance.payment': {
       const pay = d.payment_id
         ? (await c.query('SELECT * FROM payments WHERE id=$1', [Number(d.payment_id)])).rows[0]
@@ -82,7 +84,7 @@ async function undoOne(c, a, logOnly) {
                           ORDER BY abs(extract(epoch FROM created_at - $3::timestamptz)) LIMIT 1`, [Number(a.entity_id), Number(d.amount), a.created_at])).rows[0];
       if (!pay) return 'оплата уже удалена';
       await c.query('DELETE FROM payments WHERE id=$1', [pay.id]);
-      return `оплата ${Number(pay.amount)} ₸ удалена`;
+      return `${pay.method === 'discount' ? 'скидка' : 'оплата'} ${Number(pay.amount)} ₸ удалена`;
     }
     case 'parcel.reassign': {
       const p = (await c.query('SELECT * FROM parcels WHERE track=$1 FOR UPDATE', [norm(a.entity_id)])).rows[0];

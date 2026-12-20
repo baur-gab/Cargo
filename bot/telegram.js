@@ -428,12 +428,12 @@ async function clientHistoryText(chat) {
        SELECT p.received_at at, 'in' k, p.track, NULL::numeric amount, c.code FROM parcels p JOIN clients c ON c.id=p.client_id WHERE c.telegram_chat_id=$1 AND p.received_at IS NOT NULL AND p.received_at >= now() - interval '3 months'
        UNION ALL SELECT p.issued_at, 'out', p.track, NULL, c.code FROM parcels p JOIN clients c ON c.id=p.client_id WHERE c.telegram_chat_id=$1 AND p.issued_at IS NOT NULL AND p.issued_at >= now() - interval '3 months'
        UNION ALL SELECT w.created_at, 'w', w.weight_kg::text, w.amount, c.code FROM weighings w JOIN clients c ON c.id=w.client_id WHERE c.telegram_chat_id=$1 AND w.created_at >= now() - interval '3 months'
-       UNION ALL SELECT y.created_at, 'pay', NULL, y.amount, c.code FROM payments y JOIN clients c ON c.id=y.client_id WHERE c.telegram_chat_id=$1 AND y.created_at >= now() - interval '3 months'
+       UNION ALL SELECT y.created_at, CASE WHEN y.method='discount' THEN 'disc' ELSE 'pay' END, NULL, y.amount, c.code FROM payments y JOIN clients c ON c.id=y.client_id WHERE c.telegram_chat_id=$1 AND y.created_at >= now() - interval '3 months'
      ) x ORDER BY at DESC LIMIT 60`, [chat]);
   const transit = (await pool.query(`SELECT count(*)::int n FROM parcels p JOIN clients c ON c.id=p.client_id WHERE c.telegram_chat_id=$1 AND p.status='in_transit'`, [chat])).rows[0].n;
   if (!rows.length) return `За последние 3 месяца событий нет.${transit ? `\n\nВ пути (ещё не пришли на склад): ${transit} шт.` : ''}`;
   const t = { in: (x) => `📥 Пришёл на склад: <code>${esc(x.track)}</code>`, out: (x) => `✅ Выдан: <code>${esc(x.track)}</code>`,
-    w: (x) => `⚖️ Взвешено ${Number(x.track).toLocaleString('ru-RU')} кг${x.amount != null ? ` — ${tenge(x.amount)}` : ''}`, pay: (x) => `💳 Оплата ${tenge(x.amount)}` };
+    w: (x) => `⚖️ Взвешено ${Number(x.track).toLocaleString('ru-RU')} кг${x.amount != null ? ` — ${tenge(x.amount)}` : ''}`, pay: (x) => `💳 Оплата ${tenge(x.amount)}`, disc: (x) => `🏷 Скидка ${tenge(x.amount)}` };
   return `🕘 История за последние 3 месяца:\n\n${rows.map((x) => `${dmy(x.at)} · ${t[x.k](x)}`).join('\n')}${transit ? `\n\nВ пути (ещё не пришли на склад): ${transit} шт.` : ''}`;
 }
 
@@ -665,14 +665,16 @@ async function reportText() {
   const today = (await pool.query(`WITH ${fin.ISSUED_CHARGES(1)} SELECT
       (SELECT COALESCE(sum(kg),0)::float FROM chg WHERE at>=current_date) kg,
       (SELECT COALESCE(sum(amt),0)::float FROM chg WHERE at>=current_date) charged`, [await fin.getTariff()])).rows[0];
-  const pays = (await pool.query(`SELECT method, sum(amount)::float s, count(*)::int n FROM payments WHERE created_at>=current_date GROUP BY method ORDER BY 2 DESC`)).rows;
+  const rows = (await pool.query(`SELECT method, sum(amount)::float s, count(*)::int n FROM payments WHERE created_at>=current_date GROUP BY method ORDER BY 2 DESC`)).rows;
+  const disc = rows.find((x) => x.method === 'discount'), pays = rows.filter((x) => x.method !== 'discount'); // скидки — не полученные деньги
   const paid = pays.reduce((a, x) => a + x.s, 0);
   const debtors = (await fin.balances(pool, { issuedOnly: true })).map((x) => ({ ...x, debt: Math.round(x.debt) })).filter((x) => x.debt > 0).sort((a, b) => b.debt - a.debt);
   const debt = debtors.reduce((a, x) => a + x.debt, 0);
   const m = fin.METHODS;
   return `📊 <b>Финансовый отчёт EXPO CARGO за ${dmy(new Date())}</b>\n\n` +
     `⚖️ Взвешено при выдаче: <b>${today.kg.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</b> кг на ${tenge(today.charged)}\n` +
-    `💳 Получено денег: <b>${tenge(paid)}</b>${pays.length ? '\n' + pays.map((x) => `   • ${m[x.method] || x.method}: ${tenge(x.s)}`).join('\n') : ''}\n\n` +
+    `💳 Получено денег: <b>${tenge(paid)}</b>${pays.length ? '\n' + pays.map((x) => `   • ${m[x.method] || x.method}: ${tenge(x.s)}`).join('\n') : ''}\n` +
+    (disc ? `🏷 Скидки: <b>${tenge(disc.s)}</b> (${disc.n})\n` : '') + '\n' +
     `💰 Долг всех клиентов: <b>${tenge(debt)}</b> (должников: ${debtors.length})` +
     (debtors.length ? `\n\nТоп-3 должника:\n${debtors.slice(0, 3).map((c, i) => `${['🥇', '🥈', '🥉'][i]} EXPO${c.code} ${esc(c.first_name)} — ${tenge(c.debt)}`).join('\n')}` : '');
 }
