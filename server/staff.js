@@ -1006,6 +1006,9 @@ r.get('/audit', roles(OWNER, BA), wrap(async (req, res) => {
   res.json(rows);
 }));
 
+// отмена операций из «Истории операций» (главный администратор)
+require('./undo')(r, { pool, tx, roles, wrap });
+
 // ---------- обзор ----------
 r.get('/stats/overview', wrap(async (req, res) => {
   const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
