@@ -273,3 +273,15 @@ CREATE TABLE IF NOT EXISTS client_feedback (
   created_at timestamptz NOT NULL DEFAULT now(),
   sent_at timestamptz
 );
+
+-- данные кабинета клиента от владельца (2026-12-20), один раз; дальше меняются в «Настройки» → «Личный кабинет клиента»
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM app_settings WHERE key='migr_cab_data_20261220') THEN
+    INSERT INTO app_settings(key,value) VALUES
+      ('cab_china_address', E'收件人: 砂EXPO {код}\n电话：15147091119\n广东省广州市白云区江高镇南岗三元南路62号安托仓储7号仓1119- 砂EXPO {код}库房 {телефон}'),
+      ('cab_wh_address', 'г. Астана, ул. Туркестана, дом 34Б'),
+      ('cab_wh_map', 'https://go.2gis.com/XD3jD'),
+      ('migr_cab_data_20261220', '1')
+    ON CONFLICT (key) DO UPDATE SET value=excluded.value;
+  END IF;
+END $$;
