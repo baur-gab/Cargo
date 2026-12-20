@@ -19,7 +19,7 @@ input:focus{border-color:var(--acc)}
 .msg{border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.45}.msg.ok{background:#12a37a1f;color:var(--ok)}.msg.er{background:#d92d4b1a;color:var(--er)}.msg.wr{background:#e59b001f;color:var(--wr)}
 .mut{color:var(--mut)}small{font-size:12px}
 /* вход */
-.login{min-height:100vh;display:grid;place-items:center;padding:16px}.login form{width:100%;max-width:400px;display:grid;gap:12px;padding:22px}
+.login{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px}.staff{color:var(--mut);font-size:14px;text-decoration:none;padding:8px 12px}.staff:hover{color:var(--acc)}.login form{width:100%;max-width:400px;display:grid;gap:12px;padding:22px}
 .brand{display:flex;gap:10px;align-items:center;font-weight:800;font-size:18px}.logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#2f6bff,#8a3bff);display:grid;place-items:center;color:#fff;font-weight:800}
 /* каркас */
 .app{max-width:1500px;margin:0 auto;padding:14px 14px calc(92px + env(safe-area-inset-bottom))}
@@ -96,7 +96,8 @@ function login(){
  $('#app').innerHTML=`<div class="login"><form class="card fade" id="f"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div><h2 style="margin:0">Личный кабинет</h2>
   <label class="f">Личный код или телефон<input id="l" required autofocus autocomplete="username"></label><label class="f">Пароль<input id="p" type="password" required autocomplete="current-password"></label>
   <div id="e"></div><button class="btn">Войти</button><a href="#" id="fg" style="text-align:center;font-size:14px">Забыли пароль?</a><div id="fgm"></div>
-  <div style="border-top:1px solid var(--bd);padding-top:12px;text-align:center"><span class="mut">Ещё нет кода EXPO?</span><br><button type="button" class="btn sec" id="rg" style="margin-top:8px;width:100%">Зарегистрироваться</button></div></form></div>`;
+  <div style="border-top:1px solid var(--bd);padding-top:12px;text-align:center"><span class="mut">Ещё нет кода EXPO?</span><br><button type="button" class="btn sec" id="rg" style="margin-top:8px;width:100%">Зарегистрироваться</button></div></form>
+  <a href="/admin" class="staff">👷 Я сотрудник</a></div>`;
  $('#rg').onclick=register;
  $('#f').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/auth/login',{login:$('#l').value,password:$('#p').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';main()}catch(x){$('#e').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  $('#fg').onclick=async(e)=>{e.preventDefault();let b=null;try{b=(await api('/bot')).bot}catch(x){}
@@ -108,7 +109,8 @@ function register(){
   <p class="mut" style="margin:0">Получите личный код EXPO сразу после регистрации. Его нужно писать на каждой посылке вместе с телефоном.</p>
   <label class="f">Имя<input id="rn" required autocomplete="name"></label><label class="f">Телефон<input id="rp" required type="tel" inputmode="tel" placeholder="8 7XX XXX XX XX" autocomplete="tel"></label>
   <label class="f">Придумайте пароль<input id="rpw" type="password" required minlength="6" autocomplete="new-password"></label>
-  <div id="re"></div><button class="btn">Получить код</button><a href="#" id="bk" style="text-align:center;font-size:14px">У меня уже есть код — войти</a></form></div>`;
+  <div id="re"></div><button class="btn">Получить код</button><a href="#" id="bk" style="text-align:center;font-size:14px">У меня уже есть код — войти</a></form>
+  <a href="/admin" class="staff">👷 Я сотрудник</a></div>`;
  $('#bk').onclick=(e)=>{e.preventDefault();login()};
  $('#rf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/auth/register',{name:$('#rn').value,phone:$('#rp').value,password:$('#rpw').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';welcome=r.client.code;main()}catch(x){$('#re').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
 }
@@ -215,6 +217,7 @@ async function connectTg(){
  }catch(x){if(w)w.close();if($('#tgm'))$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`;else alert(x.message)}
 }
 async function load(){const [me,parcels,monthly]=await Promise.all([api('/me'),api('/parcels'),api('/monthly').catch(()=>null)]);D={me,parcels,monthly};paint()}
-async function main(){if(!tok)return login();try{await load()}catch(e){tok=null;localStorage.removeItem('ctok');login()}}
+async function main(){if(!tok&&localStorage.getItem('tok')&&location.pathname==='/'&&!location.search.includes('client')){location.replace('/admin');return} // сотрудник с сохранённым входом сразу попадает к себе
+ if(!tok)return login();try{await load()}catch(e){tok=null;localStorage.removeItem('ctok');login()}}
 main();if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 </script></body></html>

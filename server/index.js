@@ -13,7 +13,12 @@ app.use('/api/photos', require('./photos').router);
 app.use('/api/errors', require('./errors').router);
 app.use('/api/system', require('./system').router);
 app.use('/api', require('./staff'));
-app.use(express.static(path.join(__dirname, '../public')));
+// главная страница — вход для клиентов (кабинет); вход для сотрудников — /admin
+const PUB = path.join(__dirname, '../public');
+app.get('/', (req, res) => res.sendFile(path.join(PUB, 'cabinet.html')));
+app.get(['/admin', '/admin/'], (req, res) => res.sendFile(path.join(PUB, 'index.html')));
+app.get('/index.html', (req, res) => res.redirect(301, '/admin'));
+app.use(express.static(PUB, { index: false }));
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'NOT_FOUND', message: 'Не найдено' }));
 app.use((err, req, res, next) => {

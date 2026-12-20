@@ -405,7 +405,7 @@ const normPhone = (s) => { let d = String(s ?? '').replace(/\D/g, ''); if (d.len
 const CONTACT_KB = { reply_markup: { keyboard: [[{ text: '📱 Поделиться номером', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true } };
 const FB_BTN = '💡 Оставить предложение по улучшению';
 const PW_BTN = '🔑 Пароль от кабинета';
-const CABINET = ((process.env.PUBLIC_URL || 'https://expo-cargoast.kz').replace(/\/+$/, '')) + '/cabinet.html';
+const CABINET = (process.env.PUBLIC_URL || 'https://expo-cargoast.kz').replace(/\/+$/, '') + '/';
 const CLIENT_KB = { reply_markup: { keyboard: [[{ text: '📦 Мои посылки' }, { text: '🕘 История' }], [{ text: PW_BTN }], [{ text: FB_BTN }]], resize_keyboard: true } };
 const fbState = new Map(); // chat -> время нажатия «Оставить предложение»: следующее сообщение клиента — это предложение
 const fin = require('../server/finance');
@@ -504,7 +504,7 @@ async function regCreate(q, st) {
   const site = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
   return send(chat, `🎉 Готово, ${esc(st.first)}! Вы зарегистрированы в EXPO CARGO.\n\nВаш личный код: <b>EXPO${cl.code}</b>\n\n` +
     `Пишите этот код на каждой посылке вместе с вашим номером телефона. Когда товары придут на склад, я сразу сообщу сюда.\n\n` +
-    `Пароль от личного кабинета: <code>${password}</code>${site ? ` (вход: ${site}/cabinet.html)` : ''}. Сохраните его, повторно он не показывается.`, CLIENT_KB);
+    `Пароль от личного кабинета: <code>${password}</code>${site ? ` (вход: ${site}/)` : ''}. Сохраните его, повторно он не показывается.`, CLIENT_KB);
 }
 async function regCallback(q, data) {
   const chat = q.message.chat.id;

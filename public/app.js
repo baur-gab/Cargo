@@ -161,7 +161,7 @@ function loginView(app) {
     <h2 style="margin:0">Вход для сотрудников</h2>
     <label class="f">Логин<input id="lg" autocomplete="username" required autofocus></label>
     <label class="f">Пароль<input id="pw" type="password" autocomplete="current-password" required></label>
-    <div id="le"></div><button class="btn">Войти</button><a href="/cabinet.html" style="text-align:center;color:var(--blue)">Я клиент — личный кабинет</a></form></div>`;
+    <div id="le"></div><button class="btn">Войти</button><a href="/" style="text-align:center;color:var(--blue)">Я клиент — личный кабинет</a></form></div>`;
   $('#lf').onsubmit = act(async (e) => {
     e.preventDefault();
     try {
@@ -374,7 +374,7 @@ VIEWS.clients = async (el) => {
     e.preventDefault();
     try {
       const c = await api('POST', '/clients', { first_name: $('#fn').value, phone: $('#ph').value, code: $('#mc')?.value || undefined, branch_id: brVal() || undefined });
-      $('#nm').innerHTML = `<div class="msg ok">Клиент зарегистрирован. Личный код: <b class="big">${c.code}</b><br>Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b> · вход на странице /cabinet.html</div>`;
+      $('#nm').innerHTML = `<div class="msg ok">Клиент зарегистрирован. Личный код: <b class="big">${c.code}</b><br>Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b> · вход на главной странице сайта</div>`;
       $('#nf').reset(); list();
     } catch (err) { msg($('#nm'), err.message); }
   });
@@ -1606,7 +1606,7 @@ VIEWS.settings = async (el) => {
     <div class="list"><label class="f">Адрес склада в Китае (клиенты копируют его в заказы)<textarea id="cba" rows="4" placeholder="收件人: EXPO {код} …&#10;电话: …&#10;广东省…">${esc(cab.china_address)}</textarea></label>
       <p class="hint" style="margin:0">Напишите <b>{код}</b> там, где нужен номер клиента (например, «EXPO {код}» → «EXPO 1849»), и <b>{телефон}</b> там, где нужен его телефон.</p>
       <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><label class="f">Адрес склада в Астане<input id="cbw" value="${esc(cab.wh_address)}" placeholder="ул. …, 1"></label><label class="f">Телефон склада<input id="cbp" value="${esc(cab.wh_phone)}" placeholder="8 7XX XXX XX XX"></label><label class="f">Часы работы<input id="cbh" value="${esc(cab.wh_hours)}" placeholder="Пн–Сб 10:00–20:00"></label><label class="f">Ссылка на карту (2ГИС, необязательно)<input id="cbm" value="${esc(cab.wh_map)}" placeholder="https://2gis.kz/…"></label></div>
-      <div><button class="btn sec" id="cbsv">Сохранить</button> <a class="btn sec" href="/cabinet.html" target="_blank" rel="noopener">Открыть кабинет</a></div><div id="cbmm"></div></div></div>
+      <div><button class="btn sec" id="cbsv">Сохранить</button> <a class="btn sec" href="/" target="_blank" rel="noopener">Открыть кабинет</a></div><div id="cbmm"></div></div></div>
     <div class="card"><h3>Резервные копии базы</h3>
     <p class="hint">Раз в сутки, пока компьютер включён, сайт сам сохраняет копию всей базы (клиенты, посылки, взвешивания, оплаты). Если компьютер был выключен, копия сделается при следующем запуске. Старые копии удаляются, остаются последние.</p>
     ${s.backup_error ? `<div class="msg er">Последняя попытка не удалась: ${esc(s.backup_error)}</div>` : ''}

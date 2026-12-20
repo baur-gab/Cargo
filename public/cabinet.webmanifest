@@ -1,1 +1,1 @@
-{"name":"Expo Cargo AST — кабинет","short_name":"Expo Cargo","start_url":"/cabinet.html","scope":"/cabinet.html","display":"standalone","background_color":"#eef3ff","theme_color":"#2f6bff","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
+{"name": "Expo Cargo AST — кабинет", "short_name": "Expo Cargo", "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#eef3ff", "theme_color": "#2f6bff", "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]}
