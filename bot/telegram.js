@@ -138,8 +138,8 @@ const help = (chat, link) => send(chat,
   '📷 Пришлите <b>фото накладной</b>: я найду трек-код, код клиента EXPO и сверю телефон. Приёмку подтверждаете кнопкой.\n' +
   '⌨️ Или напишите вручную: <code>трек-код код-клиента</code>, например <code>YT1234567890 686</code>\n\n' +
   '📤 Чтобы выдать товары клиенту, нажмите кнопку <b>«📤 Выдача»</b> внизу.\n' +
-  (['owner', 'branch_admin'].includes(link.role) ? '📄 Файл из Китая (.xlsx) просто пришлите сюда: трек-коды загрузятся как «В пути».\n' : '') + '\n' +
-  '/logout — выйти из бота', STAFF_KB);
+  (canImport(link) ? `📄 Файл из Китая: нажмите <b>«${IMPORT_BTN}»</b> и пришлите .xlsx — трек-коды загрузятся как «В пути».\n` : '') + '\n' +
+  '/logout — выйти из бота', staffKb(link));
 
 // ---------- файл из Китая (как «Импорт отправлений» на сайте) ----------
 const isExcel = (d) => d && (/\.xlsx?$/i.test(d.file_name || '') || /spreadsheetml|ms-excel/.test(d.mime_type || ''));
@@ -154,6 +154,7 @@ async function handleImportFile(msg, link) {
     fd.append('file', new Blob([await download(d.file_id)]), d.file_name || 'china.xlsx');
     if (link.branch_id) fd.append('branch_id', String(link.branch_id));
     const r = await site(link, 'POST', '/imports', fd, true);
+    if (mode.get(chat) === 'import') mode.set(chat, 'receive'); // файл загружен — снова режим приёмки
     const bad = (r.error_rows || []).filter((x) => x.reason !== 'Уже есть в базе').slice(0, 5);
     return tg('editMessageText', { chat_id: chat, message_id: wait.message_id, parse_mode: 'HTML',
       text: `✅ <b>Файл из Китая загружен</b>: «${esc(d.file_name || 'файл')}»\n\n` +
@@ -327,7 +328,10 @@ async function handleManual(msg, link, track, codeRaw) {
 // ---------- выдача ----------
 // Режим выдачи: сотрудник нажимает «📤 Выдача», открывает клиента (код EXPO, телефон или трек любого его товара),
 // затем сканирует товары — фото наклейки или трек-код текстом. Когда всё отмечено, нажимает «Выдать».
-const STAFF_KB = { reply_markup: { keyboard: [[{ text: '📥 Приёмка' }, { text: '📤 Выдача' }]], resize_keyboard: true, is_persistent: true } };
+const IMPORT_BTN = '📄 Загрузка треков из Китая';
+const canImport = (link) => ['owner', 'branch_admin'].includes(link?.role);
+// кнопка загрузки файла из Китая — только главному админу и админу филиала
+const staffKb = (link) => ({ reply_markup: { keyboard: [[{ text: '📥 Приёмка' }, { text: '📤 Выдача' }], ...(canImport(link) ? [[{ text: IMPORT_BTN }]] : [])], resize_keyboard: true, is_persistent: true } });
 const mode = new Map();   // chat -> 'receive' | 'issue'
 const issues = new Map(); // chat -> { client, parcels, done:Set, debt, methods, t }
 const tenge0 = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₸';
@@ -924,17 +928,23 @@ async function handleMessage(msg) {
   if (!link.branch_id) return askBranch(chat);
 
   const ask = asking.get(chat);
-  if (ask && text && !text.startsWith('/') && !['📤 Выдача', '📥 Приёмка'].includes(text) && mode.get(chat) !== 'issue') return handleInput(msg, link, ask, text);
+  if (ask && text && !text.startsWith('/') && !['📤 Выдача', '📥 Приёмка', IMPORT_BTN].includes(text) && mode.get(chat) !== 'issue') return handleInput(msg, link, ask, text);
   asking.delete(chat);
   if (text === '📤 Выдача' || text === '/issue') {
     mode.set(chat, 'issue'); issues.delete(chat);
-    return send(chat, '📤 <b>Режим выдачи.</b>\nПришлите код клиента (EXPO208), его телефон или фото наклейки любого его товара. Затем сканируйте все его товары: фото наклейки или трек-код текстом.', STAFF_KB);
+    return send(chat, '📤 <b>Режим выдачи.</b>\nПришлите код клиента (EXPO208), его телефон или фото наклейки любого его товара. Затем сканируйте все его товары: фото наклейки или трек-код текстом.', staffKb(link));
   }
   if (text === '📥 Приёмка' || text === '/receive') {
     mode.set(chat, 'receive'); issues.delete(chat);
-    return send(chat, '📥 <b>Режим приёмки.</b> Пришлите фото накладной или <code>трек-код код-клиента</code>.', STAFF_KB);
+    return send(chat, '📥 <b>Режим приёмки.</b> Пришлите фото накладной или <code>трек-код код-клиента</code>.', staffKb(link));
+  }
+  if (text === IMPORT_BTN || text === '/import') {
+    if (!canImport(link)) return send(chat, '⚠️ Загружать файл из Китая может главный администратор или администратор филиала.', staffKb(link));
+    mode.set(chat, 'import'); issues.delete(chat);
+    return send(chat, '📄 <b>Загрузка треков из Китая.</b>\nПришлите файл <b>.xlsx</b> (скрепка 📎 → Файл). Трек-коды из первой колонки загрузятся как «В пути», трек-коды, которые клиенты добавили сами, тоже станут «В пути».\n\nЧтобы вернуться к приёмке, нажмите «📥 Приёмка».', staffKb(link));
   }
   if (isExcel(msg.document)) return handleImportFile(msg, link);
+  if (mode.get(chat) === 'import' && (msg.document || (text && !text.startsWith('/')))) return send(chat, '📄 Жду файл из Китая в формате <b>.xlsx</b>. Чтобы вернуться к приёмке, нажмите «📥 Приёмка».', staffKb(link));
   const photo = msg.photo?.length ? msg.photo[msg.photo.length - 1].file_id
     : msg.document && /^image\//.test(msg.document.mime_type || '') ? msg.document.file_id : null;
   if (mode.get(chat) === 'issue') {
