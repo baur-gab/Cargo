@@ -1204,7 +1204,7 @@ VIEWS.finance = async (el) => {
   head('Финансы', 'Тариф, долги клиентов и оплаты (в тенге)');
   const owner = S.user.role === 'owner';
   const t0 = ymd(new Date()), per = { from: t0, to: t0 }; // по умолчанию — сегодня
-  el.innerHTML = `<div class="row" style="margin:0 0 12px;gap:8px;align-items:center;position:relative;z-index:20"><span class="hint" style="margin:0">Период оплат и начислений</span><button class="btn sec" id="fper" type="button"></button></div><div id="fin"><div class="empty">Загрузка…</div></div>`;
+  el.innerHTML = `<div class="row" style="margin:0 0 12px;gap:8px;align-items:center;position:relative;z-index:14"><span class="hint" style="margin:0">Период оплат</span><button class="btn sec" id="fper" type="button"></button></div><div id="fin"><div class="empty">Загрузка…</div></div>`;
   const load = async () => {
     const d = await api('GET', `/finance/summary?from=${per.from}&to=${per.to}` + (brVal('ffb') ? '&branch_id=' + brVal('ffb') : ''));
     const isToday = per.from === t0 && per.to === t0, pname = isToday ? 'сегодня' : 'за период';
@@ -1213,7 +1213,6 @@ VIEWS.finance = async (el) => {
     <div class="cards">
       ${tile('s1', '#e5484d', 'chart', 'Должны все клиенты сейчас', tg(d.debt_total), `должников: <b>${fmt(d.debtors_count)}</b>${d.pending_total ? `<br>взвешено, ждёт выдачи: <b>${tg(d.pending_total)}</b>` : ''}`)}
       ${tile('s2', '#12a37a', 'check', `Оплачено ${pname}`, tg(d.today.paid), `оплат: <b>${fmt(d.today.pay_count)}</b>`)}
-      ${tile('s3', '#2f6bff', 'scale', `Начислено ${pname}`, tg(d.today.charged), `взвешено: <b>${kgs(d.today.kg)}</b>`)}
       ${tile('s4', '#7a5af8', 'gear', 'Тариф за 1 кг', d.tariff ? tg(d.tariff) : 'не задан', owner ? '<a href="#" id="trf">изменить</a>' : 'меняет главный администратор')}
     </div>
     <div class="grid2b">
