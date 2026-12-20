@@ -268,7 +268,7 @@ async function editClient(c, onDone) {
   let dlg = $('#cdlg'); if (dlg) dlg.remove();
   document.body.insertAdjacentHTML('beforeend', `<dialog id="cdlg" class="dlg"><form class="list" id="cf">
     <div class="row" style="justify-content:space-between"><h3 style="margin:0">Клиент <span class="mono">EXPO${c.code}</span></h3><button class="btn sec" type="button" id="ex" style="min-height:36px" aria-label="Закрыть">✕</button></div>
-    <label class="f">Имя<input id="ef" value="${esc(c.first_name)}" required></label>
+    <label class="f">Имя (необязательно)<input id="ef" value="${esc(c.first_name)}"></label>
     <label class="f">Телефон<input id="ep" type="tel" value="${esc(c.phone)}" required></label>
     <label class="row" style="gap:8px"><input type="checkbox" id="ea" ${c.active ? 'checked' : ''} style="width:20px;height:20px;min-height:auto"> Клиент активен (отключённому нельзя принять товар)</label>
     <div class="row"><button class="btn" id="es">Сохранить</button><button class="btn sec" id="erp" type="button">Сбросить пароль кабинета</button><button class="btn dng" id="edel" type="button">Удалить клиента</button></div>
@@ -332,7 +332,7 @@ VIEWS.clients = async (el) => {
   const canEdit = ['owner', 'branch_admin'].includes(S.user.role), owner = S.user.role === 'owner';
   el.innerHTML = `<div class="card"><h3>Найти клиента</h3><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Код (208 или EXPO208), телефон (8 775… или +7 775…) или имя" style="flex:1;min-width:220px;font-size:17px" autofocus></div><div class="tbl" id="tb"></div></div>
     <div class="card"><h3>Новый клиент</h3><form class="form" id="nf">
-    <label class="f">Имя<input id="fn" required></label><label class="f">Телефон<input id="ph" type="tel" required></label>${owner ? '<label class="f">Личный код вручную (необязательно)<input id="mc" inputmode="numeric" maxlength="8" placeholder="пусто = выдать автоматически"></label>' : ''}${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
+    <label class="f">Имя (необязательно)<input id="fn"></label><label class="f">Телефон<input id="ph" type="tel" required></label>${owner ? '<label class="f">Личный код вручную (необязательно)<input id="mc" inputmode="numeric" maxlength="8" placeholder="пусто = выдать автоматически"></label>' : ''}${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
     ${owner ? `<div class="card"><h3>Загрузить базу клиентов из файла</h3>
       <p class="hint" style="margin-top:0">Для запуска системы с уже существующими клиентами. Файл Excel (.xlsx) или CSV, первая строка — названия столбцов:</p>
       <div class="tbl" style="max-width:640px"><table><thead><tr><th>Код</th><th>Имя</th><th>Телефон</th></tr></thead><tbody><tr><td>208</td><td>Айгерим</td><td>87751234567</td></tr><tr><td>EXPO1435</td><td>Ерлан</td><td>+7 701 765 43 21</td></tr></tbody></table></div>

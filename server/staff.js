@@ -175,8 +175,9 @@ r.get('/clients/:id', wrap(async (req, res) => {
 }));
 
 r.post('/clients', wrap(async (req, res) => {
-  const { first_name, phone, branch_id } = req.body;
-  if (!first_name || !phone) throw new HttpError(400, 'VALIDATION', 'Заполните имя и телефон');
+  const { phone, branch_id } = req.body;
+  const first_name = String(req.body.first_name ?? '').trim(); // имя необязательно (решение владельца 2026-12-20)
+  if (!phone) throw new HttpError(400, 'VALIDATION', 'Заполните телефон');
   // код вручную (временно, для тестов): только главный администратор, 3–4 цифры как в EXPO-коде
   const manualRaw = String(req.body.code ?? '').trim().toUpperCase().replace(/^EXP[OО0]?\s*/, '');
   let manual = null;
