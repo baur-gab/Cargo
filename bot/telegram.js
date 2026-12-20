@@ -668,13 +668,76 @@ async function reportTick(s) {
   const asked = s.report_request === '1';
   const due = s.report_enabled === '1' && s.report_last !== localDate() && now.getHours() * 60 + now.getMinutes() >= hh * 60 + mm;
   if (!asked && !due) return;
-  // вечерний отчёт получает администратор филиала (не главный администратор)
-  const owners = (await pool.query(`SELECT DISTINCT s.chat_id FROM staff_telegram s JOIN users u ON u.id=s.user_id WHERE u.role='branch_admin' AND u.active`)).rows;
   if (asked) await pool.query("DELETE FROM app_settings WHERE key='report_request'");
+  // есть отдельный бот для отчёта и получатель к нему подключён — отчёт идёт только туда
+  if (s.report_bot_token && s.report_chat_id) {
+    try { await rbot(s.report_bot_token, 'sendMessage', { chat_id: Number(s.report_chat_id), text: await reportText(), parse_mode: 'HTML', disable_web_page_preview: true }); }
+    catch (e) {
+      console.error('Отчёт (бот отчётов):', e.message);
+      if (e.code === 403) await pool.query("DELETE FROM app_settings WHERE key IN ('report_chat_id','report_chat_name')"); // получатель остановил бота
+      if (e.code === 401) await setSetting('report_bot_error', 'Telegram не принял токен бота для отчётов');
+      return;
+    }
+    if (due) await setSetting('report_last', localDate());
+    return;
+  }
+  // иначе вечерний отчёт получает администратор филиала (не главный администратор) через бот сотрудников
+  const owners = (await pool.query(`SELECT DISTINCT s.chat_id FROM staff_telegram s JOIN users u ON u.id=s.user_id WHERE u.role='branch_admin' AND u.active`)).rows;
   if (!owners.length) return; // администратор филиала ещё не вошёл в бота
   const text = await reportText();
   for (const o of owners) await send(o.chat_id, text).catch((e) => console.error('Отчёт:', e.message));
   if (due) await setSetting('report_last', localDate());
+}
+
+// ---------- отдельный бот для отчёта ----------
+// Его токен главный администратор вводит на сайте. Бот сотрудников сам опрашивает его: ловит подключение получателя
+// по одноразовой ссылке (/start r<код>) и отвечает остальным, что это бот только для отчётов.
+async function rbot(token, method, body = {}) {
+  const res = await fetch(`${API}/bot${token}/${method}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!j.ok) { const e = new Error(j.description || `Telegram ${method}: ${res.status}`); e.code = j.error_code; throw e; }
+  return j.result;
+}
+async function reportBotTick() {
+  const s = await settings();
+  const token = s.report_bot_token;
+  if (!token || s.report_bot_error) return;
+  let ups;
+  try { ups = await rbot(token, 'getUpdates', { offset: Number(s.report_bot_offset || 0), timeout: 0, allowed_updates: ['message'] }); }
+  catch (e) {
+    if (e.code === 401) await setSetting('report_bot_error', 'Telegram не принял токен бота для отчётов');
+    else if (e.code !== 409) console.error('Бот отчётов:', e.message);
+    return;
+  }
+  for (const u of ups) {
+    await setSetting('report_bot_offset', String(u.update_id + 1));
+    const msg = u.message;
+    if (!msg?.chat || msg.chat.type !== 'private') continue;
+    const chat = msg.chat.id, text = (msg.text || '').trim();
+    const reply = (t) => rbot(token, 'sendMessage', { chat_id: chat, text: t, parse_mode: 'HTML' }).catch(() => {});
+    const m = text.match(/^\/start\s+r([A-Za-z0-9_-]{6,})$/);
+    if (m) {
+      const cur = (await pool.query("SELECT value FROM app_settings WHERE key='report_link_token'")).rows[0]?.value || '';
+      const [tok, at] = cur.split('|');
+      if (!tok || tok !== m[1] || Date.now() - Number(at) > 24 * 3600e3) { await reply('Ссылка устарела. Попросите новую: сайт → «Telegram» → «Вечерний отчёт» → «Ссылка для получателя».'); continue; }
+      const name = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' ') + (msg.from?.username ? ` (@${msg.from.username})` : '') || String(chat);
+      await setSetting('report_chat_id', String(chat));
+      await setSetting('report_chat_name', name.trim());
+      await pool.query("DELETE FROM app_settings WHERE key='report_link_token'");
+      await reply(`✅ Готово. Сюда каждый вечер будет приходить отчёт EXPO CARGO за день${s.report_enabled === '0' ? ' (сейчас отчёт выключен на сайте)' : `, в ${esc(s.report_time || '21:00')}`}.`);
+      continue;
+    }
+    if (String(chat) === String(s.report_chat_id)) await reply('Это бот для вечернего отчёта EXPO CARGO. Отчёт придёт сам в назначенное время.');
+    else await reply('Это бот для отчётов EXPO CARGO. Подключиться можно только по ссылке с сайта.');
+  }
+}
+async function reportBotLoop() {
+  for (;;) {
+    try { await reportBotTick(); } catch (e) { console.error('Бот отчётов:', e.message); }
+    await sleep(5000);
+  }
 }
 // ---------- журнал ошибок → личный Telegram главного администратора ----------
 // Новая ошибка приходит сразу; если та же ошибка повторяется, напоминание о ней — не чаще раза в 6 часов.
@@ -892,6 +955,7 @@ async function main() {
   console.log(`Telegram-бот @${me.username} запущен. Сайт: ${SITE}`);
   outboxLoop();
   autoLoop();
+  if (MODE === 'main') reportBotLoop();
   if (MODE === 'main') superviseClientBot();
   else setInterval(() => { if (process.ppid === 1) process.exit(0); }, 10000); // основной бот остановлен — останавливаемся и мы
 
