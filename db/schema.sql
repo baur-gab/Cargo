@@ -276,6 +276,12 @@ CREATE TABLE IF NOT EXISTS client_feedback (
   created_at timestamptz NOT NULL DEFAULT now(),
   sent_at timestamptz
 );
+-- «Отзывы и предложения» в кабинете клиента: откуда пришло и ответ администратора
+ALTER TABLE client_feedback ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'bot';
+ALTER TABLE client_feedback ADD COLUMN IF NOT EXISTS answer text;
+ALTER TABLE client_feedback ADD COLUMN IF NOT EXISTS answered_at timestamptz;
+ALTER TABLE client_feedback ADD COLUMN IF NOT EXISTS answered_by int REFERENCES users(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS client_feedback_client_idx ON client_feedback(client_id);
 
 -- данные кабинета клиента от владельца (2026-12-20), один раз; дальше меняются в «Настройки» → «Личный кабинет клиента»
 DO $$ BEGIN

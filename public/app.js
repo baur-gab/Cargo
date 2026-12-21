@@ -36,7 +36,7 @@ const I = {
   scale: '<path d="M5 21h14M12 3v18M5 7h14M5 7l-3 7a3 3 0 006 0zM19 7l-3 7a3 3 0 006 0z"/>', store: '<path d="M3 9l2-5h14l2 5M4 9v11h16V9M9 20v-6h6v6"/>',
   check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>', hist: '<path d="M3 12a9 9 0 109-9 9 9 0 00-7 3.5M3 4v4h4M12 7v5l3 2"/>',
   photo: '<rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="12" cy="12.5" r="3.5"/><path d="M8 5l1.5-2h5L16 5"/>',
-  tg: '<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/>', bug: '<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 11v9M7 12H3M21 12h-4M7 17l-3 2M17 17l3 2M7 8L4 5M17 8l3-3M9.5 7a2.5 2.5 0 015 0"/>', money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.8"/><path d="M6 9.5v5M18 9.5v5"/>', chart: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+  tg: '<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/>', chat: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>', bug: '<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 11v9M7 12H3M21 12h-4M7 17l-3 2M17 17l3 2M7 8L4 5M17 8l3-3M9.5 7a2.5 2.5 0 015 0"/>', money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.8"/><path d="M6 9.5v5M18 9.5v5"/>', chart: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
 };
 const ico = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 
@@ -55,6 +55,7 @@ const NAV = [
   ['photos', 'Фото накладных', 'photo', ['owner']],
   ['-'],
   ['telegram', 'Telegram', 'tg', ['owner', 'branch_admin']],
+  ['feedback', 'Отзывы клиентов', 'chat', ['owner', 'branch_admin']],
   ['reports', 'Отчёты', 'chart', ['owner', 'branch_admin']],
   ['finance', 'Финансы', 'money', ['owner', 'branch_admin']],
   ['settings', 'Настройки', 'gear', ['owner']],
@@ -1563,6 +1564,7 @@ function auditText(a) {
       if (o.created_at !== w.created_at) ch.push(`дата ${dt(o.created_at)} → ${dt(w.created_at)}`);
       if ((o.comment || '') !== (w.comment || '')) ch.push('комментарий');
       return { t: 'Изменена оплата', o: cli(), d: `оплата №${d.payment_id}: ${ch.join(', ') || 'без изменений'}` }; }
+    case 'feedback.answer': return { t: d.old ? 'Изменён ответ клиенту' : 'Ответ на отзыв клиента', o: cli(), d: `сообщение №${d.feedback_id}` };
     case 'finance.payment_cancel': return { t: 'Отменена оплата', o: cli(), d: money(d.amount) };
     case 'finance.tariff': return { t: 'Изменён тариф', o: 'цена за 1 кг', d: `${money(d.old)} → ${money(d.new)}${d.tier_kg || d.old_tier_kg ? `; порог: ${d.old_tier_kg ? `от ${d.old_tier_kg} кг — ${money(d.old_tier_rate)}` : 'нет'} → ${d.tier_kg ? `от ${d.tier_kg} кг — ${money(d.tier_rate)}` : 'нет'}` : ''}` };
     case 'user.create': return { t: 'Создан сотрудник', o: usr(), d: ROLE_RU[d.role] || d.role || '' };
@@ -1636,6 +1638,32 @@ VIEWS.audit = async (el) => {
 const soon = (t, s) => async (el) => { head(t, s); el.innerHTML = `<div class="card"><div class="empty">Раздел в разработке: ${esc(s)}</div></div>`; };
 const autoSettings = () => api('GET', '/settings/auto');
 const sw = (id, on) => `<label class="row" style="gap:8px;font-weight:600"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} style="width:22px;height:22px;min-height:auto">Включено</label>`;
+
+// «Отзывы и предложения» клиентов (кабинет и бот): ответ виден клиенту в кабинете и приходит в Telegram
+VIEWS.feedback = async (el) => {
+  head('Отзывы клиентов', 'Отзывы и предложения из личного кабинета и Telegram-бота. Ответ клиент увидит в кабинете, а если подключён Telegram, получит его и туда.');
+  el.innerHTML = '<div id="fbl"><div class="empty">Загрузка…</div></div>';
+  let show = 'wait';
+  const load = async () => {
+    const d = await api('GET', '/feedback');
+    const items = show === 'wait' ? d.items.filter((x) => !x.answer) : d.items;
+    $('#fbl').innerHTML = `<div class="row" style="gap:8px;margin-bottom:12px"><button class="btn ${show === 'wait' ? '' : 'sec'}" data-fs="wait">Ждут ответа (${d.waiting})</button><button class="btn ${show === 'all' ? '' : 'sec'}" data-fs="all">Все (${d.items.length})</button></div>
+      <div class="list">${items.map((f) => `<div class="card" style="margin:0 0 10px">
+        <div class="row" style="justify-content:space-between;gap:8px"><div>${f.code != null ? `<b class="mono">EXPO${f.code}</b> ${esc(f.first_name || '')}${f.phone ? ` · <span class="nw">${esc(f.phone)}</span>` : ''}` : '<span class="hint">клиент удалён</span>'}</div><small style="color:var(--mut)">${dt(f.created_at)} · ${f.source === 'cabinet' ? 'кабинет' : 'Telegram'}</small></div>
+        <p style="white-space:pre-wrap;margin:8px 0;overflow-wrap:anywhere">${esc(f.text)}</p>
+        ${f.answer ? `<div class="msg ok" style="white-space:pre-wrap"><b>Ответ</b>${f.answered_name ? ` · ${esc(f.answered_name)}` : ''} · ${dt(f.answered_at)}<br>${esc(f.answer)}</div><a href="#" data-fe="${f.id}" style="display:inline-block;margin-top:6px">изменить ответ</a>` : ''}
+        <form data-fa="${f.id}" style="display:${f.answer ? 'none' : 'grid'};gap:8px;margin-top:8px"><textarea rows="2" placeholder="Ответ клиенту" style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx)">${esc(f.answer || '')}</textarea><div class="row" style="gap:8px"><button class="btn">Ответить</button><span class="hint" style="margin:0"></span></div></form>
+      </div>`).join('') || `<div class="empty">${show === 'wait' ? 'Все сообщения отвечены 🎉' : 'Пока никто ничего не написал'}</div>`}</div>`;
+    document.querySelectorAll('[data-fs]').forEach((b) => (b.onclick = act(() => { show = b.dataset.fs; return load(); })));
+    document.querySelectorAll('[data-fe]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); const f = $(`[data-fa="${a.dataset.fe}"]`); f.style.display = 'grid'; f.querySelector('textarea').focus(); }));
+    document.querySelectorAll('[data-fa]').forEach((f) => (f.onsubmit = act(async (e) => {
+      e.preventDefault();
+      try { const r = await api('POST', `/feedback/${f.dataset.fa}/answer`, { text: f.querySelector('textarea').value }); f.querySelector('.hint').textContent = r.telegram ? 'Отправлено, клиент получит и в Telegram' : 'Сохранено'; await load(); }
+      catch (err) { f.querySelector('.hint').textContent = err.message; }
+    })));
+  };
+  await load();
+};
 
 VIEWS.telegram = async (el) => {
   head('Telegram', 'Бот для клиентов и склада, напоминания и вечерний отчёт');

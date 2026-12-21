@@ -72,6 +72,19 @@ r.get('/me', wrap(async (req, res) => {
   const cab = Object.fromEntries((await pool.query("SELECT key,value FROM app_settings WHERE key LIKE 'cab\\_%'")).rows.map((x) => [x.key.slice(4), x.value]));
   res.json({ ...c, ...s, cab, bot: await clientBotUsername() });
 }));
+// «Отзывы и предложения»: клиент пишет на сайте (или в боте) и видит ответы администратора
+r.get('/feedback', wrap(async (req, res) => {
+  const { rows } = await pool.query(`SELECT id,text,created_at,source,answer,answered_at FROM client_feedback WHERE client_id=$1 ORDER BY id DESC LIMIT 100`, [req.user.id]);
+  res.json(rows);
+}));
+r.post('/feedback', wrap(async (req, res) => {
+  const text = String(req.body?.text || '').trim();
+  if (text.length < 3) throw new HttpError(400, 'VALIDATION', 'Напишите отзыв или предложение');
+  const n = (await pool.query(`SELECT count(*)::int n FROM client_feedback WHERE client_id=$1 AND created_at > now() - interval '1 day'`, [req.user.id])).rows[0].n;
+  if (n >= 10) throw new HttpError(429, 'TOO_MANY', 'Сегодня уже отправлено 10 сообщений. Попробуйте завтра');
+  const f = (await pool.query(`INSERT INTO client_feedback(client_id,text,source) VALUES ($1,$2,'cabinet') RETURNING id,text,created_at,source,answer,answered_at`, [req.user.id, text.slice(0, 3500)])).rows[0];
+  res.json(f);
+}));
 r.get('/parcels', wrap(async (req, res) => {
   const { rows } = await pool.query(
     `SELECT p.track,p.status,p.shipped_at,p.received_at,p.issued_at,(i.filename=$2 AND p.status='in_transit') self

@@ -1018,6 +1018,34 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
   res.json(out);
 }));
 
+// ---------- «Отзывы и предложения» клиентов (из кабинета и бота): просмотр и ответ ----------
+r.get('/feedback', roles(OWNER, BA), wrap(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT f.id,f.text,f.created_at,f.source,f.answer,f.answered_at,c.code,c.first_name,c.phone,u.full_name answered_name
+       FROM client_feedback f LEFT JOIN clients c ON c.id=f.client_id LEFT JOIN users u ON u.id=f.answered_by ORDER BY (f.answer IS NULL) DESC, f.id DESC LIMIT 300`);
+  res.json({ items: rows, waiting: rows.filter((x) => !x.answer).length });
+}));
+r.post('/feedback/:id/answer', roles(OWNER, BA), wrap(async (req, res) => {
+  const text = String(req.body.text || '').trim().slice(0, 3500);
+  if (text.length < 2) throw new HttpError(400, 'VALIDATION', 'Напишите ответ');
+  const out = await tx(async (c) => {
+    const f = (await c.query(`SELECT f.*,c.telegram_chat_id FROM client_feedback f LEFT JOIN clients c ON c.id=f.client_id WHERE f.id=$1 FOR UPDATE OF f`, [Number(req.params.id)])).rows[0];
+    if (!f) throw new HttpError(404, 'NOT_FOUND', 'Сообщение не найдено');
+    await c.query('UPDATE client_feedback SET answer=$2,answered_at=now(),answered_by=$3 WHERE id=$1', [f.id, text, req.user.id]);
+    await audit(c, req.user.id, 'feedback.answer', 'client', f.client_id, { feedback_id: f.id, old: f.answer || null });
+    // ответ дублируется клиенту в Telegram, если он подключён
+    let tg = false;
+    if (f.telegram_chat_id) {
+      const quote = f.text.length > 300 ? f.text.slice(0, 300) + '…' : f.text;
+      await c.query('INSERT INTO telegram_outbox(batch_id,client_id,chat_id,text,user_id) VALUES ($1,$2,$3,$4,$5)',
+        ['feedback-' + f.id + '-' + Date.now(), f.client_id, f.telegram_chat_id, `💬 Ответ на ваше сообщение:\n«${quote}»\n\n${text}`, req.user.id]);
+      tg = true;
+    }
+    return { ok: true, telegram: tg };
+  });
+  res.json(out);
+}));
+
 // ---------- документы приёма и выдачи (открываются из «Истории операций») ----------
 // смотреть — все сотрудники; менять — главный администратор и администратор филиала. Каждое изменение — отдельная строка истории.
 r.get('/docs/parcel/:track', wrap(async (req, res) => {
