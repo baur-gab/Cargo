@@ -30,8 +30,10 @@ html[data-theme=dark] #wnt-drift path:nth-of-type(2){fill:#a9bbe3}html[data-them
 /* ночная панорама Астана — Китай за сугробами (фото Unsplash, см. public/winter/SOURCES.md) */
 #wnt-sky{display:none}
 html.winter #wnt-sky{display:block;position:fixed;left:0;right:0;bottom:40px;width:100%;aspect-ratio:780/460;pointer-events:none;z-index:0;--sky:url(/winter/sky-m.webp);--tw:url(/winter/tower-m.webp)}
-/* светлая тема: та же панорама на вечерней синей полосе, плавно уходящей в светлый фон */
-html.winter:not([data-theme=dark]) #wnt-sky::before{content:"";position:absolute;left:0;right:0;top:0;bottom:-80px;background:linear-gradient(180deg,#eef3ff00 0%,#b9c6f04d 22%,#5a6cc0b3 50%,#2a3a86 75%,#1a2660 100%)}
+/* светлая тема: те же фото зданий, но непрозрачные и чёткие (без свечения и анимации) */
+html.winter:not([data-theme=dark]) #wnt-sky{--sky:url(/winter/sky-m-day.webp)}
+@media (min-width:700px){html.winter:not([data-theme=dark]) #wnt-sky{--sky:url(/winter/sky-d-day.webp)}}
+html.winter:not([data-theme=dark]) #wnt-sky>:not(.b){display:none}
 #wnt-sky>*{position:absolute;inset:0}
 #wnt-sky .b{background:var(--sky) 50% 100%/100% 100% no-repeat}
 #wnt-sky .g{background:var(--sky) 50% 100%/100% 100% no-repeat;filter:blur(7px) brightness(1.7) saturate(1.2);opacity:.25;animation:wsglow 6s ease-in-out infinite alternate}
