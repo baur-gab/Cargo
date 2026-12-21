@@ -39,6 +39,7 @@ async function retier(c, clientId, extra = [], onStock = true) {
   await c.query('UPDATE weighings SET price_per_kg=$2, amount=round(weight_kg*$2) WHERE id=ANY($1)', [ids, rate]);
   return { total_kg: total, rate, ids };
 }
+const BAG_PRICE = 100; // «Добавить пакет» при выдаче, ₸ за пакет
 const money = (n) => Math.round(Number(n) || 0);
 
 // начисления по факту выдачи: client_id, branch_id, at (дата выдачи), amt, kg. T — номер параметра с тарифом.
@@ -47,7 +48,8 @@ const ISSUED_CHARGES = (T) => `wa AS (SELECT w.id, w.client_id, w.branch_id, w.c
           (SELECT count(*) FROM parcels p WHERE p.weighing_id=w.id) n FROM weighings w),
      chg AS (SELECT wa.client_id, wa.branch_id, p.issued_at at, wa.amt/wa.n amt, wa.weight_kg/wa.n kg
                FROM wa JOIN parcels p ON p.weighing_id=wa.id WHERE wa.n>0 AND p.status='issued' AND p.issued_at IS NOT NULL
-             UNION ALL SELECT client_id, branch_id, created_at, amt, weight_kg FROM wa WHERE n=0),
+             UNION ALL SELECT client_id, branch_id, created_at, amt, weight_kg FROM wa WHERE n=0
+             UNION ALL SELECT client_id, branch_id, created_at, bag_fee, 0 FROM issues WHERE bag_fee>0),
      pend AS (SELECT wa.client_id, wa.branch_id, wa.amt/wa.n amt FROM wa JOIN parcels p ON p.weighing_id=wa.id WHERE wa.n>0 AND p.status<>'issued')`;
 
 // начислено / оплачено / долг по клиентам (branch = null — вся сеть)
@@ -56,7 +58,8 @@ async function balances(q, { branch = null, clientId = null, issuedOnly = false 
   const ch = issuedOnly
     ? `${ISSUED_CHARGES(1)}, ch AS (SELECT client_id, sum(amt) s FROM chg WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id),
        pe AS (SELECT client_id, sum(amt) s FROM pend WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id)`
-    : `ch AS (SELECT client_id, sum(COALESCE(amount, round(weight_kg*$1))) s FROM weighings
+    : `ch AS (SELECT client_id, sum(s) s FROM (SELECT client_id, branch_id, COALESCE(amount, round(weight_kg*$1)) s FROM weighings
+                    UNION ALL SELECT client_id, branch_id, bag_fee FROM issues WHERE bag_fee>0) x
                   WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id),
        pe AS (SELECT NULL::int client_id, 0::numeric s WHERE false)`;
   const { rows } = await q.query(
@@ -165,4 +168,4 @@ r.delete('/payments/:id', roles('owner'), wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-module.exports = { router: r, getTariff, getTiers, rateFor, retier, clientDebt, addPayment, balances, METHODS, LABELS, ISSUED_CHARGES };
+module.exports = { BAG_PRICE, router: r, getTariff, getTiers, rateFor, retier, clientDebt, addPayment, balances, METHODS, LABELS, ISSUED_CHARGES };
