@@ -808,11 +808,11 @@ async function feedbackTick() {
   const chat = (await pool.query("SELECT value FROM app_settings WHERE key='errors_chat_id'")).rows[0]?.value;
   if (!chat) return; // владелец ещё не подключил Telegram на вкладке «Ошибки» — предложения дождутся
   const { rows } = await pool.query(
-    `SELECT f.id,f.text,f.created_at,c.code,c.first_name,c.phone FROM client_feedback f LEFT JOIN clients c ON c.id=f.client_id
+    `SELECT f.id,f.text,f.created_at,f.source,c.code,c.first_name,c.phone FROM client_feedback f LEFT JOIN clients c ON c.id=f.client_id
       WHERE f.sent_at IS NULL ORDER BY f.id LIMIT 10`);
   for (const f of rows) {
     const when = new Date(f.created_at).toLocaleString('ru-RU', { timeZone: 'Asia/Almaty' });
-    const text = `💡 <b>Предложение клиента</b>${f.code != null ? ` EXPO${f.code}` : ''}${f.first_name ? ' · ' + esc(f.first_name) : ''}${f.phone ? ' · ' + esc(f.phone) : ''}\n${esc(when)}\n\n${esc(f.text)}`;
+    const text = `💡 <b>${f.source === 'cabinet' ? 'Отзыв из кабинета' : 'Предложение клиента'}</b>${f.code != null ? ` EXPO${f.code}` : ''}${f.first_name ? ' · ' + esc(f.first_name) : ''}${f.phone ? ' · ' + esc(f.phone) : ''}\n${esc(when)}\n\n${esc(f.text)}`;
     try { await send(Number(chat), text); }
     catch (x) { console.error('Предложение не отправлено:', x.message); return; }
     await pool.query('UPDATE client_feedback SET sent_at=now() WHERE id=$1', [f.id]);

@@ -119,8 +119,8 @@ const ICON={on_stock:'🏬',in_transit:'🚚',issued:'✅',expected:'📝'};
 const stOf=(p)=>p.status==='in_transit'&&p.self?'expected':p.status; // «Ожидается» — трек, который клиент добавил сам
 function parcelRow(p){
  let sub,tag,bar='';
- if(p.status==='on_stock'){const n=days(p.received_at);sub=`На складе ${dn(n)}`;tag='<span class="tag s">Забрать</span>';bar=`<div class="bar${n>=14?' late':''}"><i style="width:${Math.min(100,Math.max(6,n/14*100))}%"></i></div>`}
- else if(p.status==='in_transit'){sub=p.self?'Ждём отправку из Китая':'';tag=p.self?`<span class="tag w">Ожидается</span><button class="x" data-del="${esc(p.track)}" title="Удалить">✕</button>`:'<span class="tag w">В пути</span>'}
+ if(p.status==='on_stock'){const n=days(p.received_at);sub=`На складе ${dn(n)}`;tag='<span class="tag s">На складе</span>';bar=`<div class="bar${n>=14?' late':''}"><i style="width:${Math.min(100,Math.max(6,n/14*100))}%"></i></div>`}
+ else if(p.status==='in_transit'){sub='';tag=p.self?`<span class="tag w">Ждём доставку из Китая</span><button class="x" data-del="${esc(p.track)}" title="Удалить">✕</button>`:'<span class="tag w">В пути</span>'}
  else{sub='';tag='<span class="tag i">Выдан</span>'}
  return `<div class="pk"><div class="ic">${ICON[stOf(p)]}</div><div class="t"><b>${esc(p.track)}</b>${sub?`<small>${sub}</small>`:''}${bar}</div>${tag}</div>`;
 }
@@ -130,7 +130,7 @@ function parcelsCard(full){
  else list=all.filter(p=>p.status!=='issued').slice(0,8);
  const cnt=(s)=>all.filter(p=>stOf(p)===s).length;
  return `<div class="card c-parc"><h3>${full?'Все посылки':'Мои посылки'} <span class="badge">${full?all.length:cnt('on_stock')+cnt('in_transit')+cnt('expected')}</span></h3>
-  ${full?`<input id="q" placeholder="🔎 Найти по трек-коду" value="${esc(q)}" style="margin-bottom:10px"><div class="seg">${[['all','Все'],['expected','Ожидается'],['in_transit','В пути'],['on_stock','На складе'],['issued','Выдан']].map(([k,n])=>`<button data-f="${k}" class="${filt===k?'on':''}">${n}</button>`).join('')}</div>`:''}
+  ${full?`<input id="q" placeholder="🔎 Найти по трек-коду" value="${esc(q)}" style="margin-bottom:10px"><div class="seg">${[['all','Все'],['expected','Ждём доставку из Китая'],['in_transit','В пути'],['on_stock','На складе'],['issued','Выдан']].map(([k,n])=>`<button data-f="${k}" class="${filt===k?'on':''}">${n}</button>`).join('')}</div>`:''}
   <div id="pl">${list.map(parcelRow).join('')||`<div class="empty">${full?'Ничего не найдено':'Сейчас посылок в пути и на складе нет'}</div>`}</div>
   ${!full&&all.length?`<button class="btn sec" data-go="parcels" style="margin-top:8px;width:100%">Все посылки и поиск →</button>`:''}
   <form class="add" id="addf"><input id="addt" placeholder="Добавить трек-код заранее" autocomplete="off" autocapitalize="characters"><button class="btn sec">➕</button></form><div id="addm" style="margin-top:8px"></div>
@@ -155,6 +155,15 @@ function chartCard(){const m=D.monthly;if(!m)return'';const ms=m.months.slice(in
   <div class="chart">${ms.map(x=>`<div class="b${x.received?'':' z'}" title="${x.received} шт."><span>${x.received}</span><i style="height:${Math.max(3,x.received/max*100)}%"></i></div>`).join('')}</div>
   <div class="chl">${ms.map(x=>`<span>${MON[+x.month.slice(5)-1]}</span>`).join('')}</div>
   <div class="kp"><span>За год пришло: <b>${tot}</b></span>${tot?`<span>Больше всего: <b>${MON[+best.month.slice(5)-1]} ${best.month.slice(0,4)}</b> (${best.received})</span>`:''}${sd?`<span>С нами с <b>${MONG[sd.getMonth()]} ${sd.getFullYear()}</b></span>`:''}</div></div>`}
+// «Отзывы и предложения»: всё, что клиент написал (здесь или в боте), и ответы администратора
+let FB=null;
+function feedbackView(){
+ if(!FB){loadFb();return '<div class="card empty">Загрузка…</div>'}
+ return `<div class="grid two fade"><div class="card"><h3>Отзывы и предложения</h3><p class="mut" style="margin:0 0 10px;font-size:14px">Напишите, что понравилось или что можно улучшить. Мы читаем каждое сообщение и отвечаем здесь${D.me.telegram?' и в Telegram':''}.</p>
+  <form id="fbf" style="display:grid;gap:8px"><textarea id="fbt" rows="4" maxlength="3500" placeholder="Ваш отзыв или предложение" style="font:inherit;font-size:16px;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:11px 12px;resize:vertical;outline:none"></textarea><button class="btn">Отправить</button><div id="fbm"></div></form></div>
+  <div class="card"><h3>Мои сообщения <span class="badge">${FB.length}</span></h3>${FB.map(f=>`<div class="pk" style="display:block"><small class="mut">${dd(f.created_at)}${f.source==='bot'?' · из Telegram':''}</small><div style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:2px">${esc(f.text)}</div>
+   ${f.answer?`<div class="msg ok" style="margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere"><b>Ответ Expo Cargo AST</b> · ${dd(f.answered_at)}<br>${esc(f.answer)}</div>`:'<small class="mut" style="display:block;margin-top:6px">⏳ Ждёт ответа</small>'}</div>`).join('')||'<div class="empty">Вы ещё ничего не писали</div>'}</div></div>`}
+async function loadFb(){try{FB=await api('/feedback')}catch(x){FB=[]}if(tab==='feedback')paint()}
 function view(){
  const me=D.me,c=me.cab;
  if(tab==='home'){
@@ -166,13 +175,14 @@ function view(){
    <div class="card ready c-ready ${ready?'on':'off'}"><div class="n">${ready}</div><div style="flex:1;min-width:0"><b>${ready?'Готово к выдаче':'На складе пока ничего нет'}</b><br>
     <small class="mut">${ready?(c.wh_hours?'Склад: '+esc(c.wh_hours):'Можно забирать')+(c.wh_address?' · '+esc(c.wh_address):''):'Как только посылка придёт, она появится здесь'+(me.telegram?' и в Telegram':'')}</small>
     ${ready&&(c.wh_address||c.wh_phone)?`<div class="btns">${c.wh_address?`<a class="btn" href="${esc(mapHref(c))}" target="_blank" rel="noopener">📍 Маршрут</a>`:''}${c.wh_phone?`<a class="btn sec" href="${esc(phoneHref(c.wh_phone))}">📞 Позвонить</a>`:''}</div>`:''}
-    <div class="dsteps"><span>📝 Ожидается <b>${me.expected}</b></span><span>🚚 В пути <b>${me.in_transit}</b></span><span>🏬 На складе <b>${me.on_stock}</b></span><span>✅ Выдан <b>${me.issued}</b></span></div></div></div>
-   <div class="steps c-steps"><div class="st" data-go="parcels" data-fl="expected"><small>📝 Ожидается</small><div class="v">${me.expected}</div></div><div class="st" data-go="parcels" data-fl="in_transit"><small>🚚 В пути</small><div class="v">${me.in_transit}</div></div><div class="st a" data-go="parcels" data-fl="on_stock"><small>🏬 На складе</small><div class="v">${me.on_stock}</div></div><div class="st" data-go="parcels" data-fl="issued"><small>✅ Выдан</small><div class="v">${me.issued}</div></div></div>
+    <div class="dsteps"><span>📝 Ждём доставку из Китая <b>${me.expected}</b></span><span>🚚 В пути <b>${me.in_transit}</b></span><span>🏬 На складе <b>${me.on_stock}</b></span><span>✅ Выдан <b>${me.issued}</b></span></div></div></div>
+   <div class="steps c-steps"><div class="st" data-go="parcels" data-fl="expected"><small>📝 Ждём доставку из Китая</small><div class="v">${me.expected}</div></div><div class="st" data-go="parcels" data-fl="in_transit"><small>🚚 В пути</small><div class="v">${me.in_transit}</div></div><div class="st a" data-go="parcels" data-fl="on_stock"><small>🏬 На складе</small><div class="v">${me.on_stock}</div></div><div class="st" data-go="parcels" data-fl="issued"><small>✅ Выдан</small><div class="v">${me.issued}</div></div></div>
    ${me.telegram?'':`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;grid-column:1/-1"><span style="flex:1;min-width:200px">🔔 Подключите Telegram — пришлём сообщение, когда товар придёт на склад</span><button class="btn" data-tg="1">Подключить</button></div>`}
    ${parcelsCard(false)}
    ${chinaCard()||`<div class="c-addr">${warehouseCard()}</div>`}
    ${chartCard()}
   </div>`}
+ if(tab==='feedback')return feedbackView();
  if(tab==='parcels')return `<div class="grid fade">${parcelsCard(true)}</div>`;
  if(tab==='store')return `<div class="grid two fade">${chinaCard()}${warehouseCard()}${!c.china_address&&!c.wh_address&&!c.wh_phone?'<div class="card empty">Адрес склада скоро появится здесь</div>':''}</div>`;
  return `<div class="grid two fade"><div class="grid"><div class="card"><h3>Профиль</h3><form class="pk" id="nmf"><div class="t"><small>Имя</small><input id="nm" value="${esc(me.first_name)}" placeholder="Напишите ваше имя" autocomplete="name" style="margin-top:4px"></div><button class="btn sec" style="align-self:flex-end">Сохранить</button></form><div id="nmm"></div><div class="pk"><div class="t"><small>Телефон</small><b style="font-family:inherit">${esc(me.phone)||'—'}</b></div></div><div class="pk"><div class="t"><small>Личный код</small><b style="font-family:inherit">EXPO${me.code}</b></div></div></div>${tgCard()}</div>
@@ -181,7 +191,7 @@ function view(){
   <div class="card"><h3>Приложение на телефоне</h3><small class="mut">iPhone: в Safari нажмите «Поделиться» → «На экран Домой». Android: в Chrome меню ⋮ → «Добавить на главный экран». Кабинет будет открываться как приложение.</small></div>
   <button class="btn sec" id="o">Выйти</button></div></div>`;
 }
-const TABS=[['home','🏠','Главная'],['parcels','📦','Посылки'],['store','📍','Склад'],['profile','👤','Профиль']];
+const TABS=[['home','🏠','Главная'],['parcels','📦','Посылки'],['store','📍','Склад'],['profile','👤','Профиль'],['feedback','💬','Отзывы']];
 function paint(){
  const me=D.me;
  $('#app').innerHTML=`<div class="app"><nav class="side"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div>${TABS.map(([k,i,n])=>`<button data-t="${k}" class="${tab===k?'on':''}">${i} ${n}</button>`).join('')}<div style="flex:1"></div><button id="o2">↪ Выйти</button></nav>
@@ -202,6 +212,7 @@ function bind(){
  if($('#q'))$('#q').oninput=(e)=>{q=e.target.value;const pos=e.target.selectionStart;paint();const i=$('#q');i.focus();i.setSelectionRange(pos,pos)};
  if($('#addf'))$('#addf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/tracks',{track:$('#addt').value});await load();$('#addm').innerHTML=r.in_transit?`<div class="msg ok">Нашли в отправке из Китая: <b>${esc(r.track)}</b> — статус «В пути»</div>`:`<div class="msg ok">Добавлен: <b>${esc(r.track)}</b></div>`}catch(x){$('#addm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Удалить трек-код '+b.dataset.del+' из ожидаемых?'))return;try{await api('/tracks/delete',{track:b.dataset.del});await load()}catch(x){alert(x.message)}});
+ if($('#fbf'))$('#fbf').onsubmit=async(e)=>{e.preventDefault();const b=e.submitter;if(b)b.disabled=true;try{await api('/feedback',{text:$('#fbt').value});FB=null;await loadFb();$('#fbm').innerHTML='<div class="msg ok">Спасибо! Сообщение отправлено, ответ появится здесь.</div>'}catch(x){$('#fbm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`;if(b)b.disabled=false}};
  if($('#nmf'))$('#nmf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/name',{name:$('#nm').value});D.me.first_name=r.name;paint();$('#nmm').innerHTML='<div class="msg ok">Имя сохранено</div>'}catch(x){$('#nmm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  if($('#pwf'))$('#pwf').onsubmit=async(e)=>{e.preventDefault();try{await api('/password',{old:$('#pwo').value,password:$('#pwn').value});$('#pwo').value=$('#pwn').value='';$('#pwm').innerHTML='<div class="msg ok">Пароль изменён</div>'}catch(x){$('#pwm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  if($('#tgoff'))$('#tgoff').onclick=async()=>{if(!confirm('Отключить Telegram? Уведомления о товарах перестанут приходить.'))return;try{await api('/telegram-unlink',{});await load()}catch(x){$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
