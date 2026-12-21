@@ -894,7 +894,7 @@ r.get('/issue/client', wrap(async (req, res) => {
   const parcels = await pool.query(
     `SELECT p.id,p.track,p.received_at,p.weighing_id,w.weight_kg::float wkg,w.amount::float wamt FROM parcels p LEFT JOIN weighings w ON w.id=p.weighing_id
       WHERE p.client_id=$1 AND p.status='on_stock' AND ($2::int IS NULL OR p.branch_id=$2) ORDER BY p.received_at,p.id`, [cl.id, b]);
-  res.json({ client: cl, parcels: parcels.rows, expected: parcels.rows.length, ...(await fin.getTiers()), ...(await fin.clientDebt(pool, cl.id)), methods: fin.METHODS });
+  res.json({ client: cl, parcels: parcels.rows, expected: parcels.rows.length, ...(await fin.getTiers()), ...(await fin.clientDebt(pool, cl.id)), methods: fin.METHODS, bag_price: fin.BAG_PRICE });
 }));
 
 // владелец определяется по сохранённой привязке, личный код вводить не нужно
@@ -1000,6 +1000,9 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
       for (const p of un) await audit(c, req.user.id, 'parcel.weigh', 'parcel', p.track, { weighing_id: w.id, weight_kg: weight, mode: 'batch', at_issue: true });
       weighed = { weight_kg: weight, items: un.length, amount: Number(w.amount || 0) };
     }
+    // пакеты при выдаче: каждый +BAG_PRICE ₸ к начислению клиента
+    const bags = Math.max(0, Math.min(99, Math.floor(Number(req.body.bags) || 0)));
+    if (bags) await c.query('UPDATE issues SET bags=$2, bag_fee=$3 WHERE id=$1', [iss.id, bags, bags * fin.BAG_PRICE]);
     // оплата при выдаче (необязательно): уменьшает долг клиента
     if (Number(req.body.payment?.amount) > 0) await fin.addPayment(c, req, { client_id: clientId, amount: req.body.payment.amount, method: req.body.payment.method, issue_id: iss.id, branch_id: branch });
     // скидка при выдаче (например, за наличные): остаток к оплате не становится долгом. Не больше текущего долга.
@@ -1008,8 +1011,8 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
       discount = Math.min(Math.round(Number(req.body.discount)), (await fin.clientDebt(c, clientId)).debt);
       if (discount > 0) await fin.addPayment(c, req, { client_id: clientId, amount: discount, comment: 'скидка при выдаче', issue_id: iss.id, branch_id: branch }, true);
     }
-    await audit(c, req.user.id, 'issue.complete', 'client', clientId, { issue_id: iss.id, expected: ps.length, scanned: issuedPs.length, override_by: overrideBy });
-    return { issue_id: iss.id, issued: issuedPs.length, left: missing.length, weighed, discount, ...(await fin.clientDebt(c, clientId)) };
+    await audit(c, req.user.id, 'issue.complete', 'client', clientId, { issue_id: iss.id, expected: ps.length, scanned: issuedPs.length, override_by: overrideBy, ...(bags ? { bags, bag_fee: bags * fin.BAG_PRICE } : {}) });
+    return { issue_id: iss.id, issued: issuedPs.length, left: missing.length, weighed, discount, bags, ...(await fin.clientDebt(c, clientId)) };
   });
   photos.cleanup().catch((e) => console.error('Очистка фото:', e.message)); // фото выданных посылок больше не нужны
   res.json(out);
@@ -1045,7 +1048,7 @@ r.patch('/docs/parcel/:track', roles(OWNER, BA), wrap(async (req, res) => {
 
 async function issueDoc(q, id) {
   const iss = (await q.query(
-    `SELECT i.id,i.created_at,i.expected,i.scanned,i.client_id,c.code client_code,c.first_name client_name,u.full_name user_name,o.full_name override_name
+    `SELECT i.id,i.created_at,i.expected,i.scanned,i.bags,i.bag_fee::float bag_fee,i.client_id,c.code client_code,c.first_name client_name,u.full_name user_name,o.full_name override_name
        FROM issues i JOIN clients c ON c.id=i.client_id LEFT JOIN users u ON u.id=i.user_id LEFT JOIN users o ON o.id=i.override_by WHERE i.id=$1`, [id])).rows[0];
   if (!iss) throw new HttpError(404, 'NOT_FOUND', 'Выдача не найдена (возможно, отменена)');
   const parcels = (await q.query(`SELECT p.track,p.weighing_id FROM parcels p WHERE p.issue_id=$1 ORDER BY p.track`, [id])).rows;
@@ -1055,7 +1058,7 @@ async function issueDoc(q, id) {
         (SELECT count(*)::int FROM parcels x WHERE x.weighing_id=w.id) n, (SELECT count(*)::int FROM parcels x WHERE x.weighing_id=w.id AND x.issue_id=$1) here
        FROM weighings w WHERE w.id IN (SELECT weighing_id FROM parcels WHERE issue_id=$1) ORDER BY w.id`, [id])).rows;
   const payments = (await q.query('SELECT id,amount::float amount,method,created_at FROM payments WHERE issue_id=$1 ORDER BY id', [id])).rows;
-  const due = Math.round(weighings.reduce((s, w) => s + (w.n ? (w.amount * w.here) / w.n : 0), 0));
+  const due = Math.round(weighings.reduce((s, w) => s + (w.n ? (w.amount * w.here) / w.n : 0), 0) + (iss.bag_fee || 0));
   const paid = payments.filter((x) => x.method !== 'discount').reduce((s, x) => s + x.amount, 0);
   const discount = payments.filter((x) => x.method === 'discount').reduce((s, x) => s + x.amount, 0);
   const method = payments.find((x) => x.method !== 'discount')?.method || 'cash';

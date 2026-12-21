@@ -82,6 +82,9 @@ CREATE TABLE IF NOT EXISTS issues (
   override_by int REFERENCES users(id),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- пакеты при выдаче: число и сумма (начисление клиенту, как вес)
+ALTER TABLE issues ADD COLUMN IF NOT EXISTS bags int NOT NULL DEFAULT 0;
+ALTER TABLE issues ADD COLUMN IF NOT EXISTS bag_fee numeric(12,2) NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS parcels (
   id serial PRIMARY KEY,
