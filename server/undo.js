@@ -21,6 +21,7 @@ const UNDO_TEXT = {
   'issue.edit': 'оплата и скидка выдачи вернутся к прежним',
   'issue.return': 'товар снова будет выдан по этой выдаче',
   'parcel.rename': 'трек-код вернётся к прежнему',
+  'finance.payment_edit': 'оплата вернётся к прежним сумме, способу, клиенту и дате',
 };
 
 async function delAudit(c, sql, params) { await c.query(`DELETE FROM audit_log WHERE ${sql}`, params); }
@@ -88,6 +89,16 @@ async function undoOne(c, a, logOnly) {
       if (!pay) return 'оплата уже удалена';
       await c.query('DELETE FROM payments WHERE id=$1', [pay.id]);
       return `${pay.method === 'discount' ? 'скидка' : 'оплата'} ${Number(pay.amount)} ₸ удалена`;
+    }
+    case 'finance.payment_edit': {
+      const pay = (await c.query('SELECT * FROM payments WHERE id=$1 FOR UPDATE', [Number(d.payment_id)])).rows[0];
+      if (!pay) return 'оплата уже удалена';
+      const o = d.old || {}, n = d.new || {};
+      if (Number(pay.amount) !== Number(n.amount) || pay.method !== n.method || pay.client_id !== Number(n.client_id))
+        fail('После этого изменения оплату меняли ещё раз. Сначала отмените более позднее изменение');
+      if (!(await c.query('SELECT 1 FROM clients WHERE id=$1', [Number(o.client_id)])).rows[0]) fail('Прежнего клиента уже нет в базе');
+      await c.query('UPDATE payments SET amount=$2,method=$3,comment=$4,client_id=$5,created_at=$6 WHERE id=$1', [pay.id, o.amount, o.method, o.comment || '', Number(o.client_id), o.created_at]);
+      return `оплата вернулась: ${o.amount} ₸`;
     }
     case 'parcel.reassign': {
       const p = (await c.query('SELECT * FROM parcels WHERE track=$1 FOR UPDATE', [norm(a.entity_id)])).rows[0];

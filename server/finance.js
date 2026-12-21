@@ -160,6 +160,57 @@ r.post('/payments', roles('owner', 'branch_admin', 'warehouse'), wrap(async (req
   });
   res.json(out);
 }));
+// документ оплаты: полная информация (из «Финансов» и «Истории операций»)
+const kzLocal = (t) => new Date(new Date(t).getTime() + 5 * 3600e3).toISOString().slice(0, 16); // «2026-12-21T17:05» по времени Казахстана
+async function payDoc(q, id) {
+  const p = (await q.query(
+    `SELECT p.id,p.amount::float amount,p.method,p.comment,p.created_at,p.issue_id,p.client_id,c.code client_code,c.first_name client_name,c.phone client_phone,
+        u.full_name user_name,b.name branch_name
+       FROM payments p JOIN clients c ON c.id=p.client_id LEFT JOIN users u ON u.id=p.user_id LEFT JOIN branches b ON b.id=p.branch_id WHERE p.id=$1`, [id])).rows[0];
+  if (!p) throw new HttpError(404, 'NOT_FOUND', 'Оплата не найдена (возможно, отменена)');
+  const edits = (await q.query(
+    `SELECT a.created_at,a.details,u.full_name user_name FROM audit_log a LEFT JOIN users u ON u.id=a.user_id
+      WHERE a.action='finance.payment_edit' AND a.details->>'payment_id'=$1 ORDER BY a.id DESC LIMIT 20`, [String(id)])).rows;
+  return { ...p, local: kzLocal(p.created_at), edits, ...(await clientDebt(q, p.client_id)) };
+}
+r.get('/payments/:id', roles('owner', 'branch_admin'), wrap(async (req, res) => {
+  res.json({ ...(await payDoc(pool, Number(req.params.id))), methods: LABELS, can_edit: true });
+}));
+// изменить оплату: сумму, способ, комментарий, клиента, дату. Старые значения — в истории (можно отменить)
+r.patch('/payments/:id', roles('owner', 'branch_admin'), wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const out = await tx(async (c) => {
+    const p = (await c.query('SELECT p.*, c.code FROM payments p JOIN clients c ON c.id=p.client_id WHERE p.id=$1 FOR UPDATE OF p', [id])).rows[0];
+    if (!p) throw new HttpError(404, 'NOT_FOUND', 'Оплата не найдена');
+    const a = Math.round(Number(String(req.body.amount ?? '').replace(',', '.').replace(/\s/g, '')) * 100) / 100;
+    if (!(a > 0) || a > 1e9) throw new HttpError(400, 'VALIDATION', 'Введите сумму больше нуля');
+    const m = LABELS[req.body.method] ? req.body.method : p.method;
+    const comment = String(req.body.comment ?? p.comment ?? '').slice(0, 300);
+    let clientId = p.client_id, code = p.code;
+    const cc = String(req.body.client_code ?? '').toUpperCase().replace(/^EXP[OО0]?\s*/, '').trim();
+    if (cc && Number(cc) !== Number(p.code)) {
+      if (p.issue_id) throw new HttpError(409, 'ISSUE_PAYMENT', 'Это оплата при выдаче: клиента меняют в документе выдачи');
+      const cl = (await c.query('SELECT id,code FROM clients WHERE code=$1', [Number(cc)])).rows[0];
+      if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', `Клиент EXPO${cc} не найден`);
+      clientId = cl.id; code = cl.code;
+    }
+    let at = p.created_at;
+    const lv = String(req.body.local || '');
+    if (lv && lv !== kzLocal(p.created_at)) {
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(lv)) throw new HttpError(400, 'VALIDATION', 'Неверная дата');
+      at = new Date(lv + ':00+05:00');
+      if (isNaN(at) || at > new Date(Date.now() + 60e3)) throw new HttpError(400, 'VALIDATION', 'Дата оплаты не может быть в будущем');
+    }
+    const old = { amount: Number(p.amount), method: p.method, comment: p.comment, client_id: p.client_id, client_code: p.code, created_at: p.created_at };
+    const nw = { amount: a, method: m, comment, client_id: clientId, client_code: code, created_at: at };
+    if (old.amount === a && old.method === m && old.comment === comment && old.client_id === clientId && +new Date(old.created_at) === +new Date(at)) return { unchanged: true };
+    await c.query('UPDATE payments SET amount=$2,method=$3,comment=$4,client_id=$5,created_at=$6 WHERE id=$1', [id, a, m, comment, clientId, at]);
+    await audit(c, req.user.id, 'finance.payment_edit', 'client', clientId, { payment_id: id, issue_id: p.issue_id || null, old, new: nw });
+    return {};
+  });
+  res.json({ ...out, ...(await payDoc(pool, id)) });
+}));
+
 // отмена ошибочной оплаты — только главный администратор
 r.delete('/payments/:id', roles('owner'), wrap(async (req, res) => {
   const { rows } = await pool.query('DELETE FROM payments WHERE id=$1 RETURNING client_id,amount', [req.params.id]);
