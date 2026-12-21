@@ -177,7 +177,7 @@ function view(){
  if(tab==='store')return `<div class="grid two fade">${chinaCard()}${warehouseCard()}${!c.china_address&&!c.wh_address&&!c.wh_phone?'<div class="card empty">Адрес склада скоро появится здесь</div>':''}</div>`;
  return `<div class="grid two fade"><div class="grid"><div class="card"><h3>Профиль</h3><form class="pk" id="nmf"><div class="t"><small>Имя</small><input id="nm" value="${esc(me.first_name)}" placeholder="Напишите ваше имя" autocomplete="name" style="margin-top:4px"></div><button class="btn sec" style="align-self:flex-end">Сохранить</button></form><div id="nmm"></div><div class="pk"><div class="t"><small>Телефон</small><b style="font-family:inherit">${esc(me.phone)||'—'}</b></div></div><div class="pk"><div class="t"><small>Личный код</small><b style="font-family:inherit">EXPO${me.code}</b></div></div></div>${tgCard()}</div>
   <div class="grid"><div class="card"><h3>Сменить пароль</h3><form id="pwf" style="display:grid;gap:8px"><label class="f">Текущий пароль<input id="pwo" type="password" required autocomplete="current-password"></label><label class="f">Новый пароль<input id="pwn" type="password" required minlength="6" autocomplete="new-password"></label><button class="btn">Сохранить</button><div id="pwm"></div></form></div>
-  <div class="card"><h3>Оформление</h3><div class="btns" style="margin-top:0"><button class="btn sec" data-th="light">☀️ Светлая</button><button class="btn sec" data-th="dark">🌙 Тёмная</button></div></div>
+  <div class="card"><h3>Оформление</h3><div class="btns" style="margin-top:0"><button class="btn sec" data-th="light">☀️ Светлая</button><button class="btn sec" data-th="dark">🌙 Тёмная</button><button class="btn sec" id="wnb">${window.winter&&winter.enabled()?'❄️ Зима: вкл':'❄️ Зима: выкл'}</button></div></div>
   <div class="card"><h3>Приложение на телефоне</h3><small class="mut">iPhone: в Safari нажмите «Поделиться» → «На экран Домой». Android: в Chrome меню ⋮ → «Добавить на главный экран». Кабинет будет открываться как приложение.</small></div>
   <button class="btn sec" id="o">Выйти</button></div></div>`;
 }
@@ -196,6 +196,7 @@ function bind(){
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{tab=b.dataset.go;filt=b.dataset.fl||'all';paint();scrollTo(0,0)});
  document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{filt=b.dataset.f;paint()});
  document.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>setTheme(b.dataset.th));
+ if($('#wnb'))$('#wnb').onclick=()=>{winter.set(!winter.enabled());paint()};
  document.querySelectorAll('[data-tg]').forEach(b=>b.onclick=connectTg);
  $('#th').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
  const out=()=>{tok=null;localStorage.removeItem('ctok');login()};$('#o2').onclick=out;if($('#o'))$('#o').onclick=out;
@@ -221,4 +222,4 @@ async function load(){const [me,parcels,monthly]=await Promise.all([api('/me'),a
 async function main(){if(!tok&&localStorage.getItem('tok')&&location.pathname==='/'&&!location.search.includes('client')){location.replace('/admin');return} // сотрудник с сохранённым входом сразу попадает к себе
  if(!tok)return login();try{await load()}catch(e){tok=null;localStorage.removeItem('ctok');login()}}
 main();if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
-</script></body></html>
+</script><script src="/winter.js"></script></body></html>
