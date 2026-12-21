@@ -41,7 +41,7 @@ input:focus{border-color:var(--acc)}
 .pk{display:flex;gap:10px;align-items:center;padding:11px 0;border-top:1px solid var(--bd)}.pk:first-child{border-top:0}
 .pk .ic{width:38px;height:38px;flex:none;border-radius:12px;display:grid;place-items:center;font-size:18px;background:#2f6bff1c}
 .pk .t{flex:1;min-width:0}.pk .t b{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;word-break:break-all}.pk .t small{display:block;color:var(--mut)}
-.tag{font-size:12px;font-weight:700;border-radius:999px;padding:4px 9px;white-space:nowrap}.tag.s{background:#e59b0026;color:var(--wr)}.tag.w{background:#2f6bff22;color:var(--acc)}.tag.i{background:#12a37a22;color:var(--ok)}
+.tag{font-size:12px;font-weight:700;border-radius:999px;padding:4px 9px;white-space:nowrap}.tag.s{background:#e59b0026;color:var(--wr)}.tag.w{background:#2f6bff22;color:var(--acc)}.tag.i{background:#12a37a22;color:var(--ok)}.tag.e{background:#b06bff26;color:#c9a2ff}[data-theme=dark] .tag.w{background:#3aa0ff26;color:#7cc4ff}[data-theme=dark] .tag.s{background:#ffb02e26;color:#ffc24d}[data-theme=dark] .tag.i{background:#1fd19a24;color:#4be3ae}
 .x{border:0;background:none;color:var(--mut);font-size:16px;cursor:pointer;padding:4px}
 .bar{height:6px;border-radius:9px;background:var(--bd);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:linear-gradient(90deg,#2f6bff,#b23bff);border-radius:9px}
 .bar.late i{background:linear-gradient(90deg,#e59b00,#d92d4b)}
@@ -120,7 +120,7 @@ const stOf=(p)=>p.status==='in_transit'&&p.self?'expected':p.status; // «Ожи
 function parcelRow(p){
  let sub,tag,bar='';
  if(p.status==='on_stock'){const n=days(p.received_at);sub=`На складе ${dn(n)}`;tag='<span class="tag s">На складе</span>';bar=`<div class="bar${n>=14?' late':''}"><i style="width:${Math.min(100,Math.max(6,n/14*100))}%"></i></div>`}
- else if(p.status==='in_transit'){sub='';tag=p.self?`<span class="tag w">Ждём доставку из Китая</span><button class="x" data-del="${esc(p.track)}" title="Удалить">✕</button>`:'<span class="tag w">В пути</span>'}
+ else if(p.status==='in_transit'){sub='';tag=p.self?`<span class="tag e">Ждём доставку из Китая</span><button class="x" data-del="${esc(p.track)}" title="Удалить">✕</button>`:'<span class="tag w">В пути</span>'}
  else{sub='';tag='<span class="tag i">Выдан</span>'}
  return `<div class="pk"><div class="ic">${ICON[stOf(p)]}</div><div class="t"><b>${esc(p.track)}</b>${sub?`<small>${sub}</small>`:''}${bar}</div>${tag}</div>`;
 }
