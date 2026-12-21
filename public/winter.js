@@ -78,9 +78,10 @@ html.winter[data-theme=dark] #wnt-sky{--tx:87.95%;--ty:36.3%;--tww:11.28%;--twh:
       <circle cx="40" cy="11" r="5" fill="#ffffff"/>
     </g></svg></button>`;
 
+  const COLORS = ['#ff4d8d', '#ffb020', '#22b8ff', '#7a5cff', '#14c38e', '#ff7a3d', '#3a7bff', '#e04dff'];
   function snow(canvas) {
     const ctx = canvas.getContext('2d');
-    let w, h, dpr, flakes = [], t0 = performance.now();
+    let w, h, dpr, flakes = [], t0 = performance.now(), wasDark = null;
     const size = () => {
       dpr = Math.min(2, devicePixelRatio || 1); w = innerWidth; h = innerHeight;
       canvas.width = w * dpr; canvas.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -89,12 +90,16 @@ html.winter[data-theme=dark] #wnt-sky{--tx:87.95%;--ty:36.3%;--tww:11.28%;--twh:
       flakes.length = n;
     };
     const mk = (any) => ({ x: Math.random() * (w || innerWidth), y: any ? Math.random() * (h || innerHeight) : -10, r: 1 + Math.random() * 2.8,
-      v: 18 + Math.random() * 42, s: Math.random() * 6.28, a: .55 + Math.random() * .45 });
+      v: 18 + Math.random() * 42, s: Math.random() * 6.28, a: .55 + Math.random() * .45, c: COLORS[Math.floor(Math.random() * COLORS.length)] });
     const tick = (t) => {
       const dt = Math.min(0.05, (t - t0) / 1000); t0 = t;
       ctx.clearRect(0, 0, w, h);
+      // светлая тема: разноцветные снежинки; тёмная — белые и чуть светятся
+      const dark = document.documentElement.dataset.theme === 'dark';
+      if (dark !== wasDark) { wasDark = dark; canvas.style.filter = dark ? 'drop-shadow(0 0 3px #d6e6ffcc)' : 'drop-shadow(0 0 1.5px #0f1b3d33)'; }
       ctx.fillStyle = '#ffffff';
       for (const f of flakes) {
+        if (!dark) ctx.fillStyle = f.c;
         f.y += f.v * dt; f.s += dt * 1.3; f.x += Math.sin(f.s) * 12 * dt + 6 * dt;
         if (f.y > h + 6 || f.x > w + 6) Object.assign(f, mk(false), { x: Math.random() * w });
         ctx.globalAlpha = f.a; ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.283); ctx.fill();
@@ -102,9 +107,6 @@ html.winter[data-theme=dark] #wnt-sky{--tx:87.95%;--ty:36.3%;--tww:11.28%;--twh:
       ctx.globalAlpha = 1;
       raf = requestAnimationFrame(tick);
     };
-    // светлая тема: снежинки с лёгкой голубой тенью, чтобы были видны на светлом фоне
-    // тёмная тема: снежинки чуть светятся, чтобы ярче выделялись на ночном небе
-    canvas.style.filter = document.documentElement.dataset.theme === 'dark' ? 'drop-shadow(0 0 3px #d6e6ffcc)' : 'drop-shadow(0 0 1.5px #6f8fd0aa)';
     size(); addEventListener('resize', size);
     const vis = () => { cancelAnimationFrame(raf); if (!document.hidden && flakes.length) { t0 = performance.now(); raf = requestAnimationFrame(tick); } };
     document.addEventListener('visibilitychange', vis); vis();
