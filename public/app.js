@@ -1352,7 +1352,7 @@ VIEWS.finance = async (el) => {
       ${d.debtors.map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name)}</td><td class="nw">${esc(c.phone)}</td><td>${fmt(c.on_stock)}</td><td class="nw">${tg(c.charged)}</td><td class="nw">${tg(c.paid)}</td><td class="nw"><b style="color:var(--er)">${tg(c.debt)}</b></td><td><button class="btn sec" data-pay="${c.code}" data-sum="${c.debt}" style="min-height:36px">Оплата</button></td></tr>`).join('') || '<tr><td colspan="8" class="empty">Должников нет</td></tr>'}</tbody></table></div>
       ${d.overpaid.length ? `<p class="hint">Переплата: ${d.overpaid.map((x) => `EXPO${x.code} ${esc(x.name)} — ${tg(x.amount)}`).join('; ')}</p>` : ''}</div>
     <div class="card"><h3>${isToday ? 'Оплаты сегодня' : 'Оплаты за период'}</h3><div class="tbl"><table><thead><tr><th>Время</th><th>Клиент</th><th>Сумма</th><th>Способ</th><th>Кто принял</th><th>Комментарий</th>${owner ? '<th></th>' : ''}</tr></thead><tbody>
-      ${d.payments.map((p) => `<tr><td>${dt(p.created_at)}</td><td><b class="mono">EXPO${p.code}</b> ${esc(p.first_name)}</td><td class="nw"><b>${tg(p.amount)}</b></td><td>${esc((d.labels || d.methods)[p.method] || p.method)}</td><td>${esc(p.user_name || '')}</td><td>${p.issue_id ? 'при выдаче ' : ''}${esc(p.comment)}</td>${owner ? `<td><button class="btn sec" data-del="${p.id}" style="min-height:36px">Отменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="empty">Оплат за этот период нет</td></tr>'}</tbody></table></div></div>`;
+      ${d.payments.map((p) => `<tr><td class="nw"><a href="#" data-pdoc="${p.id}" title="Открыть документ оплаты">${dt(p.created_at)} ›</a></td><td><b class="mono">EXPO${p.code}</b> ${esc(p.first_name)}</td><td class="nw"><b>${tg(p.amount)}</b></td><td>${esc((d.labels || d.methods)[p.method] || p.method)}</td><td>${esc(p.user_name || '')}</td><td>${p.issue_id ? 'при выдаче ' : ''}${esc(p.comment)}</td>${owner ? `<td><button class="btn sec" data-del="${p.id}" style="min-height:36px">Отменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="empty">Оплат за этот период нет</td></tr>'}</tbody></table></div></div>`;
     if ($('#trf')) $('#trf').onclick = (e) => {
       e.preventDefault();
       const box = document.createElement('div'); box.className = 'card'; box.id = 'trfbox';
@@ -1380,6 +1380,7 @@ VIEWS.finance = async (el) => {
       catch (err) { msg($('#pm2'), err.message); }
     });
     document.querySelectorAll('[data-pay]').forEach((b) => (b.onclick = () => { $('#pc').value = b.dataset.pay; $('#ps').value = b.dataset.sum; findClient(); $('#pf').scrollIntoView({ block: 'center' }); $('#ps').focus(); }));
+    document.querySelectorAll('[data-pdoc]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); docDialog.changed = false; openPayDoc(Number(a.dataset.pdoc)); docDialog.onClose = () => { if (docDialog.changed) load(); }; }));
     document.querySelectorAll('[data-del]').forEach((b) => (b.onclick = act(async () => { if (!confirm('Отменить эту оплату? Долг клиента снова увеличится.')) return; await api('DELETE', '/finance/payments/' + b.dataset.del); load(); })));
   };
   periodPicker($('#fper'), per, act(load));
@@ -1390,6 +1391,7 @@ VIEWS.finance = async (el) => {
 
 // журнал операций человеческим языком: { t: что сделано, o: над чем, d: подробности }
 const ROLE_RU = { owner: 'главный администратор', branch_admin: 'администратор филиала', warehouse: 'сотрудник' };
+const PAY_LBL = { cash: 'наличные', kaspi: 'Kaspi', transfer: 'перевод', card: 'карта', discount: 'скидка' };
 const PAY_RU = { cash: 'наличными', kaspi: 'через Kaspi', transfer: 'переводом', card: 'картой', discount: '' };
 const STATUS_RU = { in_transit: '«В пути»', on_stock: '«На складе»', issued: '«Выдано»' };
 const FIELD_RU = { first_name: 'имя', phone: 'телефон', active: 'активен' };
@@ -1469,12 +1471,48 @@ async function openIssueDoc(id) {
   };
   await paint();
 }
+// документ оплаты (из «Финансов» и «Истории операций»): всё об оплате + изменение
+async function openPayDoc(id) {
+  docDialog('Документ оплаты');
+  const paint = async (d) => {
+    if (!d) { try { d = await api('GET', '/finance/payments/' + id); } catch (e) { msg($('#db'), e.message); return; } }
+    const ed = d.can_edit;
+    $('#dtl').textContent = `${d.method === 'discount' ? 'Скидка' : 'Оплата'} №${d.id}`;
+    $('#db').innerHTML = `<div class="list">
+      ${docRow('Клиент', `<b class="mono">EXPO${d.client_code}</b> ${esc(d.client_name || '')}${d.client_phone ? ` · ${esc(d.client_phone)}` : ''}`)}
+      ${docRow('Когда и кто принял', `${dt(d.created_at)}${d.user_name ? ' · ' + esc(d.user_name) : ''}${d.branch_name ? ' · ' + esc(d.branch_name) : ''}`)}
+      ${docRow('Сумма', `<b style="font-size:18px">${tg(d.amount)}</b> · ${esc(d.methods[d.method] || d.method)}`)}
+      ${d.issue_id ? docRow('Выдача', `оплата при выдаче · <a href="#" id="dio">документ выдачи №${d.issue_id}</a>`) : ''}
+      ${d.comment ? docRow('Комментарий', esc(d.comment)) : ''}
+      ${docRow('Клиент сейчас', `начислено ${tg(d.charged)} · оплачено ${tg(d.paid)} · ${d.debt > 0 ? `долг <b style="color:var(--er)">${tg(d.debt)}</b>` : d.debt < 0 ? `переплата <b>${tg(-d.debt)}</b>` : 'долга нет'}`)}
+      ${d.edits.length ? docRow('Изменения', d.edits.map((e) => { const x = auditText({ action: 'finance.payment_edit', details: e.details, client_code: d.client_code }); return `<div style="margin:2px 0"><small style="color:var(--mut)">${dt(e.created_at)}${e.user_name ? ' · ' + esc(e.user_name) : ''}</small><br>${esc(x.d.replace(/^оплата №\d+: /, ''))}</div>`; }).join('')) : ''}
+    </div>
+    ${ed ? `<form id="dpe" class="form" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+      <label class="f">Сумма, ₸<input id="dea" inputmode="decimal" value="${d.amount}" required></label>
+      <label class="f">Способ<select id="dem">${Object.entries(d.methods).map(([k, v]) => `<option value="${k}" ${d.method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="f">Код клиента<input id="dec" data-scan inputmode="numeric" value="${d.client_code}" ${d.issue_id ? 'disabled title="Оплата при выдаче: клиент как в выдаче"' : ''}></label>
+      <label class="f">Дата и время<input id="det" type="datetime-local" value="${esc(d.local)}"></label>
+      <label class="f" style="grid-column:1/-1">Комментарий<input id="deo" value="${esc(d.comment || '')}" placeholder="необязательно"></label>
+      <button class="btn" style="grid-column:1/-1">Сохранить изменения</button></form>` : ''}<div id="dm" style="margin-top:10px"></div>`;
+    if ($('#dio')) $('#dio').onclick = (e) => { e.preventDefault(); openIssueDoc(d.issue_id); };
+    if (!ed) return;
+    $('#dpe').onsubmit = act(async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api('PATCH', '/finance/payments/' + id, { amount: $('#dea').value, method: $('#dem').value, client_code: $('#dec').value, local: $('#det').value, comment: $('#deo').value });
+        docDialog.changed = true; await paint({ ...r, methods: d.methods, can_edit: true }); msg($('#dm'), r.unchanged ? 'Ничего не изменилось' : 'Оплата изменена. Старые данные сохранены в «Истории операций», изменение можно отменить', r.unchanged ? 'wr' : 'ok');
+      } catch (err) { msg($('#dm'), err.message); }
+    });
+  };
+  await paint();
+}
 // какая строка истории открывает какой документ
 const DOC_P = ['parcel.receive', 'parcel.weigh', 'parcel.reassign', 'parcel.rename', 'parcel.correct', 'import.manual'];
 const docOf = (a) => {
   const d = a.details || {};
   if (DOC_P.includes(a.action) && a.entity === 'parcel') return 'p:' + a.entity_id;
   if (['parcel.issue', 'issue.return', 'issue.complete', 'issue.edit', 'finance.payment', 'finance.discount'].includes(a.action) && d.issue_id) return 'i:' + d.issue_id;
+  if (['finance.payment', 'finance.discount', 'finance.payment_edit'].includes(a.action) && d.payment_id) return 'f:' + d.payment_id;
   return '';
 };
 function auditText(a) {
@@ -1518,6 +1556,13 @@ function auditText(a) {
     case 'issue.edit': return { t: 'Изменён документ выдачи', o: cli(), d: `выдача №${d.issue_id}: оплата ${money(d.old_paid)} → ${money(d.paid)}, скидка ${money(d.old_discount)} → ${money(d.discount)}` };
     case 'issue.return': return { t: 'Товар возвращён из выдачи на склад', o: trk(), d: `выдача №${d.issue_id}${d.client_code != null ? `, клиент EXPO${d.client_code}` : ''}` };
     case 'parcel.rename': return { t: 'Исправлен трек-код', o: trk(), d: `${d.old} → ${d.new}` };
+    case 'finance.payment_edit': { const o = d.old || {}, w = d.new || {}, ch = [];
+      if (o.amount !== w.amount) ch.push(`сумма ${money(o.amount)} → ${money(w.amount)}`);
+      if (o.method !== w.method) ch.push(`способ ${PAY_LBL[o.method] || o.method} → ${PAY_LBL[w.method] || w.method}`);
+      if (o.client_code !== w.client_code) ch.push(`клиент EXPO${o.client_code} → EXPO${w.client_code}`);
+      if (o.created_at !== w.created_at) ch.push(`дата ${dt(o.created_at)} → ${dt(w.created_at)}`);
+      if ((o.comment || '') !== (w.comment || '')) ch.push('комментарий');
+      return { t: 'Изменена оплата', o: cli(), d: `оплата №${d.payment_id}: ${ch.join(', ') || 'без изменений'}` }; }
     case 'finance.payment_cancel': return { t: 'Отменена оплата', o: cli(), d: money(d.amount) };
     case 'finance.tariff': return { t: 'Изменён тариф', o: 'цена за 1 кг', d: `${money(d.old)} → ${money(d.new)}${d.tier_kg || d.old_tier_kg ? `; порог: ${d.old_tier_kg ? `от ${d.old_tier_kg} кг — ${money(d.old_tier_rate)}` : 'нет'} → ${d.tier_kg ? `от ${d.tier_kg} кг — ${money(d.tier_rate)}` : 'нет'}` : ''}` };
     case 'user.create': return { t: 'Создан сотрудник', o: usr(), d: ROLE_RU[d.role] || d.role || '' };
@@ -1575,7 +1620,7 @@ VIEWS.audit = async (el) => {
     $('#tb').innerHTML = `<table><thead><tr>${own ? '<th><input type="checkbox" id="aall" aria-label="Выбрать все" style="width:18px;height:18px;min-height:auto"></th>' : ''}<th>Время</th><th>Кто</th><th>Что сделано</th><th>С чем</th><th>Подробности</th>${own ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((a) => { const x = auditText(a); return `<tr>${own ? `<td><input type="checkbox" data-as="${a.id}" ${sel.has(a.id) ? 'checked' : ''} aria-label="Выбрать" style="width:18px;height:18px;min-height:auto"></td>` : ''}<td class="nw">${dt(a.created_at)}</td><td>${esc(a.user_name || (a.action.startsWith('client.') && !a.user_name ? 'Клиент' : 'Система'))}</td><td>${docOf(a) ? `<a href="#" data-doc="${esc(docOf(a))}" title="Открыть документ"><b>${esc(x.t)}</b> ›</a>` : `<b>${esc(x.t)}</b>`}</td><td>${esc(x.o)}</td><td style="color:var(--mut)">${esc(x.d)}</td>${own ? `<td><button class="btn sec" data-ad="${a.id}" title="Удалить операцию" style="min-height:30px;padding:0 8px">🗑</button></td>` : ''}</tr>`; }).join('') || `<tr><td colspan="${own ? 7 : 5}" class="empty">Ничего не найдено</td></tr>`}</tbody></table>`;
     document.querySelectorAll('[data-doc]').forEach((l) => (l.onclick = (e) => {
       e.preventDefault(); const [k, v] = l.dataset.doc.split(/:(.*)/s);
-      docDialog.changed = false; (k === 'p' ? openParcelDoc(v) : openIssueDoc(Number(v)));
+      docDialog.changed = false; (k === 'p' ? openParcelDoc(v) : k === 'f' ? openPayDoc(Number(v)) : openIssueDoc(Number(v)));
       docDialog.onClose = () => { if (docDialog.changed) list(); };
     }));
     if (own) {
