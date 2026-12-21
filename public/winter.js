@@ -29,10 +29,9 @@ html[data-theme=dark] #wnt-drift path:nth-of-type(2){fill:#a9bbe3}html[data-them
 @media (min-width:1000px){#wnt .kid{right:auto;left:max(70px,calc(50vw - 680px));bottom:96px;width:104px;height:139px}#wnt .hint{right:auto;left:max(40px,calc(50vw - 710px));bottom:244px}#wnt-drift{height:170px}}
 /* ночная панорама Астана — Китай за сугробами (фото Unsplash, см. public/winter/SOURCES.md) */
 #wnt-sky{display:none}
-html.winter #wnt-sky{display:block;position:fixed;left:0;right:0;bottom:40px;width:100%;aspect-ratio:780/460;pointer-events:none;z-index:0;--sky:url(/winter/sky-m-light.webp)}
-html.winter[data-theme=dark] #wnt-sky{--sky:url(/winter/sky-m.webp);--tw:url(/winter/tower-m.webp)}
-/* светлая тема: только бледные силуэты, без подсветки и анимации */
-html.winter:not([data-theme=dark]) #wnt-sky>:not(.b){display:none}
+html.winter #wnt-sky{display:block;position:fixed;left:0;right:0;bottom:40px;width:100%;aspect-ratio:780/460;pointer-events:none;z-index:0;--sky:url(/winter/sky-m.webp);--tw:url(/winter/tower-m.webp)}
+/* светлая тема: та же панорама на вечерней синей полосе, плавно уходящей в светлый фон */
+html.winter:not([data-theme=dark]) #wnt-sky::before{content:"";position:absolute;left:0;right:0;top:0;bottom:-80px;background:linear-gradient(180deg,#eef3ff00 0%,#b9c6f04d 22%,#5a6cc0b3 50%,#2a3a86 75%,#1a2660 100%)}
 #wnt-sky>*{position:absolute;inset:0}
 #wnt-sky .b{background:var(--sky) 50% 100%/100% 100% no-repeat}
 #wnt-sky .g{background:var(--sky) 50% 100%/100% 100% no-repeat;filter:blur(7px) brightness(1.7) saturate(1.2);opacity:.25;animation:wsglow 6s ease-in-out infinite alternate}
@@ -40,8 +39,8 @@ html.winter:not([data-theme=dark]) #wnt-sky>:not(.b){display:none}
 #wnt-sky .w i{position:absolute;top:0;bottom:0;left:-40%;width:40%;background:linear-gradient(100deg,transparent,#fff6dc55 45%,#ffffff88 50%,#fff6dc55 55%,transparent);mix-blend-mode:screen;animation:wssweep 11s linear infinite;will-change:transform}
 #wnt-sky .t{inset:auto;left:var(--tx);top:var(--ty);width:var(--tww);height:var(--twh);background:var(--tw) 0 0/100% 100% no-repeat;animation:wshue 14s linear infinite}
 #wnt-sky .s{inset:auto;left:var(--sx);top:var(--sy);width:var(--sr);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,#ffd27a 0%,#ffb84a88 30%,#ffb84a00 70%);mix-blend-mode:screen;animation:wssun 4s ease-in-out infinite alternate}
-html.winter[data-theme=dark] #wnt-sky{--tx:87.95%;--ty:36.3%;--tww:11.28%;--twh:51.3%;--sx:38.46%;--sy:50.74%;--sr:17.7%}
-@media (min-width:700px){html.winter #wnt-sky{bottom:58px;aspect-ratio:2880/690;--sky:url(/winter/sky-d-light.webp)}html.winter[data-theme=dark] #wnt-sky{aspect-ratio:2880/690;--sky:url(/winter/sky-d.webp);--tw:url(/winter/tower-d.webp);--tx:93.65%;--ty:18.26%;--tww:5.42%;--twh:60.58%;--sx:48.42%;--sy:41.64%;--sr:7.2%}}
+html.winter #wnt-sky{--tx:87.95%;--ty:36.3%;--tww:11.28%;--twh:51.3%;--sx:38.46%;--sy:50.74%;--sr:17.7%}
+@media (min-width:700px){html.winter #wnt-sky{bottom:58px;aspect-ratio:2880/690;--sky:url(/winter/sky-d.webp);--tw:url(/winter/tower-d.webp);--tx:93.65%;--ty:18.26%;--tww:5.42%;--twh:60.58%;--sx:48.42%;--sy:41.64%;--sr:7.2%}}
 @media (min-width:1000px){html.winter #wnt-sky{bottom:0}}
 @keyframes wsglow{from{opacity:.12}to{opacity:.5}}
 @keyframes wssweep{from{transform:translateX(0)}to{transform:translateX(350%)}}
