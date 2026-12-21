@@ -12,6 +12,7 @@ html.winter[data-theme=dark] body{background:radial-gradient(circle at 15% 0%,#3
 #wnt canvas{position:absolute;inset:0;width:100%;height:100%}
 #wnt-drift{position:fixed;left:0;right:0;bottom:0;width:100%;height:150px;pointer-events:none;z-index:0;filter:drop-shadow(0 -3px 8px #7f9fe055)}
 html.winter #app{position:relative;z-index:1}
+html[data-theme=dark] #wnt-drift path:nth-of-type(2){fill:#a9bbe3}html[data-theme=dark] #wnt-drift path:nth-of-type(3){fill:#dbe4f8}html[data-theme=dark] #wnt-drift{filter:drop-shadow(0 -4px 14px #7fa2ff40)}
 #wnt .kid{position:absolute;right:10px;bottom:calc(80px + env(safe-area-inset-bottom));width:64px;height:86px;pointer-events:auto;cursor:pointer;-webkit-tap-highlight-color:transparent;border:0;background:none;padding:0}
 #wnt .kid svg{width:100%;height:100%;overflow:visible}
 #wnt .kid .arm{transform-origin:47px 52px;transition:transform .18s ease}
