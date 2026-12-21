@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Личный кабинет · Expo Cargo AST</title><link rel="manifest" href="/cabinet.webmanifest"><meta name="theme-color" content="#070b1d"><link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon.svg"><meta name="apple-mobile-web-app-capable" content="yes">
-<script>document.documentElement.dataset.theme='dark'</script>
+<title>Личный кабинет · Expo Cargo AST</title><link rel="manifest" href="/cabinet.webmanifest"><meta name="theme-color" content="#2f6bff"><link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon.svg"><meta name="apple-mobile-web-app-capable" content="yes">
+<script>document.documentElement.dataset.theme=localStorage.getItem('ctheme')||'light'</script>
 <style>
 :root{--bg:#eef3ff;--card:rgba(255,255,255,.78);--bd:rgba(20,40,90,.09);--tx:#0f1b3d;--mut:#64708f;--acc:#2f6bff;--ok:#12a37a;--wr:#c98500;--er:#d92d4b;--in:#00000008}
 [data-theme=dark]{--bg:#070b1d;--card:rgba(255,255,255,.07);--bd:rgba(255,255,255,.12);--tx:#eef2ff;--mut:#97a3c7;--wr:#ffc24d;--in:#ffffff0d}
@@ -187,23 +187,26 @@ function view(){
  if(tab==='store')return `<div class="grid two fade">${chinaCard()}${warehouseCard()}${!c.china_address&&!c.wh_address&&!c.wh_phone?'<div class="card empty">Адрес склада скоро появится здесь</div>':''}</div>`;
  return `<div class="grid two fade"><div class="grid"><div class="card"><h3>Профиль</h3><form class="pk" id="nmf"><div class="t"><small>Имя</small><input id="nm" value="${esc(me.first_name)}" placeholder="Напишите ваше имя" autocomplete="name" style="margin-top:4px"></div><button class="btn sec" style="align-self:flex-end">Сохранить</button></form><div id="nmm"></div><div class="pk"><div class="t"><small>Телефон</small><b style="font-family:inherit">${esc(me.phone)||'—'}</b></div></div><div class="pk"><div class="t"><small>Личный код</small><b style="font-family:inherit">EXPO${me.code}</b></div></div></div>${tgCard()}</div>
   <div class="grid"><div class="card"><h3>Сменить пароль</h3><form id="pwf" style="display:grid;gap:8px"><label class="f">Текущий пароль<input id="pwo" type="password" required autocomplete="current-password"></label><label class="f">Новый пароль<input id="pwn" type="password" required minlength="6" autocomplete="new-password"></label><button class="btn">Сохранить</button><div id="pwm"></div></form></div>
-  <div class="card"><h3>Оформление</h3><div class="btns" style="margin-top:0"><button class="btn sec" id="wnb">${window.winter&&winter.enabled()?'❄️ Зима: вкл':'❄️ Зима: выкл'}</button></div></div>
+  <div class="card"><h3>Оформление</h3><div class="btns" style="margin-top:0"><button class="btn sec" data-th="light">☀️ Светлая</button><button class="btn sec" data-th="dark">🌙 Тёмная</button><button class="btn sec" id="wnb">${window.winter&&winter.enabled()?'❄️ Зима: вкл':'❄️ Зима: выкл'}</button></div></div>
   <div class="card"><h3>Приложение на телефоне</h3><small class="mut">iPhone: в Safari нажмите «Поделиться» → «На экран Домой». Android: в Chrome меню ⋮ → «Добавить на главный экран». Кабинет будет открываться как приложение.</small></div>
   <button class="btn sec" id="o">Выйти</button></div></div>`;
 }
 const TABS=[['home','🏠','Главная'],['parcels','📦','Посылки'],['store','📍','Склад'],['profile','👤','Профиль'],['feedback','💬','Отзывы']];
 function paint(){
  const me=D.me;
- $('#app').innerHTML=`<div class="app"><nav class="side"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div>${TABS.map(([k,i,n])=>`<button data-t="${k}" class="${tab===k?'on':''}">${i} ${n}</button>`).join('')}<div style="flex:1"></div><button id="o2">↪ Выйти</button></nav>
-  <main><div class="topb"><div class="logo" style="width:42px;height:42px;border-radius:14px">${esc((me.first_name||'E')[0].toUpperCase())}</div><div class="hi"><small>${hello()},</small><b>${esc(me.first_name)||'EXPO'+me.code}</b></div></div>
+ $('#app').innerHTML=`<div class="app"><nav class="side"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div>${TABS.map(([k,i,n])=>`<button data-t="${k}" class="${tab===k?'on':''}">${i} ${n}</button>`).join('')}</nav>
+  <main><div class="topb"><div class="logo" style="width:42px;height:42px;border-radius:14px">${esc((me.first_name||'E')[0].toUpperCase())}</div><div class="hi"><small>${hello()},</small><b>${esc(me.first_name)||'EXPO'+me.code}</b></div><button class="ib" id="th" title="Тема">${document.documentElement.dataset.theme==='dark'?'☀️':'🌙'}</button><button class="btn sec" id="o2" style="min-height:36px;padding:0 12px">Выйти</button></div>
   <div id="v">${view()}</div></main></div>
   <nav class="tabbar">${TABS.map(([k,i,n])=>`<button data-t="${k}" class="${tab===k?'on':''}"><b>${i}</b>${n}</button>`).join('')}</nav>`;
  bind();
 }
+const setTheme=(t)=>{document.documentElement.dataset.theme=t;localStorage.setItem('ctheme',t);paint()};
 function bind(){
  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;paint();scrollTo(0,0)});
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{tab=b.dataset.go;filt=b.dataset.fl||'all';paint();scrollTo(0,0)});
  document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{filt=b.dataset.f;paint()});
+ document.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>setTheme(b.dataset.th));
+ $('#th').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
  if($('#wnb'))$('#wnb').onclick=()=>{winter.set(!winter.enabled());paint()};
  document.querySelectorAll('[data-tg]').forEach(b=>b.onclick=connectTg);
  const out=()=>{tok=null;localStorage.removeItem('ctok');login()};$('#o2').onclick=out;if($('#o'))$('#o').onclick=out;
