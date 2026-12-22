@@ -216,7 +216,7 @@ function loginView(app) {
   });
 }
 async function loadBranches() { S.branches = await api('GET', '/branches'); }
-// филиал пока один (Expo Cargo): выбор филиала нигде не показываем, сервер подставит его сам
+// филиал пока один (Expo Cargo AST): выбор филиала нигде не показываем, сервер подставит его сам
 const branchSelect = (id = 'br', all = false) => {
   if (S.user.role !== 'owner' || S.branches.filter((b) => b.active).length <= 1) return '';
   return `<label class="f">Филиал<select id="${id}">${all ? '<option value="">Все филиалы</option>' : ''}${S.branches.filter((b) => b.active).map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>`;
@@ -345,7 +345,7 @@ async function editClient(c, onDone) {
     $('#enl').onclick = act(async () => {
       try {
         const r = await api('POST', `/clients/${c.id}/telegram-link`);
-        const text = `Здравствуйте! Подключите уведомления EXPO CARGO о прибытии ваших товаров: откройте ссылку и нажмите «Старт».\n${r.url}`;
+        const text = `Здравствуйте! Подключите уведомления Expo Cargo AST о прибытии ваших товаров: откройте ссылку и нажмите «Старт».\n${r.url}`;
         $('#elk').innerHTML = `<div class="msg ok" style="margin-top:8px">Ссылка для клиента (действует один раз, старая ссылка больше не работает):<br><b class="mono" style="word-break:break-all">${esc(r.url)}</b>
           <div class="row" style="margin-top:8px"><button class="btn sec" type="button" id="ecp">Скопировать</button>
           <a class="btn" style="background:#1fa855;border-color:#1fa855" target="_blank" rel="noopener" href="https://wa.me/${waPhone($('#ep').value)}?text=${encodeURIComponent(text)}">Отправить клиенту в WhatsApp</a></div>
@@ -1698,7 +1698,7 @@ VIEWS.telegram = async (el) => {
         <details ${s.client_bot ? '' : 'open'}><summary>Как создать бота в @BotFather</summary><ol style="margin:8px 0 0;padding-left:20px;line-height:1.7">
           <li>Откройте в Telegram <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> и нажмите «Старт».</li>
           <li>Отправьте команду <b>/newbot</b>.</li>
-          <li>Введите название, которое увидят клиенты, например <b>EXPO CARGO</b>.</li>
+          <li>Введите название, которое увидят клиенты, например <b>Expo Cargo AST</b>.</li>
           <li>Введите имя бота латиницей, оно должно заканчиваться на <b>bot</b>, например <b>expo_cargo_ast_bot</b>.</li>
           <li>BotFather пришлёт токен вида <b>1234567890:AAH…</b>. Скопируйте его целиком и вставьте ниже.</li></ol></details>
         <label class="f">Токен бота для клиентов<input id="cbt" autocomplete="off" spellcheck="false" placeholder="${s.client_bot ? 'сохранён, введите новый, чтобы заменить' : '1234567890:AAH…'}"></label>

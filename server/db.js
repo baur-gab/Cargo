@@ -33,8 +33,8 @@ async function init() {
     const pass = process.env.ADMIN_PASSWORD || 'admin123';
     await pool.query("INSERT INTO users(login,password_hash,full_name,role) VALUES ($1,$2,'Главный администратор','owner')",
       [login, bcrypt.hashSync(pass, 10)]);
-    const b = await pool.query("INSERT INTO branches(name,address) VALUES ('Expo Cargo','') RETURNING id");
-    console.log(`Создан главный администратор: ${login} / ${pass} (смените пароль). Филиал: Expo Cargo (#${b.rows[0].id})`);
+    const b = await pool.query("INSERT INTO branches(name,address) VALUES ('Expo Cargo AST','') RETURNING id");
+    console.log(`Создан главный администратор: ${login} / ${pass} (смените пароль). Филиал: Expo Cargo AST (#${b.rows[0].id})`);
   }
 }
 

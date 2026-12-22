@@ -18,4 +18,4 @@ try {
 Set-Content -Path $TokenFile -Value $t -Encoding ascii
 Write-Host ''
 Write-Host "Готово! Бот @$($r.result.username) подключён." -ForegroundColor Green
-Write-Host 'Закройте окна программы EXPO CARGO и запустите start-expo-cargo.cmd заново.'
+Write-Host 'Закройте окна программы Expo Cargo AST и запустите start-expo-cargo.cmd заново.'
