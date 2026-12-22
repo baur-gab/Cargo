@@ -46,7 +46,7 @@ function branchOf(req, explicit) {
   if (req.user.role === OWNER) return explicit ? Number(explicit) : null;
   return req.user.branch_id;
 }
-// пока филиал один (Expo Cargo): если филиал не указан, берём первый активный
+// пока филиал один (Expo Cargo AST): если филиал не указан, берём первый активный
 async function defaultBranch() {
   return (await pool.query('SELECT id FROM branches WHERE active ORDER BY id LIMIT 1')).rows[0]?.id || null;
 }
@@ -652,7 +652,7 @@ async function notifyRows(req) {
   const br = branch ? (await pool.query('SELECT name FROM branches WHERE id=$1', [branch])).rows[0] : null;
   return { rows, branch: br?.name || null };
 }
-const DEFAULT_TG = 'Здравствуйте, {имя}!\n📦 На склад EXPO CARGO{филиал} пришли ваши товары: {кол} шт.\nВаш код: {код}\n\nТрек-коды:\n{треки}\n\nЖдём вас за получением!';
+const DEFAULT_TG = 'Здравствуйте, {имя}!\n📦 На склад Expo Cargo AST{филиал} пришли ваши товары: {кол} шт.\nВаш код: {код}\n\nТрек-коды:\n{треки}\n\nЖдём вас за получением!';
 function fillTemplate(tpl, c, branch) {
   const tr = c.tracks.length > 40 ? [...c.tracks.slice(0, 40), `…и ещё ${c.tracks.length - 40}`] : c.tracks;
   const map = { '{имя}': c.first_name, '{фамилия}': '', '{код}': 'EXPO' + c.code, '{кол}': String(c.tracks.length),

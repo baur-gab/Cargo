@@ -85,7 +85,7 @@ const attempts = new Map();   // chat -> { n, until }
 
 async function askLogin(chat) {
   loginState.set(chat, { step: 'login' });
-  await send(chat, 'Бот приёмки EXPO CARGO только для сотрудников.\n\nВведите ваш <b>логин</b> от сайта:');
+  await send(chat, 'Бот приёмки Expo Cargo AST только для сотрудников.\n\nВведите ваш <b>логин</b> от сайта:');
 }
 
 async function handleLogin(msg, st) {
@@ -102,7 +102,7 @@ async function handleLogin(msg, st) {
   const res = await fetch(`${SITE}/api/auth/login`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ login: st.login, password: text }),
   }).catch(() => null);
-  if (!res) return send(chat, 'Сайт не отвечает. Проверьте, что программа EXPO CARGO запущена, и нажмите /start.');
+  if (!res) return send(chat, 'Сайт не отвечает. Проверьте, что программа Expo Cargo AST запущена, и нажмите /start.');
   const j = await res.json().catch(() => ({}));
   if (!res.ok) {
     const n = (a?.n || 0) + 1;
@@ -532,7 +532,7 @@ async function regCreate(q, st) {
     await c.query('COMMIT');
   } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
   const site = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
-  return send(chat, `🎉 Готово, ${esc(st.first)}! Вы зарегистрированы в EXPO CARGO.\n\nВаш личный код: <b>EXPO${cl.code}</b>\n\n` +
+  return send(chat, `🎉 Готово, ${esc(st.first)}! Вы зарегистрированы в Expo Cargo AST.\n\nВаш личный код: <b>EXPO${cl.code}</b>\n\n` +
     `Пишите этот код на каждой посылке вместе с вашим номером телефона. Когда товары придут на склад, я сразу сообщу сюда.\n\n` +
     `Пароль от личного кабинета: <code>${password}</code>${site ? ` (вход: ${site}/)` : ''}. Сохраните его, повторно он не показывается.`, CLIENT_KB);
 }
@@ -544,7 +544,7 @@ async function regCallback(q, data) {
   if (!st || Date.now() - st.t > 3600e3) { regState.delete(chat); await answer('Начните заново'); return clientWelcome(chat); }
   if (data === 'reg:old') {
     regState.delete(chat); await answer('');
-    return send(chat, 'Сообщите менеджеру EXPO CARGO ваш код EXPO, он пришлёт персональную ссылку для подключения уведомлений.');
+    return send(chat, 'Сообщите менеджеру Expo Cargo AST ваш код EXPO, он пришлёт персональную ссылку для подключения уведомлений.');
   }
   if (data === 'reg:go') { st.step = 'first'; await answer(''); return send(chat, 'Напишите ваше <b>имя</b>:'); }
   if (data.startsWith('regb:') && st.step === 'branch') {
@@ -557,7 +557,7 @@ async function regCallback(q, data) {
 }
 
 async function clientWelcome(chat) {
-  await send(chat, 'Здравствуйте! Это бот <b>EXPO CARGO</b>.\n\nНажмите кнопку <b>«📱 Поделиться номером»</b> внизу.\n• Если вы уже наш клиент, я подключу уведомления о ваших товарах.\n• Если нет, зарегистрирую вас и сразу выдам личный код EXPO.', CONTACT_KB);
+  await send(chat, 'Здравствуйте! Это бот <b>Expo Cargo AST</b>.\n\nНажмите кнопку <b>«📱 Поделиться номером»</b> внизу.\n• Если вы уже наш клиент, я подключу уведомления о ваших товарах.\n• Если нет, зарегистрирую вас и сразу выдам личный код EXPO.', CONTACT_KB);
   if (MODE === 'main') await send(chat, 'Если вы сотрудник склада, нажмите сюда:', kb([[{ text: '👷 Я сотрудник', callback_data: 'staff' }]]));
 }
 async function handleClient(msg) {
@@ -573,10 +573,10 @@ async function handleClient(msg) {
     const ph = normPhone(msg.contact.phone_number);
     const all = (await pool.query(`SELECT id,phone,active FROM clients WHERE right(regexp_replace(phone,'\\D','','g'),10)=$1`, [ph.slice(-10)])).rows;
     const rows = all.filter((x) => x.active);
-    if (!rows.length && all.length) return send(chat, 'Ваш номер есть в базе, но аккаунт отключён. Обратитесь к менеджеру EXPO CARGO.', { reply_markup: { remove_keyboard: true } });
+    if (!rows.length && all.length) return send(chat, 'Ваш номер есть в базе, но аккаунт отключён. Обратитесь к менеджеру Expo Cargo AST.', { reply_markup: { remove_keyboard: true } });
     if (!rows.length) {
       regState.set(chat, { step: 'ask', phone: ph, t: Date.now() });
-      await send(chat, `Номер ${esc(ph)} не найден среди клиентов EXPO CARGO.`, { reply_markup: { remove_keyboard: true } });
+      await send(chat, `Номер ${esc(ph)} не найден среди клиентов Expo Cargo AST.`, { reply_markup: { remove_keyboard: true } });
       return send(chat, 'Хотите зарегистрироваться и сразу получить личный код EXPO?\n\nЕсли вы уже клиент, но давали другой номер, нажмите «Я уже клиент».',
         kb([[{ text: '✅ Зарегистрироваться', callback_data: 'reg:go' }], [{ text: 'Я уже клиент', callback_data: 'reg:old' }]]));
     }
@@ -592,7 +592,7 @@ async function handleClient(msg) {
     if (Date.now() - fb < 3600e3 && text) {
       if (/^отмен/i.test(text)) return send(chat, 'Хорошо, отменили.', CLIENT_KB);
       await pool.query('INSERT INTO client_feedback(client_id,chat_id,text) VALUES ($1,$2,$3)', [mine[0].id, chat, text.slice(0, 3500)]);
-      return send(chat, '🙏 Спасибо! Предложение передано руководству EXPO CARGO.', CLIENT_KB);
+      return send(chat, '🙏 Спасибо! Предложение передано руководству Expo Cargo AST.', CLIENT_KB);
     }
   }
   if (/посылк|товар|\/my/i.test(text)) {
@@ -610,7 +610,7 @@ async function handleClient(msg) {
   }
   if (text === FB_BTN || /предложени|\/idea/i.test(text)) {
     fbState.set(chat, Date.now());
-    return send(chat, '💡 Напишите одним сообщением, что можно улучшить в работе EXPO CARGO. Мы читаем каждое предложение.\n\nПередумали — напишите «отмена».', { reply_markup: { remove_keyboard: true } });
+    return send(chat, '💡 Напишите одним сообщением, что можно улучшить в работе Expo Cargo AST. Мы читаем каждое предложение.\n\nПередумали — напишите «отмена».', { reply_markup: { remove_keyboard: true } });
   }
   return send(chat, `Ваш код: ${mine.map((c) => `<b>EXPO${c.code}</b>`).join(', ')}. Уведомления о товарах приходят сюда автоматически.\n\n📦 Мои посылки — что ждёт вас на складе\n🕘 История — что пришло, выдано и оплачено за 3 месяца\n🔑 Пароль от кабинета — если забыли пароль от сайта\n💡 Предложение — напишите, что улучшить`, CLIENT_KB)
     // в боте сотрудников Telegram сотрудника может быть привязан и к своему коду клиента — даём войти как сотрудник
@@ -685,7 +685,7 @@ async function remindersTick(s, force = false) {
     const oldest = Math.floor(Math.max(...all.map((p) => p.age)));
     const d = await fin.clientDebt(pool, g.client_id);
     const tr = all.slice(0, 30).map((p) => p.track).join('\n') + (all.length > 30 ? `\n…и ещё ${all.length - 30}` : '');
-    const text = `Здравствуйте${g.first_name ? ', ' + g.first_name : ''}!\n⏰ Напоминаем: на складе EXPO CARGO${g.branch ? ' · ' + g.branch : ''} вас ждут товары — ${all.length} шт., самый давний лежит ${oldest} дн.\n\nТрек-коды:\n${tr}\n\n${d.debt > 0 ? `💰 К оплате: ${tenge(d.debt)}\n` : ''}Ваш код: EXPO${g.code}. Пожалуйста, заберите товар.`;
+    const text = `Здравствуйте${g.first_name ? ', ' + g.first_name : ''}!\n⏰ Напоминаем: на складе Expo Cargo AST${g.branch ? ' · ' + g.branch : ''} вас ждут товары — ${all.length} шт., самый давний лежит ${oldest} дн.\n\nТрек-коды:\n${tr}\n\n${d.debt > 0 ? `💰 К оплате: ${tenge(d.debt)}\n` : ''}Ваш код: EXPO${g.code}. Пожалуйста, заберите товар.`;
     await pool.query('INSERT INTO telegram_outbox(batch_id,client_id,chat_id,text) VALUES ($1,$2,$3,$4)', [`remind-${localDate()}`, g.client_id, g.telegram_chat_id, text]);
     await pool.query('UPDATE parcels SET reminded_days=$2 WHERE id=ANY($1)', [all.map((p) => p.id), g.level]);
   }
@@ -703,7 +703,7 @@ async function reportText() {
   const debtors = (await fin.balances(pool, { issuedOnly: true })).map((x) => ({ ...x, debt: Math.round(x.debt) })).filter((x) => x.debt > 0).sort((a, b) => b.debt - a.debt);
   const debt = debtors.reduce((a, x) => a + x.debt, 0);
   const m = fin.METHODS;
-  return `📊 <b>Финансовый отчёт EXPO CARGO за ${dmy(new Date())}</b>\n\n` +
+  return `📊 <b>Финансовый отчёт Expo Cargo AST за ${dmy(new Date())}</b>\n\n` +
     `⚖️ Взвешено при выдаче: <b>${today.kg.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</b> кг на ${tenge(today.charged)}\n` +
     `💳 Получено денег: <b>${tenge(paid)}</b>${pays.length ? '\n' + pays.map((x) => `   • ${m[x.method] || x.method}: ${tenge(x.s)}`).join('\n') : ''}\n` +
     (disc ? `🏷 Скидки: <b>${tenge(disc.s)}</b> (${disc.n})\n` : '') + '\n' +
@@ -765,11 +765,11 @@ async function reportBotTick() {
       await setSetting('report_chat_id', String(chat));
       await setSetting('report_chat_name', name.trim());
       await pool.query("DELETE FROM app_settings WHERE key='report_link_token'");
-      await reply(`✅ Готово. Сюда каждый вечер будет приходить отчёт EXPO CARGO за день${s.report_enabled === '0' ? ' (сейчас отчёт выключен на сайте)' : `, в ${esc(s.report_time || '21:00')}`}.`);
+      await reply(`✅ Готово. Сюда каждый вечер будет приходить отчёт Expo Cargo AST за день${s.report_enabled === '0' ? ' (сейчас отчёт выключен на сайте)' : `, в ${esc(s.report_time || '21:00')}`}.`);
       continue;
     }
-    if (String(chat) === String(s.report_chat_id)) await reply('Это бот для вечернего отчёта EXPO CARGO. Отчёт придёт сам в назначенное время.');
-    else await reply('Это бот для отчётов EXPO CARGO. Подключиться можно только по ссылке с сайта.');
+    if (String(chat) === String(s.report_chat_id)) await reply('Это бот для вечернего отчёта Expo Cargo AST. Отчёт придёт сам в назначенное время.');
+    else await reply('Это бот для отчётов Expo Cargo AST. Подключиться можно только по ссылке с сайта.');
   }
 }
 async function reportBotLoop() {
@@ -905,7 +905,7 @@ async function handleMessage(msg) {
     const name = msg.from?.username ? '@' + msg.from.username : [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' ') || String(chat);
     for (const [k, val] of [['errors_chat_id', String(chat)], ['errors_chat_name', name]]) await setSetting(k, val);
     await pool.query("DELETE FROM app_settings WHERE key='errors_link_token'");
-    return send(chat, '✅ Готово: сюда будут приходить ошибки системы EXPO CARGO.\nОдинаковые ошибки группируются, повтор — не чаще раза в 6 часов. Отключить можно на сайте во вкладке «Ошибки».');
+    return send(chat, '✅ Готово: сюда будут приходить ошибки системы Expo Cargo AST.\nОдинаковые ошибки группируются, повтор — не чаще раза в 6 часов. Отключить можно на сайте во вкладке «Ошибки».');
   }
 
   const link = await getLink(chat);
@@ -914,7 +914,7 @@ async function handleMessage(msg) {
     // есть отдельный бот для клиентов: новых клиентов направляем туда; уже подключённые здесь пока продолжают работать
     const cb = await clientBotName();
     if (cb && !regState.get(chat) && !msg.contact && !(await clientsOf(chat)).length) {
-      return send(chat, `Это бот для сотрудников EXPO CARGO.\n\n📦 Клиентам: откройте наш бот для клиентов @${esc(cb)} и нажмите «Старт».`,
+      return send(chat, `Это бот для сотрудников Expo Cargo AST.\n\n📦 Клиентам: откройте наш бот для клиентов @${esc(cb)} и нажмите «Старт».`,
         kb([[{ text: '📦 Открыть бот для клиентов', url: `https://t.me/${cb}` }], [{ text: '👷 Я сотрудник', callback_data: 'staff' }]]));
     }
     return handleClient(msg); // не сотрудник — значит клиент
