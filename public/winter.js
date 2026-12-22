@@ -9,7 +9,10 @@
 html.winter body{background:linear-gradient(180deg,#dfeaff 0%,#eef4ff 45%,#f7fbff 100%);background-attachment:fixed}
 html.winter[data-theme=dark] body{background:radial-gradient(circle at 15% 0%,#3a5cff30,transparent 50%),radial-gradient(circle at 90% 20%,#7ab8ff1f,transparent 45%),linear-gradient(180deg,#040817 0%,#08112b 70%,#0e1a3c 100%);background-attachment:fixed}
 #wnt{position:fixed;inset:0;pointer-events:none;z-index:5}
-#wnt canvas{position:absolute;inset:0;width:100%;height:100%}
+#wnt-snow{position:fixed;inset:0;pointer-events:none;z-index:5}
+/* светлая тема: снег на втором плане, за карточками */
+html.winter:not([data-theme=dark]) #wnt-snow{z-index:1}
+#wnt-snow canvas{position:absolute;inset:0;width:100%;height:100%}
 #wnt-drift{position:fixed;left:0;right:0;bottom:0;width:100%;height:150px;pointer-events:none;z-index:0;filter:drop-shadow(0 -3px 8px #7f9fe055)}
 html.winter #app{position:relative;z-index:1}
 html[data-theme=dark] #wnt-drift path:nth-of-type(2){fill:#a9bbe3}html[data-theme=dark] #wnt-drift path:nth-of-type(3){fill:#dbe4f8}html[data-theme=dark] #wnt-drift{filter:drop-shadow(0 -4px 14px #7fa2ff40)}
@@ -30,10 +33,12 @@ html[data-theme=dark] #wnt-drift path:nth-of-type(2){fill:#a9bbe3}html[data-them
 /* ночная панорама Астана — Китай за сугробами (фото Unsplash, см. public/winter/SOURCES.md) */
 #wnt-sky{display:none}
 html.winter #wnt-sky{display:block;position:fixed;left:0;right:0;bottom:40px;width:100%;aspect-ratio:780/460;pointer-events:none;z-index:0;--sky:url(/winter/sky-m.webp);--tw:url(/winter/tower-m.webp)}
-/* светлая тема: те же фото зданий, но непрозрачные и чёткие (без свечения и анимации) */
-html.winter:not([data-theme=dark]) #wnt-sky{--sky:url(/winter/sky-m-day.webp)}
-@media (min-width:700px){html.winter:not([data-theme=dark]) #wnt-sky{--sky:url(/winter/sky-d-day.webp)}}
-html.winter:not([data-theme=dark]) #wnt-sky>:not(.b){display:none}
+/* светлая тема: векторные силуэты (public/winter/skyline.js) вместо ночных фото */
+html.winter:not([data-theme=dark]) #wnt-sky{display:none}
+#wnt-lsky{display:none}
+html.winter:not([data-theme=dark]) #wnt-lsky{display:block;position:fixed;left:0;right:0;bottom:52px;height:380px;pointer-events:none;z-index:0}
+@media (max-width:699px){html.winter:not([data-theme=dark]) #wnt-lsky{bottom:56px;height:230px}}
+#wnt-lsky svg{width:100%;height:100%;display:block}
 #wnt-sky>*{position:absolute;inset:0}
 #wnt-sky .b{background:var(--sky) 50% 100%/100% 100% no-repeat}
 #wnt-sky .g{background:var(--sky) 50% 100%/100% 100% no-repeat;filter:blur(7px) brightness(1.7) saturate(1.2);opacity:.25;animation:wsglow 6s ease-in-out infinite alternate}
@@ -149,16 +154,29 @@ html.winter #wnt-sky{--tx:87.95%;--ty:36.3%;--tww:11.28%;--twh:51.3%;--sx:38.46%
     root.appendChild(d); setTimeout(() => d.remove(), 1700);
   }
 
+  // векторные силуэты для светлой темы: скрипт грузится один раз, перерисовка при смене телефон/компьютер
+  let skyNarrow = null;
+  function lightSky() {
+    const box = document.getElementById('wnt-lsky'); if (!box) return;
+    const draw = () => { skyNarrow = innerWidth < 700; box.innerHTML = window.wntSkyline(); };
+    if (window.wntSkyline) return draw();
+    const sc = document.createElement('script'); sc.src = '/winter/skyline.js?v=1'; sc.onload = draw; document.head.appendChild(sc);
+  }
+  addEventListener('resize', () => { if (skyNarrow !== null && (innerWidth < 700) !== skyNarrow) lightSky(); });
+
   function on() {
     if (root) return;
     document.documentElement.classList.add('winter');
     if (!document.getElementById('wnt-css')) { const st = document.createElement('style'); st.id = 'wnt-css'; st.textContent = css; document.head.appendChild(st); }
     root = document.createElement('div'); root.id = 'wnt';
-    root.innerHTML = `<canvas aria-hidden="true"></canvas>${kid}`;
+    root.innerHTML = kid;
     document.body.insertAdjacentHTML('afterbegin', drift);
+    document.body.insertAdjacentHTML('afterbegin', '<div id="wnt-snow"><canvas aria-hidden="true"></canvas></div>');
     document.body.insertAdjacentHTML('afterbegin', sky); // панорама под сугробами
+    document.body.insertAdjacentHTML('afterbegin', '<div id="wnt-lsky" aria-hidden="true"></div>');
+    lightSky();
     document.body.appendChild(root);
-    stopSnow = snow(root.querySelector('canvas'));
+    stopSnow = snow(document.querySelector('#wnt-snow canvas'));
     const btn = root.querySelector('.kid');
     btn.onclick = () => throwBall(btn);
     if (!sessionStorage.getItem('wnt-hint')) { sessionStorage.setItem('wnt-hint', '1'); const h = document.createElement('div'); h.className = 'hint'; h.textContent = 'Нажми — кину снежок ❄️'; root.appendChild(h); setTimeout(() => h.remove(), 4200); }
@@ -166,7 +184,7 @@ html.winter #wnt-sky{--tx:87.95%;--ty:36.3%;--tww:11.28%;--twh:51.3%;--sx:38.46%
   function off() {
     document.documentElement.classList.remove('winter');
     if (stopSnow) stopSnow(); stopSnow = null;
-    if (root) root.remove(); root = null; document.getElementById('wnt-drift')?.remove(); document.getElementById('wnt-sky')?.remove();
+    if (root) root.remove(); root = null; document.getElementById('wnt-drift')?.remove(); document.getElementById('wnt-sky')?.remove(); document.getElementById('wnt-lsky')?.remove(); document.getElementById('wnt-snow')?.remove();
   }
   const enabled = () => localStorage.getItem(KEY) !== '0';
   window.winter = { enabled, set(v) { localStorage.setItem(KEY, v ? '1' : '0'); v ? on() : off(); } };
