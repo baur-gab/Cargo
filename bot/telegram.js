@@ -104,6 +104,12 @@ async function handleLogin(msg, st) {
   }).catch(() => null);
   if (!res) return send(chat, 'Сайт не отвечает. Проверьте, что программа Expo Cargo AST запущена, и нажмите /start.');
   const j = await res.json().catch(() => ({}));
+  if (!res.ok && (j.error === 'MUST_CHANGE_PASSWORD' || j.error === 'TOO_MANY_ATTEMPTS')) {
+    await send(chat, j.error === 'MUST_CHANGE_PASSWORD'
+      ? `У вас стандартный пароль. Сначала войдите на сайте ${esc(CABINET)}admin и придумайте новый, потом войдите здесь с новым паролем.`
+      : esc(j.message || 'Слишком много попыток. Попробуйте позже.'));
+    return askLogin(chat);
+  }
   if (!res.ok) {
     const n = (a?.n || 0) + 1;
     attempts.set(chat, { n: n >= 5 ? 0 : n, until: n >= 5 ? Date.now() + 15 * 60000 : 0 });
@@ -569,7 +575,9 @@ async function handleClient(msg) {
     return linkClients(msg, [c.id], 'link');
   }
   if (msg.contact) {
-    if (msg.contact.user_id && msg.contact.user_id !== msg.from?.id) return send(chat, 'Нужно отправить свой номер: нажмите кнопку «📱 Поделиться номером».', CONTACT_KB);
+    // только свой номер: визитку чужого контакта (в т.ч. без Telegram-аккаунта, у неё нет user_id) не принимаем —
+    // иначе можно привязать чужой код и сменить пароль от его кабинета
+    if (!msg.contact.user_id || msg.contact.user_id !== msg.from?.id) return send(chat, 'Нужно отправить свой номер: нажмите кнопку «📱 Поделиться номером».', CONTACT_KB);
     const ph = normPhone(msg.contact.phone_number);
     const all = (await pool.query(`SELECT id,phone,active FROM clients WHERE right(regexp_replace(phone,'\\D','','g'),10)=$1`, [ph.slice(-10)])).rows;
     const rows = all.filter((x) => x.active);

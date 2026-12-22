@@ -4,7 +4,7 @@ const ExcelJS = require('exceljs');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { pool, tx, audit, clientBotUsername } = require('./db');
-const { sign, staff, roles, HttpError } = require('./auth');
+const { sign, staff, roles, HttpError, checkLoginLimit, loginFailed, loginOk } = require('./auth');
 const fin = require('./finance');
 const photos = require('./photos');
 
@@ -29,12 +29,26 @@ const OWNER = 'owner', BA = 'branch_admin', WH = 'warehouse';
 const genPassword = () => crypto.randomBytes(4).toString('hex');
 
 // ---------- auth ----------
+// стандартный пароль (admin123) или пароль, совпадающий с логином: войти можно только сразу сменив его
+const weakPassword = (login, password) => password === 'admin123' || password.toLowerCase() === String(login).trim().toLowerCase();
 r.post('/auth/login', wrap(async (req, res) => {
-  const { login, password } = req.body || {};
+  const { login } = req.body || {};
+  const password = String(req.body?.password || ''), newPassword = req.body?.new_password != null ? String(req.body.new_password) : null;
+  checkLoginLimit('staff', req, login);
   const { rows } = await pool.query('SELECT * FROM users WHERE login=$1 AND active', [String(login || '').trim()]);
   const u = rows[0];
-  if (!u || !bcrypt.compareSync(String(password || ''), u.password_hash))
+  if (!u || !(await bcrypt.compare(password, u.password_hash))) {
+    loginFailed('staff', req, login);
     throw new HttpError(401, 'BAD_CREDENTIALS', 'Неверный логин или пароль');
+  }
+  loginOk('staff', req, login);
+  if (weakPassword(u.login, password)) {
+    if (newPassword == null) throw new HttpError(403, 'MUST_CHANGE_PASSWORD', 'Это стандартный пароль. Придумайте новый, чтобы войти');
+    if (newPassword.length < 8) throw new HttpError(400, 'VALIDATION', 'Новый пароль — не короче 8 символов', { must_change: true });
+    if (weakPassword(u.login, newPassword) || newPassword === password) throw new HttpError(400, 'VALIDATION', 'Новый пароль должен отличаться от старого и от логина', { must_change: true });
+    await pool.query('UPDATE users SET password_hash=$2 WHERE id=$1', [u.id, await bcrypt.hash(newPassword, 10)]);
+    await audit(pool, u.id, 'user.update', 'user', u.id, { password: '***', forced_change: true });
+  }
   res.json({ token: sign({ kind: 'staff', id: u.id, role: u.role, branch_id: u.branch_id, name: u.full_name }),
     user: { id: u.id, name: u.full_name, role: u.role, branch_id: u.branch_id } });
 }));
@@ -969,9 +983,12 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
       // выдать не всё могут главный администратор и администратор филиала; кладовщик — с их логином и паролем
       if (req.user.role === OWNER || req.user.role === BA) overrideBy = req.user.id;
       else if (req.body.override?.login) {
+        checkLoginLimit('staff', req, req.body.override.login); // пароль администратора здесь тоже нельзя подбирать
         const u = (await c.query("SELECT * FROM users WHERE login=$1 AND role IN ('owner','branch_admin') AND active", [req.body.override.login])).rows[0];
-        if (!u || !bcrypt.compareSync(String(req.body.override.password || ''), u.password_hash))
+        if (!u || !(await bcrypt.compare(String(req.body.override.password || ''), u.password_hash))) {
+          loginFailed('staff', req, req.body.override.login);
           throw new HttpError(403, 'OVERRIDE_DENIED', 'Неверный логин или пароль администратора');
+        }
         overrideBy = u.id;
       } else throw new HttpError(409, 'MISSING', `Не отсканировано: ${missing.length}. Нужно разрешение администратора`, { missing: missing.map((p) => p.track) });
     }

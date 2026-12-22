@@ -4,6 +4,9 @@ const { init } = require('./db');
 const { HttpError } = require('./auth');
 
 const app = express();
+// сайт стоит за nginx: настоящий IP посетителя берём из X-Forwarded-For, который добавляет nginx на этом же сервере
+app.set('trust proxy', 'loopback');
+app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 app.use('/api/client', require('./client'));
 app.use('/api/reports', require('./reports'));
@@ -32,8 +35,13 @@ app.use((err, req, res, next) => {
 process.on('unhandledRejection', (e) => { console.error(e); require('./errors').log({ source: 'site', title: `Необработанная ошибка: ${e?.message || e}`, details: e?.stack }); });
 
 const port = process.env.PORT || 3000;
+// по умолчанию слушаем только 127.0.0.1: снаружи сайт доступен лишь через nginx (HTTPS), порт 3000 из интернета закрыт.
+// Для доступа из локальной сети (например, сайт на ПК и телефоны в Wi‑Fi) задайте HOST=0.0.0.0
+const host = process.env.HOST || '127.0.0.1';
 init().then(() => {
-  app.listen(port, () => console.log(`EXPO CARGO AST: http://localhost:${port}`));
+  app.listen(port, host, () => console.log(`EXPO CARGO AST: http://${host === '0.0.0.0' ? 'localhost' : host}:${port} (ключ входа: ${require('./auth').SECRET_SOURCE})`));
+  // «localhost» в nginx или у бота может означать ::1 — слушаем и его (тоже только внутри сервера); нет IPv6 — не страшно
+  if (host === '127.0.0.1') app.listen(port, '::1').on('error', () => {});
   require('./backup').start(); // ежедневная резервная копия базы
   require('./system').start(); // нагрузка на сервер: точка раз в минуту
   require('./photos').start(); // автоудаление фото выданных посылок
