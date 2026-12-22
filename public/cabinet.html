@@ -142,9 +142,11 @@ function chinaCard(){const a=D.me.cab.china_address;if(!a)return'';const full=a.
 function warehouseCard(){const c=D.me.cab;if(!c.wh_address&&!c.wh_phone&&!c.wh_hours)return'';
  return `<div class="card"><h3>Склад Expo Cargo AST</h3>${c.wh_address?`<div>📍 ${esc(c.wh_address)}</div>`:''}${c.wh_hours?`<div class="mut" style="margin-top:4px">🕘 ${esc(c.wh_hours)}</div>`:''}${c.wh_phone?`<div class="mut" style="margin-top:4px">📞 ${esc(c.wh_phone)}</div>`:''}
   <div class="btns">${c.wh_address?`<a class="btn" href="${esc(mapHref(c))}" target="_blank" rel="noopener">📍 Маршрут</a>`:''}${c.wh_phone?`<a class="btn sec" href="${esc(phoneHref(c.wh_phone))}">📞 Позвонить</a>`:''}</div></div>`}
+// ссылка на клиентский Telegram-бот (если он задан)
+const botLink=(t)=>D.me.bot?`<a href="https://t.me/${esc(D.me.bot)}" target="_blank" rel="noopener" data-tg="1">${t||'@'+esc(D.me.bot)}</a>`:(t||'Telegram');
 function tgCard(){const me=D.me;return `<div class="card"><h3>Telegram</h3>${me.telegram
  ?`<div class="msg ok">Подключён${me.telegram_username?': <b>@'+esc(me.telegram_username)+'</b>':''}${me.telegram_linked_at?' · с '+dd(me.telegram_linked_at):''}. Сообщения о прибытии товаров приходят в Telegram.</div><div class="btns"><button class="btn sec" data-tg="1">Подключить другой аккаунт</button><button class="btn sec" id="tgoff">Отключить</button></div>`
- :`<p class="mut" style="margin:0 0 10px">Подключите Telegram, и мы сообщим, когда ваш товар придёт на склад.</p><button class="btn" data-tg="1">Подключить Telegram</button>`}<div id="tgm" style="margin-top:10px"></div></div>`}
+ :`<p class="mut" style="margin:0 0 10px">Подключите ${botLink('наш Telegram-бот')}${me.bot?' (@'+esc(me.bot)+')':''}, и мы сообщим, когда ваш товар придёт на склад.</p><button class="btn" data-tg="1">Подключить Telegram</button>`}<div id="tgm" style="margin-top:10px"></div></div>`}
 
 const MON=['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'];
 const MONG=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
@@ -170,14 +172,14 @@ function view(){
   const ready=me.on_stock;
   const w=welcome;welcome=null;
   return `<div class="grid home fade">
-   ${w?`<div class="card msg ok" style="grid-column:1/-1">🎉 Готово! Ваш личный код <b>EXPO${w}</b>. Пишите его на каждой посылке вместе с номером телефона. Подключите Telegram ниже — пришлём сообщение, когда товар придёт.</div>`:''}
+   ${w?`<div class="card msg ok" style="grid-column:1/-1">🎉 Готово! Ваш личный код <b>EXPO${w}</b>. Пишите его на каждой посылке вместе с номером телефона. Подключите ${botLink('наш Telegram-бот')}${me.bot?' (@'+esc(me.bot)+')':''} — пришлём сообщение, когда товар придёт.</div>`:''}
    <div class="mcard c-card"><div class="l">Карта клиента Expo Cargo AST</div><div class="code">EXPO${me.code}</div><div class="row"><button class="pill" id="cpc">📋 Скопировать код</button><span style="font-size:28px">📦</span></div></div>
    <div class="card ready c-ready ${ready?'on':'off'}"><div class="n">${ready}</div><div style="flex:1;min-width:0"><b>${ready?'Готово к выдаче':'На складе пока ничего нет'}</b><br>
     <small class="mut">${ready?(c.wh_hours?'Склад: '+esc(c.wh_hours):'Можно забирать')+(c.wh_address?' · '+esc(c.wh_address):''):'Как только посылка придёт, она появится здесь'+(me.telegram?' и в Telegram':'')}</small>
     ${ready&&(c.wh_address||c.wh_phone)?`<div class="btns">${c.wh_address?`<a class="btn" href="${esc(mapHref(c))}" target="_blank" rel="noopener">📍 Маршрут</a>`:''}${c.wh_phone?`<a class="btn sec" href="${esc(phoneHref(c.wh_phone))}">📞 Позвонить</a>`:''}</div>`:''}
     <div class="dsteps"><span>📝 Ждём доставку из Китая <b>${me.expected}</b></span><span>🚚 В пути <b>${me.in_transit}</b></span><span>🏬 На складе <b>${me.on_stock}</b></span><span>✅ Выдан <b>${me.issued}</b></span></div></div></div>
    <div class="steps c-steps"><div class="st" data-go="parcels" data-fl="expected"><small>📝 Ждём доставку из Китая</small><div class="v">${me.expected}</div></div><div class="st" data-go="parcels" data-fl="in_transit"><small>🚚 В пути</small><div class="v">${me.in_transit}</div></div><div class="st a" data-go="parcels" data-fl="on_stock"><small>🏬 На складе</small><div class="v">${me.on_stock}</div></div><div class="st" data-go="parcels" data-fl="issued"><small>✅ Выдан</small><div class="v">${me.issued}</div></div></div>
-   ${me.telegram?'':`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;grid-column:1/-1"><span style="flex:1;min-width:200px">🔔 Подключите Telegram — пришлём сообщение, когда товар придёт на склад</span><button class="btn" data-tg="1">Подключить</button></div>`}
+   ${me.telegram?'':`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;grid-column:1/-1"><span style="flex:1;min-width:200px">🔔 Подключите ${botLink('наш Telegram-бот')}${me.bot?` <b>@${esc(me.bot)}</b>`:''} — пришлём сообщение, когда товар придёт на склад</span><button class="btn" data-tg="1">Подключить</button></div>`}
    ${parcelsCard(false)}
    ${chinaCard()||`<div class="c-addr">${warehouseCard()}</div>`}
    ${chartCard()}
@@ -220,7 +222,8 @@ function bind(){
  if($('#pwf'))$('#pwf').onsubmit=async(e)=>{e.preventDefault();try{await api('/password',{old:$('#pwo').value,password:$('#pwn').value});$('#pwo').value=$('#pwn').value='';$('#pwm').innerHTML='<div class="msg ok">Пароль изменён</div>'}catch(x){$('#pwm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  if($('#tgoff'))$('#tgoff').onclick=async()=>{if(!confirm('Отключить Telegram? Уведомления о товарах перестанут приходить.'))return;try{await api('/telegram-unlink',{});await load()}catch(x){$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
 }
-async function connectTg(){
+async function connectTg(e){
+ if(e&&e.preventDefault)e.preventDefault(); // ссылка на бота открывает его с одноразовой привязкой к кабинету
  const w=window.open('','_blank'); // открываем окно сразу по нажатию, иначе браузер его заблокирует
  if(tab!=='profile'){tab='profile';paint()}
  try{const r=await api('/telegram-link',{});
