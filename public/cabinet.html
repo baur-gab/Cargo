@@ -230,7 +230,7 @@ async function connectTg(){
  }catch(x){if(w)w.close();if($('#tgm'))$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`;else alert(x.message)}
 }
 async function load(){const [me,parcels,monthly]=await Promise.all([api('/me'),api('/parcels'),api('/monthly').catch(()=>null)]);D={me,parcels,monthly};paint()}
-async function main(){if(!tok&&localStorage.getItem('tok')&&location.pathname==='/'&&!location.search.includes('client')){location.replace('/admin');return} // сотрудник с сохранённым входом сразу попадает к себе
+async function main(){ // главная всегда открывает кабинет клиента; сотрудники входят по ссылке «Я сотрудник» (/admin)
  if(!tok)return login();try{await load()}catch(e){tok=null;localStorage.removeItem('ctok');login()}}
 main();if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 </script><script src="/winter.js"></script></body></html>
