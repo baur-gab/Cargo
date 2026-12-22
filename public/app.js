@@ -205,11 +205,24 @@ function loginView(app) {
     <h2 style="margin:0">Вход для сотрудников</h2>
     <label class="f">Логин<input id="lg" autocomplete="username" required autofocus></label>
     <label class="f">Пароль<input id="pw" type="password" autocomplete="current-password" required></label>
+    <div id="npw" style="display:none;gap:12px"><div class="msg er">Это стандартный пароль. Придумайте новый (не короче 8 символов), чтобы войти.</div>
+    <label class="f">Новый пароль<input id="np1" type="password" autocomplete="new-password" minlength="8"></label>
+    <label class="f">Новый пароль ещё раз<input id="np2" type="password" autocomplete="new-password" minlength="8"></label></div>
     <div id="le"></div><button class="btn">Войти</button><a href="/" style="text-align:center;color:var(--blue)">Я клиент — личный кабинет</a></form></div>`;
+  let mustChange = false;
   $('#lf').onsubmit = act(async (e) => {
     e.preventDefault();
     try {
-      const r = await api('POST', '/auth/login', { login: $('#lg').value, password: $('#pw').value });
+      const body = { login: $('#lg').value, password: $('#pw').value };
+      if (mustChange) {
+        if ($('#np1').value !== $('#np2').value) return msg($('#le'), 'Новые пароли не совпадают');
+        body.new_password = $('#np1').value;
+      }
+      let r;
+      try { r = await api('POST', '/auth/login', body); } catch (err) {
+        if (err.error === 'MUST_CHANGE_PASSWORD') { mustChange = true; $('#npw').style.display = 'grid'; $('#np1').required = $('#np2').required = true; $('#np1').focus(); msg($('#le'), ''); return; }
+        throw err;
+      }
       S.token = r.token; S.user = r.user; localStorage.setItem('tok', r.token); localStorage.setItem('usr', JSON.stringify(r.user));
       await loadBranches(); location.hash = '#/'; render();
     } catch (err) { msg($('#le'), err.message); }

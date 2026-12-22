@@ -7,7 +7,12 @@ const call = async (m, p, body, tok = T) => {
   return { s: r.status, j: await r.json() };
 };
 (async () => {
-  T = (await call('POST', '/auth/login', { login: 'admin', password: 'admin123' })).j.token;
+  // стандартный admin123 при первом входе нужно сменить: тест меняет его на SMOKE_ADMIN_PASSWORD
+  const NEWPW = process.env.SMOKE_ADMIN_PASSWORD || 'smoke-admin-pass';
+  let lg = await call('POST', '/auth/login', { login: 'admin', password: 'admin123' });
+  if (lg.j.error === 'MUST_CHANGE_PASSWORD') lg = await call('POST', '/auth/login', { login: 'admin', password: 'admin123', new_password: NEWPW });
+  if (!lg.j.token) lg = await call('POST', '/auth/login', { login: 'admin', password: NEWPW });
+  T = lg.j.token;
 
   // 1. параллельная регистрация — коды уникальны и подряд
   const res = await Promise.all(Array.from({ length: 20 }, (_, i) => call('POST', '/clients', { first_name: 'Тест ' + i, phone: '7700' + i, branch_id: 1 })));

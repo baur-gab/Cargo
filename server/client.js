@@ -2,16 +2,21 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { pool, tx, audit, clientBotUsername } = require('./db');
-const { sign, client, HttpError } = require('./auth');
+const { sign, client, HttpError, checkLoginLimit, loginFailed, loginOk } = require('./auth');
 
 const r = express.Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 r.post('/auth/login', wrap(async (req, res) => {
   const login = String(req.body?.login || '').trim();
+  checkLoginLimit('client', req, login);
   const { rows } = await pool.query('SELECT * FROM clients WHERE (code::text=$1 OR phone=$1) AND active', [login]);
   const c = rows[0];
-  if (!c || !bcrypt.compareSync(String(req.body?.password || ''), c.password_hash)) throw new HttpError(401, 'BAD_CREDENTIALS', 'Неверный код или пароль');
+  if (!c || !(await bcrypt.compare(String(req.body?.password || ''), c.password_hash))) {
+    loginFailed('client', req, login);
+    throw new HttpError(401, 'BAD_CREDENTIALS', 'Неверный код или пароль');
+  }
+  loginOk('client', req, login);
   res.json({ token: sign({ kind: 'client', id: c.id, code: c.code }), client: { code: c.code, name: `${c.first_name}` } });
 }));
 
@@ -179,7 +184,7 @@ r.post('/name', wrap(async (req, res) => {
 r.post('/password', wrap(async (req, res) => {
   const old = String(req.body?.old || ''), nw = String(req.body?.password || '');
   const c = (await pool.query('SELECT password_hash FROM clients WHERE id=$1', [req.user.id])).rows[0];
-  if (!c || !bcrypt.compareSync(old, c.password_hash)) throw new HttpError(400, 'VALIDATION', 'Текущий пароль неверный');
+  if (!c || !(await bcrypt.compare(old, c.password_hash))) throw new HttpError(400, 'VALIDATION', 'Текущий пароль неверный');
   if (nw.length < 6) throw new HttpError(400, 'VALIDATION', 'Новый пароль — не короче 6 символов');
   await pool.query('UPDATE clients SET password_hash=$2 WHERE id=$1', [req.user.id, bcrypt.hashSync(nw, 10)]);
   await audit(pool, null, 'client.password_self', 'client', req.user.id, { code: req.user.code });
