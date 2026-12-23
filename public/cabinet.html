@@ -19,7 +19,8 @@ input:focus{border-color:var(--acc)}
 .msg{border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.45}.msg.ok{background:#12a37a1f;color:var(--ok)}.msg.er{background:#d92d4b1a;color:var(--er)}.msg.wr{background:#e59b001f;color:var(--wr)}
 .mut{color:var(--mut)}small{font-size:12px}
 /* вход */
-.sup{color:var(--mut);font-size:14px;text-decoration:none;padding:8px 12px;display:inline-block}.sup:hover{color:var(--acc)}.login .sup{background:var(--card);border:1px solid var(--bd);border-radius:999px;padding:8px 14px;position:relative;z-index:2}.sside{margin-top:auto;padding:0 2px}.sside .sup span{display:block;font-size:13px}.sside .sup b{color:var(--tx);font-size:15px;white-space:nowrap}.sup b{white-space:nowrap}.sside .sup{display:block;padding:10px 12px;border:1px solid var(--bd);border-radius:14px;background:var(--card);line-height:1.35}.smob{text-align:center;margin:14px 0 4px}
+.sup{color:var(--mut);font-size:14px;text-decoration:none;padding:8px 12px;display:inline-block}.sup:hover{color:var(--acc)}.login .sup{background:var(--card);border:1px solid var(--bd);border-radius:999px;padding:8px 14px;position:relative;z-index:2}.sside{margin-top:auto;padding:0 2px}.sside .sup span{display:block;font-size:13px}.sside .sup b{color:var(--tx);font-size:15px;white-space:nowrap}.sup b{white-space:nowrap}.sside .sup{display:block;padding:10px 12px;border:1px solid var(--bd);border-radius:14px;background:var(--card);line-height:1.35}.smob{text-align:center;margin:14px 0 4px;position:relative;z-index:1}.smob .sup{background:var(--card);border:1px solid var(--bd);border-radius:999px;padding:8px 14px}
+[data-theme=dark] .sup{background:#151c33!important;color:#aab4cc}[data-theme=dark] .sup b{color:#fff}
 .pwt{position:fixed;inset:0;z-index:60;background:#0b1226a6;display:flex;align-items:center;justify-content:center;padding:16px}.pwt form{width:100%;max-width:400px;display:grid;gap:12px;padding:22px}
 .login{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px}.staff{color:var(--mut);font-size:14px;text-decoration:none;padding:8px 12px}.staff:hover{color:var(--acc)}.login form{width:100%;max-width:400px;display:grid;gap:12px;padding:22px}
 .brand{display:flex;gap:10px;align-items:center;font-weight:800;font-size:18px}.logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#2f6bff,#8a3bff);display:grid;place-items:center;color:#fff;font-weight:800}
@@ -59,7 +60,7 @@ input:focus{border-color:var(--acc)}
 /* компьютер */
 @media (min-width:1000px){
  .app{display:grid;grid-template-columns:230px 1fr;gap:24px;padding:24px 28px}
- .side{display:flex;flex-direction:column;gap:6px;position:sticky;top:24px;height:calc(100vh - 48px)}
+ .side{display:flex;flex-direction:column;gap:6px;position:sticky;top:24px;height:calc(100vh - 48px);z-index:1}
  .smob{display:none}
  .side .brand{margin:4px 6px 18px}
  .side button{border:0;background:none;text-align:left;padding:11px 14px;border-radius:14px;color:var(--mut);font-weight:600;font-size:15px;font-family:inherit;cursor:pointer}
@@ -194,7 +195,7 @@ function view(){
  if(tab==='store')return `<div class="grid two fade">${chinaCard()}${warehouseCard()}${!c.china_address&&!c.wh_address&&!c.wh_phone?'<div class="card empty">Адрес склада скоро появится здесь</div>':''}</div>`;
  return `<div class="grid two fade"><div class="grid"><div class="card"><h3>Профиль</h3><form class="pk" id="nmf"><div class="t"><small>Имя</small><input id="nm" value="${esc(me.first_name)}" placeholder="Напишите ваше имя" autocomplete="name" style="margin-top:4px"></div><button class="btn sec" style="align-self:flex-end">Сохранить</button></form><div id="nmm"></div><div class="pk"><div class="t"><small>Телефон</small><b style="font-family:inherit">${esc(me.phone)||'—'}</b></div></div><div class="pk"><div class="t"><small>Личный код</small><b style="font-family:inherit">EXPO${me.code}</b></div></div></div>${tgCard()}</div>
   <div class="grid"><div class="card"><h3>Сменить пароль</h3><form id="pwf" style="display:grid;gap:8px"><label class="f">Текущий пароль<input id="pwo" type="password" required autocomplete="current-password"></label><label class="f">Новый пароль<input id="pwn" type="password" required minlength="6" autocomplete="new-password"></label><button class="btn">Сохранить</button><div id="pwm"></div></form></div>
-  <div class="card"><h3>Оформление</h3><div class="btns" style="margin-top:0"><button class="btn sec" data-th="light">☀️ Светлая</button><button class="btn sec" data-th="dark">🌙 Тёмная</button><button class="btn sec" id="wnb">${window.winter&&winter.enabled()?'❄️ Зима: вкл':'❄️ Зима: выкл'}</button></div></div>
+  <div class="card"><h3>Тема сайта</h3><p class="mut" style="margin:0 0 10px;font-size:14px">Выбранная тема сохраняется в вашем профиле и открывается на любом устройстве.</p><div class="btns" style="margin-top:0">${[['light','☀️ Светлая'],['dark','🌙 Тёмная']].map(([k,n])=>`<button class="btn ${document.documentElement.dataset.theme===k?'':'sec'}" data-th="${k}">${n}${document.documentElement.dataset.theme===k?' ✓':''}</button>`).join('')}<button class="btn sec" id="wnb">${window.winter&&winter.enabled()?'❄️ Зима: вкл':'❄️ Зима: выкл'}</button></div></div>
   <div class="card"><h3>Приложение на телефоне</h3><small class="mut">iPhone: в Safari нажмите «Поделиться» → «На экран Домой». Android: в Chrome меню ⋮ → «Добавить на главный экран». Кабинет будет открываться как приложение.</small></div>
   <button class="btn sec" id="o">Выйти</button></div></div>`;
 }
@@ -213,7 +214,9 @@ function pwTempModal(){return `<div class="pwt"><form class="card fade" id="ptf"
   <label class="f">Новый пароль<input id="pt1" type="password" required minlength="6" autocomplete="new-password" autofocus></label>
   <label class="f">Повторите пароль<input id="pt2" type="password" required minlength="6" autocomplete="new-password"></label>
   <div id="ptm"></div><button class="btn">Сохранить пароль</button></form></div>`}
-const setTheme=(t)=>{document.documentElement.dataset.theme=t;localStorage.setItem('ctheme',t);paint()};
+// тема хранится у клиента в базе (clients.theme) — одинаковая на всех устройствах
+const applyTheme=(t)=>{document.documentElement.dataset.theme=t;localStorage.setItem('ctheme',t)};
+const setTheme=(t)=>{applyTheme(t);if(D&&D.me)D.me.theme=t;paint();api('/theme',{theme:t}).catch(()=>{})};
 function bind(){
  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;paint();scrollTo(0,0)});
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{tab=b.dataset.go;filt=b.dataset.fl||'all';paint();scrollTo(0,0)});
@@ -244,7 +247,7 @@ async function connectTg(e){
   $('#tgr').onclick=load;
  }catch(x){if(w)w.close();if($('#tgm'))$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`;else alert(x.message)}
 }
-async function load(){const [me,parcels,monthly]=await Promise.all([api('/me'),api('/parcels'),api('/monthly').catch(()=>null)]);D={me,parcels,monthly};paint()}
+async function load(){const [me,parcels,monthly]=await Promise.all([api('/me'),api('/parcels'),api('/monthly').catch(()=>null)]);D={me,parcels,monthly};if(me.theme&&me.theme!==document.documentElement.dataset.theme)applyTheme(me.theme);paint()}
 async function main(){ // главная всегда открывает кабинет клиента; сотрудники входят по ссылке «Я сотрудник» (/admin)
  if(!tok)return login();try{await load()}catch(e){tok=null;localStorage.removeItem('ctok');login()}}
 main();if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
