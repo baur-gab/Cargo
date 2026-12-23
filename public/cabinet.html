@@ -104,21 +104,39 @@ function login(){
   <div id="e"></div><button class="btn">Войти</button><a href="#" id="fg" style="text-align:center;font-size:14px">Забыли пароль?</a><div id="fgm"></div>
   <div style="border-top:1px solid var(--bd);padding-top:12px;text-align:center"><span class="mut">Ещё нет кода EXPO?</span><br><button type="button" class="btn sec" id="rg" style="margin-top:8px;width:100%">Зарегистрироваться</button></div></form>
   <a href="/admin" class="staff">👷 Я сотрудник</a>${SUPPORT_LINE}</div>`;
- $('#rg').onclick=register;
+ $('#rg').onclick=()=>register('new');
  $('#f').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/auth/login',{login:$('#l').value,password:$('#p').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';main()}catch(x){$('#e').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  $('#fg').onclick=async(e)=>{e.preventDefault();let b=null;try{b=(await api('/bot')).bot}catch(x){}
   $('#fgm').innerHTML=`<div class="msg ok">Новый пароль можно получить в нашем Telegram-боте${b?` <a href="https://t.me/${esc(b)}" target="_blank" rel="noopener"><b>@${esc(b)}</b></a>`:''}: нажмите «🔑 Пароль от кабинета». Если Telegram ещё не подключён, сначала нажмите в боте «Старт» и «📱 Поделиться номером».</div>`};
 }
 
-function register(){
- $('#app').innerHTML=`<div class="login"><form class="card fade" id="rf"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div><h2 style="margin:0">Регистрация</h2>
-  <p class="mut" style="margin:0">Получите личный код EXPO сразу после регистрации. Его нужно писать на каждой посылке вместе с телефоном.</p>
+// регистрация: «Новый клиент» получает код EXPO, «Действующий клиент» (уже есть в базе) входит по телефону
+// и первичному паролю, после входа сразу придумывает свой пароль (окно pwTempModal). Решение владельца 2026-12-23.
+function register(mode){
+ mode=mode==='old'?'old':'new';
+ const seg=`<div class="seg rseg" style="margin:0"><button type="button" data-m="new" class="${mode==='new'?'on':''}">Новый клиент</button><button type="button" data-m="old" class="${mode==='old'?'on':''}">Действующий клиент</button></div>`;
+ const body=mode==='new'?`<p class="mut" style="margin:0">Получите личный код EXPO сразу после регистрации. Его нужно писать на каждой посылке вместе с телефоном.</p>
   <label class="f">Имя<input id="rn" required autocomplete="name"></label><label class="f">Телефон<input id="rp" required type="tel" inputmode="tel" placeholder="8 7XX XXX XX XX" autocomplete="tel"></label>
   <label class="f">Придумайте пароль<input id="rpw" type="password" required minlength="6" autocomplete="new-password"></label>
-  <div id="re"></div><button class="btn">Получить код</button><a href="#" id="bk" style="text-align:center;font-size:14px">У меня уже есть код — войти</a></form>
+  <div id="re"></div><button class="btn">Получить код</button>`
+ :`<p class="mut" style="margin:0">Вы уже получали посылки в Expo Cargo AST? Введите свой номер телефона и первичный пароль, который вам сообщили. После входа придумаете свой пароль.</p>
+  <label class="f">Телефон<input id="op" required type="tel" inputmode="tel" placeholder="8 7XX XXX XX XX" autocomplete="tel"></label>
+  <label class="f">Первичный пароль<input id="opw" type="password" required autocomplete="current-password"></label>
+  <div id="re"></div><button class="btn">Войти</button>`;
+ $('#app').innerHTML=`<div class="login"><form class="card fade" id="rf"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div><h2 style="margin:0">Регистрация</h2>
+  ${seg}${body}<a href="#" id="bk" style="text-align:center;font-size:14px">У меня уже есть пароль — войти</a></form>
   <a href="/admin" class="staff">👷 Я сотрудник</a>${SUPPORT_LINE}</div>`;
+ document.querySelectorAll('.rseg [data-m]').forEach(b=>b.onclick=()=>register(b.dataset.m));
  $('#bk').onclick=(e)=>{e.preventDefault();login()};
- $('#rf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/auth/register',{name:$('#rn').value,phone:$('#rp').value,password:$('#rpw').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';welcome=r.client.code;main()}catch(x){$('#re').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
+ const err=(m)=>{$('#re').innerHTML=`<div class="msg er">${esc(m)}</div>`};
+ $('#rf').onsubmit=async(e)=>{e.preventDefault();
+  if(mode==='old'){
+   try{const r=await api('/auth/login',{login:$('#op').value,password:$('#opw').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';main()}
+   catch(x){err(/не найден|неверн/i.test(x.message)?'Номер или первичный пароль не подходят. Проверьте номер (8 7XX XXX XX XX) или обратитесь в техподдержку '+SUPPORT:x.message)}
+   return;
+  }
+  try{const r=await api('/auth/register',{name:$('#rn').value,phone:$('#rp').value,password:$('#rpw').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';welcome=r.client.code;main()}
+  catch(x){if(/уже зарегистрирован/.test(x.message)){const ph=$('#rp').value;register('old');$('#op').value=ph;err('Этот номер уже есть в базе: вы действующий клиент. Введите первичный пароль, который вам сообщили.');return}err(x.message)}};
 }
 let welcome=null;
 const ICON={on_stock:'🏬',in_transit:'🚚',issued:'✅'};
@@ -210,7 +228,7 @@ function paint(){
 }
 // вход по временному паролю из бота (4 цифры) — сразу просим придумать свой, дважды
 function pwTempModal(){return `<div class="pwt"><form class="card fade" id="ptf"><h2 style="margin:0">Придумайте пароль</h2>
-  <p class="mut" style="margin:0">Вы вошли по временному паролю из Telegram. Придумайте свой пароль (не короче 6 символов) и введите его два раза.</p>
+  <p class="mut" style="margin:0">Вы вошли по временному или первичному паролю. Придумайте свой пароль (не короче 6 символов) и введите его два раза.</p>
   <label class="f">Новый пароль<input id="pt1" type="password" required minlength="6" autocomplete="new-password" autofocus></label>
   <label class="f">Повторите пароль<input id="pt2" type="password" required minlength="6" autocomplete="new-password"></label>
   <div id="ptm"></div><button class="btn">Сохранить пароль</button></form></div>`}
