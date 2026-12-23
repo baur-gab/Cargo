@@ -1059,7 +1059,15 @@ async function main() {
   }
   await pool.query(`CREATE TABLE IF NOT EXISTS staff_telegram (chat_id bigint PRIMARY KEY,
     user_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE, branch_id int REFERENCES branches(id), linked_at timestamptz NOT NULL DEFAULT now())`);
-  const me = await tg('getMe');
+  // при старте сеть до Telegram бывает недоступна несколько секунд (перезапуск при выкатке) — повторяем, а не падаем
+  let me;
+  for (let i = 1; ; i++) {
+    try { me = await tg('getMe'); break; } catch (e) {
+      if (e.code && e.code !== 429 && e.code < 500) throw e; // неверный токен и т.п. — это настоящая ошибка
+      if (i === 10) errors.log({ source: 'bot', title: `Бот: нет связи с Telegram при запуске уже ~2 мин (${e.message}), продолжаю попытки`, details: e.stack });
+      await sleep(Math.min(30000, 2000 * i));
+    }
+  }
   await setSetting(KEY + '_username', me.username);
   if (MODE === 'client') await pool.query("DELETE FROM app_settings WHERE key='telegram_client_bot_error'");
   // команды для всех (клиенты) и отдельно для сотрудников — в их чатах
@@ -1067,6 +1075,7 @@ async function main() {
     { command: 'start', description: 'Подключить уведомления / помощь' },
     { command: 'my', description: 'Мои посылки на складе' },
     { command: 'history', description: 'История за 3 месяца' },
+    { command: 'track', description: 'Статус посылки по трек-номеру' },
     { command: 'password', description: 'Новый пароль от кабинета' },
     { command: 'idea', description: 'Предложение по улучшению' },
   ] }).catch(() => {});
