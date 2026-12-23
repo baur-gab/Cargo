@@ -352,6 +352,8 @@ ALTER TABLE clients ADD COLUMN IF NOT EXISTS pw_temp boolean NOT NULL DEFAULT fa
 
 -- 2026-12-23: тема кабинета клиента (light/dark) хранится в профиле, одна на всех устройствах
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS theme text;
+-- язык кабинета клиента: ru или kk (NULL — ещё не выбирал)
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS lang text;
 
 -- бот доработок: баги и идеи тестировщика, владелец подтверждает, подтверждённые уходят в приватный GitHub
 CREATE TABLE IF NOT EXISTS dev_tasks (

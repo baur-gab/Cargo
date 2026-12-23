@@ -61,7 +61,7 @@ r.use(client);
 
 // клиент видит только свои данные; веса, цены и финансы не отдаются
 r.get('/me', wrap(async (req, res) => {
-  const c = (await pool.query('SELECT code,first_name,last_name,phone,pw_temp,theme,(telegram_chat_id IS NOT NULL) telegram,telegram_username,telegram_linked_at FROM clients WHERE id=$1', [req.user.id])).rows[0];
+  const c = (await pool.query('SELECT code,first_name,last_name,phone,pw_temp,theme,lang,(telegram_chat_id IS NOT NULL) telegram,telegram_username,telegram_linked_at FROM clients WHERE id=$1', [req.user.id])).rows[0];
   // 3 статуса для клиента (решение владельца 2026-12-23): «В пути» (в т.ч. треки, которые клиент добавил сам), «На складе», «Выдан»
   const s = (await pool.query(`SELECT count(*) FILTER (WHERE status='in_transit')::int in_transit, count(*) FILTER (WHERE status='on_stock')::int on_stock,
     count(*) FILTER (WHERE status='issued')::int issued FROM parcels WHERE client_id=$1`, [req.user.id])).rows[0];
@@ -142,6 +142,14 @@ r.post('/theme', wrap(async (req, res) => {
   if (!['light', 'dark'].includes(theme)) throw new HttpError(400, 'VALIDATION', 'Тема: light или dark');
   await pool.query('UPDATE clients SET theme=$2 WHERE id=$1', [req.user.id, theme]);
   res.json({ ok: true, theme });
+}));
+
+// язык кабинета клиента (русский/казахский), сохраняется в профиле
+r.post('/lang', wrap(async (req, res) => {
+  const lang = String(req.body?.lang || '');
+  if (!['ru', 'kk'].includes(lang)) throw new HttpError(400, 'VALIDATION', 'Язык: ru или kk');
+  await pool.query('UPDATE clients SET lang=$2 WHERE id=$1', [req.user.id, lang]);
+  res.json({ ok: true, lang });
 }));
 
 // клиент сам указывает имя
