@@ -352,3 +352,21 @@ ALTER TABLE clients ADD COLUMN IF NOT EXISTS pw_temp boolean NOT NULL DEFAULT fa
 
 -- 2026-12-23: тема кабинета клиента (light/dark) хранится в профиле, одна на всех устройствах
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS theme text;
+
+-- бот доработок: баги и идеи тестировщика, владелец подтверждает, подтверждённые уходят в приватный GitHub
+CREATE TABLE IF NOT EXISTS dev_tasks (
+  id serial PRIMARY KEY,
+  author_chat bigint NOT NULL,
+  author_name text NOT NULL DEFAULT '',
+  text text NOT NULL DEFAULT '',
+  photos text[] NOT NULL DEFAULT '{}',
+  media_group text,
+  status text NOT NULL DEFAULT 'new',      -- new / approved / rejected / done
+  notified boolean NOT NULL DEFAULT false,
+  owner_msg_id bigint,
+  issue_number int,
+  issue_url text,
+  decided_at timestamptz,
+  done_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

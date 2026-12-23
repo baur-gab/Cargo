@@ -1086,6 +1086,7 @@ async function main() {
   outboxLoop();
   autoLoop();
   if (MODE === 'main') reportBotLoop();
+  if (MODE === 'main') require('./devbot').create(pool)(); // бот доработок: баги и идеи → подтверждение владельца → GitHub
   if (MODE === 'main') superviseClientBot();
   else setInterval(() => { if (process.ppid === 1) process.exit(0); }, 10000); // основной бот остановлен — останавливаемся и мы
 
