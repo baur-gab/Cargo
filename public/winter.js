@@ -166,7 +166,7 @@ html.winter #wnt-sky{--tx:87.95%;--ty:36.3%;--tww:11.28%;--twh:51.3%;--sx:38.46%
     document.documentElement.classList.add('winter');
     if (!document.getElementById('wnt-css')) { const st = document.createElement('style'); st.id = 'wnt-css'; st.textContent = css; document.head.appendChild(st); }
     root = document.createElement('div'); root.id = 'wnt';
-    root.innerHTML = kid;
+    root.innerHTML = kid; root.querySelector('.kid').setAttribute('aria-label', tr('Кинуть снежок'));
     document.body.insertAdjacentHTML('afterbegin', drift);
     document.body.insertAdjacentHTML('afterbegin', '<div id="wnt-snow"><canvas aria-hidden="true"></canvas></div>');
     document.body.insertAdjacentHTML('afterbegin', sky); // панорама под сугробами
@@ -176,7 +176,7 @@ html.winter #wnt-sky{--tx:87.95%;--ty:36.3%;--tww:11.28%;--twh:51.3%;--sx:38.46%
     stopSnow = snow(document.querySelector('#wnt-snow canvas'));
     const btn = root.querySelector('.kid');
     btn.onclick = () => throwBall(btn);
-    if (!sessionStorage.getItem('wnt-hint')) { sessionStorage.setItem('wnt-hint', '1'); const h = document.createElement('div'); h.className = 'hint'; h.textContent = 'Нажми — кину снежок ❄️'; root.appendChild(h); setTimeout(() => h.remove(), 4200); }
+    if (!sessionStorage.getItem('wnt-hint')) { sessionStorage.setItem('wnt-hint', '1'); const h = document.createElement('div'); h.className = 'hint'; h.textContent = tr('Нажми — кину снежок ❄️'); root.appendChild(h); setTimeout(() => h.remove(), 4200); }
   }
   function off() {
     document.documentElement.classList.remove('winter');
