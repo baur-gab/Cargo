@@ -171,11 +171,11 @@ function parcelsCard(full){
   <form class="add" id="addf"><input id="addt" placeholder="${tr('Добавить трек-код заранее')}" autocomplete="off" autocapitalize="characters"><button class="btn sec">➕</button></form><div id="addm" style="margin-top:8px"></div>
   <small class="mut">${tr('Добавьте трек-код, как только продавец отправит товар: вы будете видеть его в списке, а на складе он сразу найдёт вас.')}</small></div>`;
 }
-// история за 3 месяца: только поступление на склад и выдача (задача №2 из бота доработок)
+// история за 3 месяца: только выданные посылки (задача №3 из бота доработок)
 let histAll=false;
 function historyCard(){const h=D.history||[],list=histAll?h:h.slice(0,10);
  return `<div class="card"><h3>${tr('История за 3 месяца')} <span class="badge">${h.length}</span></h3>
-  ${list.map(x=>`<div class="pk"><div class="ic">${x.k==='in'?'📥':'✅'}</div><div class="t"><b>${esc(x.track)}</b><small>${tr(x.k==='in'?'Поступил на склад':'Выдан')}</small></div><small class="mut">${dd(x.at)}</small></div>`).join('')||`<div class="empty">${tr('За последние 3 месяца поступлений и выдач не было')}</div>`}
+  ${list.map(x=>`<div class="pk"><div class="ic">✅</div><div class="t"><b>${esc(x.track)}</b><small>${tr('Выдан')}</small></div><small class="mut">${dd(x.at)}</small></div>`).join('')||`<div class="empty">${tr('За последние 3 месяца выданных посылок нет')}</div>`}
   ${h.length>10&&!histAll?`<button class="btn sec" id="hall" style="margin-top:8px;width:100%">${tr('Показать всё')} (${h.length})</button>`:''}</div>`}
 function chinaCard(){const a=D.me.cab.china_address;if(!a)return'';const full=a.replace(/\{код\}/gi,String(D.me.code)).replace(/\{телефон\}/gi,D.me.phone||'');
  return `<div class="card c-addr"><h3>${tr('Мой адрес склада в Китае')}</h3><div class="addr" id="cn">${esc(full)}</div>

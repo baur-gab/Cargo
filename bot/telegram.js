@@ -486,9 +486,20 @@ async function clientDebtText(mine) {
 }
 async function clientHistoryText(mine) {
   const rows = await tracks.clientHistory(mine.map((c) => c.id));
-  if (!rows.length) return 'За последние 3 месяца поступлений и выдач не было.';
-  const t = { in: '📥 Пришёл на склад', out: '✅ Выдан' };
-  return `🕘 История за последние 3 месяца:\n\n${rows.map((x) => `${dmy(x.at)} · ${t[x.k]}: <code>${esc(x.track)}</code>`).join('\n')}`;
+  if (!rows.length) return 'За последние 3 месяца выданных посылок нет.';
+  return `🕘 Выданные посылки за последние 3 месяца:\n\n${rows.map((x) => `${dmy(x.at)} · ✅ <code>${esc(x.track)}</code>`).join('\n')}`;
+}
+// «Мои посылки»: сначала то, что уже ждёт на складе, потом то, что в пути
+async function clientParcelsText(mine) {
+  const { rows } = await pool.query(
+    `SELECT p.track,p.status,p.received_at,b.name branch FROM parcels p LEFT JOIN branches b ON b.id=p.branch_id
+      WHERE p.client_id=ANY($1) AND p.status IN ('on_stock','in_transit') ORDER BY p.received_at, p.id`, [mine.map((c) => c.id)]);
+  if (!rows.length) return 'Сейчас посылок в пути и на складе нет. Как только товар придёт на склад, я напишу.';
+  const block = (title, list, line) => (list.length ? `${title}: <b>${list.length} шт.</b>\n${list.slice(0, 50).map(line).join('\n')}${list.length > 50 ? `\n…и ещё ${list.length - 50}` : ''}` : `${title}: нет`);
+  return [
+    block('🏬 На складе', rows.filter((p) => p.status === 'on_stock'), (p) => `<code>${esc(p.track)}</code> · ${dmy(p.received_at)}${p.branch ? ' · ' + esc(p.branch) : ''}`),
+    block('🚚 В пути', rows.filter((p) => p.status === 'in_transit'), (p) => `<code>${esc(p.track)}</code>`),
+  ].join('\n\n');
 }
 
 async function clientsOf(chat) {
@@ -633,14 +644,7 @@ async function handleClient(msg) {
   }
   // трек-номер можно прислать и без кнопки: одно «слово» из латиницы и цифр, минимум 8 цифр
   if (/^[A-Za-zА-Яа-я]{0,3}\d{8,}[A-Za-z0-9-]*$/.test(text.replace(/\s/g, ''))) return clientTrack(chat, mine, text);
-  if (/посылк|товар|\/my/i.test(text)) {
-    const { rows } = await pool.query(
-      `SELECT c.code,p.track,p.received_at,b.name branch FROM parcels p JOIN clients c ON c.id=p.client_id LEFT JOIN branches b ON b.id=p.branch_id
-        WHERE c.telegram_chat_id=$1 AND p.status='on_stock' ORDER BY p.received_at`, [chat]);
-    if (!rows.length) return send(chat, 'Сейчас на складе ваших товаров нет. Как только придут, я напишу.', CLIENT_KB);
-    const lines = rows.slice(0, 50).map((p) => `<code>${esc(p.track)}</code> · ${new Date(p.received_at).toLocaleDateString('ru-RU')}${p.branch ? ' · ' + esc(p.branch) : ''}`);
-    return send(chat, `📦 Ждут вас на складе: <b>${rows.length} шт.</b>\n\n${lines.join('\n')}${rows.length > 50 ? `\n…и ещё ${rows.length - 50}` : ''}`, CLIENT_KB);
-  }
+  if (/посылк|товар|\/my/i.test(text)) return send(chat, await clientParcelsText(mine), CLIENT_KB);
   if (/истори|\/history/i.test(text)) return send(chat, await clientHistoryText(mine), CLIENT_KB);
   if (text === PW_BTN || /парол|\/password/i.test(text)) {
     const rows = mine.map((c) => [{ text: `🔑 Новый пароль для EXPO${c.code}`, callback_data: `pw:${c.id}` }]);
@@ -650,7 +654,7 @@ async function handleClient(msg) {
     fbState.set(chat, Date.now());
     return send(chat, '💡 Напишите одним сообщением, что можно улучшить в работе Expo Cargo AST. Мы читаем каждое предложение.\n\nПередумали — напишите «отмена».', { reply_markup: { remove_keyboard: true } });
   }
-  return send(chat, `Ваш код: ${mine.map((c) => `<b>EXPO${c.code}</b>`).join(', ')}. Уведомления о товарах приходят сюда автоматически.\n\n📦 Мои посылки — что ждёт вас на складе\n🔎 Ввести трек-номер — узнать статус или добавить посылку\n🕘 История — что пришло, выдано и оплачено за 3 месяца\n🔑 Пароль от кабинета — если забыли пароль от сайта\n💡 Предложение — напишите, что улучшить`, CLIENT_KB)
+  return send(chat, `Ваш код: ${mine.map((c) => `<b>EXPO${c.code}</b>`).join(', ')}. Уведомления о товарах приходят сюда автоматически.\n\n📦 Мои посылки — что в пути и что ждёт вас на складе\n🔎 Ввести трек-номер — узнать статус или добавить посылку\n🕘 История — выданные посылки за 3 месяца\n🔑 Пароль от кабинета — если забыли пароль от сайта\n💡 Предложение — напишите, что улучшить`, CLIENT_KB)
     // в боте сотрудников Telegram сотрудника может быть привязан и к своему коду клиента — даём войти как сотрудник
     .then((m) => (MODE === 'main' ? send(chat, 'Вы сотрудник? Войдите, чтобы принимать и выдавать товары (или отправьте /staff):', kb([[{ text: '👷 Войти как сотрудник', callback_data: 'staff' }]])) : m));
 }
@@ -1065,8 +1069,8 @@ async function main() {
   // команды для всех (клиенты) и отдельно для сотрудников — в их чатах
   await tg('setMyCommands', { commands: [
     { command: 'start', description: 'Подключить уведомления / помощь' },
-    { command: 'my', description: 'Мои посылки на складе' },
-    { command: 'history', description: 'История за 3 месяца' },
+    { command: 'my', description: 'Мои посылки: в пути и на складе' },
+    { command: 'history', description: 'Выданные посылки за 3 месяца' },
     { command: 'track', description: 'Статус посылки по трек-номеру' },
     { command: 'password', description: 'Новый пароль от кабинета' },
     { command: 'idea', description: 'Предложение по улучшению' },
