@@ -839,15 +839,18 @@ const TR_RU = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', TR_EN = 'Q
 // поля для ручного сканера (data-scan): буквы русской раскладки сразу меняются на латиницу по клавишам (НЕ… → YT…, УЧЗЩ → EXPO),
 // поэтому переключать раскладку Windows не нужно
 const KB_RU = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЖЭЯЧСМИТЬБЮЁХЪ', KB_EN = 'QWERTYUIOPASDFGHJKL;\'ZXCVBNM,.`[]';
-function layoutFix(v) { return [...v].map((ch) => { const i = KB_RU.indexOf(ch.toUpperCase()); return i < 0 ? ch : KB_EN[i]; }).join(''); }
+// казахская раскладка «КАЗ»: в верхнем ряду вместо цифр буквы (78166… → «.ү",,ң…»), буквы те же, что в русской
+const KB_KZ = { '"': '1', Ә: '2', І: '3', Ң: '4', Ғ: '5', ',': '6', '.': '7', Ү: '8', Ұ: '9', Қ: '0', Ө: '-', Һ: '=' };
+function kzFix(v) { const t = String(v || '').toUpperCase(); if (!/[ӘҢҒҮҰҚӨҺ"]/.test(t) && !(/І/.test(t) && !/[A-Z]/.test(t))) return v; return [...t].map((ch) => KB_KZ[ch] ?? ch).join(''); }
+function layoutFix(v) { return [...kzFix(v)].map((ch) => { const i = KB_RU.indexOf(ch.toUpperCase()); return i < 0 ? ch : KB_EN[i]; }).join(''); }
 document.addEventListener('input', (e) => {
   const el = e.target;
-  if (!el.matches || !el.matches('input[data-scan]') || !/[А-Яа-яЁё]/.test(el.value)) return;
+  if (!el.matches || !el.matches('input[data-scan]') || !/[А-Яа-яЁёӘәІіҢңҒғҮүҰұҚқӨөҺһ"]/.test(el.value)) return;
   const pos = el.selectionStart; el.value = layoutFix(el.value);
   try { el.setSelectionRange(pos, pos); } catch {}
 }, true);
 function trackNorm(t) {
-  t = String(t || '').normalize('NFKC').toUpperCase();
+  t = kzFix(String(t || '').normalize('NFKC')).toUpperCase();
   if (/[А-ЯЁІЈ]/.test(t) && /\d/.test(t)) { const mx = /[A-Z]/.test(t); t = [...t].map((ch) => (mx ? TR_HO[ch] : TR_EN[TR_RU.indexOf(ch)]) ?? ch).join(''); }
   return t.replace(/[^A-Z0-9-]/g, '');
 }
