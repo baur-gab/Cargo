@@ -1716,6 +1716,7 @@ VIEWS.telegram = async (el) => {
           <li>BotFather пришлёт токен вида <b>1234567890:AAH…</b>. Скопируйте его целиком и вставьте ниже.</li></ol></details>
         <label class="f">Токен бота для клиентов<input id="cbt" autocomplete="off" spellcheck="false" placeholder="${s.client_bot ? 'сохранён, введите новый, чтобы заменить' : '1234567890:AAH…'}"></label>
         <div class="row"><button class="btn" id="cbs">Сохранить</button>${s.client_bot ? '<button class="btn sec" id="cbd">Отключить</button>' : ''}</div><div id="cbm"></div></div></div>
+    ${S.user.role === 'owner' ? '<div class="card" id="devbot"><h3>Бот доработок</h3><div class="empty">Загрузка…</div></div>' : ''}
     <div class="card"><h3>Как клиенту подключить уведомления</h3><ol style="margin:0;padding-left:20px;line-height:1.7">
       <li>Открыть бота ${clink ? `<a href="${clink}" target="_blank" rel="noopener">@${esc(cbot)}</a>` : ''} и нажать «Старт». Или в личном кабинете нажать «Подключить Telegram».</li>
       <li>Нажать «📱 Поделиться номером». Номер должен совпасть с номером в базе.</li>
@@ -1748,7 +1749,47 @@ VIEWS.telegram = async (el) => {
     if (!confirm('Отключить бота для отчёта? Вечерний отчёт перестанет приходить.')) return;
     await api('DELETE', '/settings/report-bot'); render();
   });
+  if ($('#devbot')) devBotCard($('#devbot'));
 };
+
+// бот доработок: тестировщик пишет баги/идеи, владелец подтверждает, подтверждённое уходит Claude через приватный GitHub
+const DEV_ST = { new: ['wr', 'ждёт подтверждения'], approved: ['ok', 'в работе'], rejected: ['er', 'отклонена'], done: ['ok', 'готово'] };
+async function devBotCard(el) {
+  let d;
+  try { d = await api('GET', '/settings/dev-bot'); } catch (e) { el.innerHTML = `<h3>Бот доработок</h3><div class="msg er">${esc(e.message)}</div>`; return; }
+  const blink = (u) => `<a href="https://t.me/${esc(u)}" target="_blank" rel="noopener">@${esc(u)}</a>`;
+  el.innerHTML = `<h3>Бот доработок</h3>
+    <p class="hint">Тестировщик пишет в этого бота баги и идеи (можно со скриншотом). Вам приходит задача с кнопками «✅ В работу» и «❌ Отклонить». Подтверждённые задачи уходят Claude через приватный репозиторий GitHub, а когда всё готово и выкачено, бот пишет «готово» вам и автору.</p>
+    <div class="list">
+      <div class="msg ${d.bot && d.owner ? 'ok' : 'wr'}">${d.bot ? `Бот: ${blink(d.bot)}<br>Владелец: ${d.owner ? esc(d.owner) : 'не подключён, нажмите «Ссылка для меня»'}<br>Тестировщики: ${d.testers.length ? d.testers.map((t) => `${esc(t.name)} <a href="#" data-dt="${esc(t.chat)}" title="Отключить">✕</a>`).join(', ') : 'нет, нажмите «Ссылка для тестировщика»'}` : 'Бот доработок не задан. Создайте нового бота в @BotFather (/newbot) и вставьте его токен ниже. В чат токен присылать не нужно.'}</div>
+      ${d.error ? `<div class="msg er">${esc(d.error)}</div>` : ''}
+      <label class="f">Токен бота доработок<input id="dvt" autocomplete="off" spellcheck="false" placeholder="${d.token ? 'сохранён: ' + esc(d.token) : '1234567890:AAH…'}"></label>
+      <div class="row wa-btns"><button class="btn sec" id="dvs">Сохранить токен</button>${d.bot ? '<button class="btn sec" id="dvo">Ссылка для меня</button><button class="btn sec" id="dvl">Ссылка для тестировщика</button><button class="btn sec" id="dvd">Отключить</button>' : ''}</div>
+      <div id="dvm"></div>
+      <details ${d.gh_repo ? '' : 'open'}><summary>Передача задач Claude (приватный GitHub)${d.gh_repo ? `: ${esc(d.gh_repo)} ✓` : ''}</summary>
+        <ol style="margin:8px 0;padding-left:20px;line-height:1.7"><li>На GitHub создайте <b>приватный</b> репозиторий, например <b>cargo-tasks</b>.</li>
+        <li>Settings → Developer settings → Fine-grained tokens → Generate: доступ только к этому репозиторию, права <b>Issues</b> и <b>Contents</b>: Read and write.</li>
+        <li>Вставьте имя репозитория и токен ниже. Токен хранится только на сервере.</li></ol>
+        <label class="f">Репозиторий<input id="dgr" value="${esc(d.gh_repo || '')}" placeholder="baur-gab/cargo-tasks"></label>
+        <label class="f">Токен GitHub<input id="dgt" autocomplete="off" spellcheck="false" placeholder="${d.gh_token ? 'сохранён: ' + esc(d.gh_token) : 'github_pat_…'}"></label>
+        <div class="row"><button class="btn sec" id="dgs">Сохранить</button>${d.gh_repo ? '<button class="btn sec" id="dgd">Отключить GitHub</button>' : ''}</div><div id="dgm"></div></details>
+      ${d.tasks.length ? `<div><b>Последние задачи</b>${d.tasks.map((t) => `<div style="padding:8px 0;border-top:1px solid var(--bd)"><span class="tag ${DEV_ST[t.status]?.[0] || ''}">${DEV_ST[t.status]?.[1] || esc(t.status)}</span> <b>#${t.id}</b> <small style="color:var(--mut)">${esc(t.author_name)} · ${dt(t.created_at)}${t.photos ? ` · 🖼 ${t.photos}` : ''}</small><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(t.text || '(скрин)')}</div></div>`).join('')}</div>` : ''}
+    </div>`;
+  const link = (role) => act(async () => {
+    try {
+      const { url } = await api('POST', '/settings/dev-bot/link', { role });
+      $('#dvm').innerHTML = `<div class="msg ok">${role === 'owner' ? 'Откройте эту ссылку в своём Telegram' : 'Отправьте ссылку тестировщику'} и нажмите «Старт». Ссылка одноразовая, действует сутки.<br><a href="${esc(url)}" target="_blank" rel="noopener" style="word-break:break-all">${esc(url)}</a></div><div class="row"><button class="btn sec" id="dvc">Скопировать ссылку</button></div>`;
+      $('#dvc').onclick = () => navigator.clipboard?.writeText(url).then(() => { $('#dvc').textContent = 'Скопировано ✓'; }, () => {});
+    } catch (e) { msg($('#dvm'), e.message); }
+  });
+  $('#dvs').onclick = act(async () => { try { const r = await api('PUT', '/settings/dev-bot', { token: $('#dvt').value }); msg($('#dvm'), `Сохранено: @${r.bot}. Теперь нажмите «Ссылка для меня».`, 'ok'); setTimeout(() => devBotCard(el), 1500); } catch (e) { msg($('#dvm'), e.message); } });
+  if ($('#dvo')) $('#dvo').onclick = link('owner');
+  if ($('#dvl')) $('#dvl').onclick = link('tester');
+  if ($('#dvd')) $('#dvd').onclick = act(async () => { if (!confirm('Отключить бота доработок?')) return; await api('DELETE', '/settings/dev-bot'); devBotCard(el); });
+  el.querySelectorAll('[data-dt]').forEach((a) => { a.onclick = async (e) => { e.preventDefault(); if (!confirm('Отключить этого тестировщика от бота?')) return; await api('DELETE', '/settings/dev-bot/tester/' + a.dataset.dt); devBotCard(el); }; });
+  $('#dgs').onclick = act(async () => { try { const r = await api('PUT', '/settings/dev-bot/github', { repo: $('#dgr').value, token: $('#dgt').value }); msg($('#dgm'), `Подключено: ${r.repo}`, 'ok'); setTimeout(() => devBotCard(el), 1500); } catch (e) { msg($('#dgm'), e.message); } });
+  if ($('#dgd')) $('#dgd').onclick = act(async () => { await api('DELETE', '/settings/dev-bot/github'); devBotCard(el); });
+}
 
 // ---------- отчёты ----------
 const C_IN = '#2f6bff', C_OUT = '#12a37a';

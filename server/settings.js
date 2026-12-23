@@ -170,6 +170,86 @@ r.delete('/report-bot/chat', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// бот доработок: тестировщик пишет баги и идеи, владелец подтверждает, подтверждённые уходят в приватный репозиторий GitHub.
+// Только главный администратор. Токены хранятся в базе, наружу отдаются только замаскированными.
+const devTesters = (s) => { try { return JSON.parse(s.dev_testers || '[]'); } catch { return []; } };
+r.get('/dev-bot', wrap(async (req, res) => {
+  ownerOnly(req);
+  const s = await getAll();
+  const t = s.dev_bot_token || null;
+  const tasks = (await pool.query("SELECT id,author_name,left(text,200) AS text,cardinality(photos)::int AS photos,status,issue_url,created_at FROM dev_tasks ORDER BY id DESC LIMIT 20")).rows;
+  res.json({
+    set: !!t, token: mask(t), bot: t ? s.dev_bot_username || null : null, error: t ? s.dev_bot_error || null : null,
+    owner: s.dev_owner_chat ? s.dev_owner_name || 'подключён' : null, testers: devTesters(s).map((x) => ({ chat: String(x.chat), name: x.name })),
+    gh_repo: s.dev_gh_repo || null, gh_token: s.dev_gh_token ? '••••' + s.dev_gh_token.slice(-4) : null, tasks,
+  });
+}));
+r.put('/dev-bot', wrap(async (req, res) => {
+  ownerOnly(req);
+  const token = String(req.body?.token || '').trim();
+  if (!/^\d{5,15}:[A-Za-z0-9_-]{30,60}$/.test(token)) throw new HttpError(400, 'VALIDATION', 'Это не похоже на токен. Он выглядит так: 1234567890:AAH…, скопируйте его из @BotFather целиком');
+  const s = await getAll();
+  let me;
+  try { me = await (await fetch(`${TG_API}/bot${token}/getMe`, { signal: AbortSignal.timeout(10000) })).json(); }
+  catch { throw new HttpError(502, 'TG', 'Не удалось связаться с Telegram, попробуйте ещё раз'); }
+  if (!me?.ok) throw new HttpError(400, 'VALIDATION', 'Telegram не принял этот токен. Проверьте, что скопировали его полностью');
+  const u = me.result.username;
+  for (const [k, name] of [['telegram_bot_username', 'бот для сотрудников'], ['telegram_client_bot_username', 'бот для клиентов'], ['report_bot_username', 'бот для отчёта']]) {
+    if (s[k] && s[k] === u) throw new HttpError(400, 'VALIDATION', `Это ${name}. Для доработок нужен отдельный новый бот`);
+  }
+  const same = s.dev_bot_token && s.dev_bot_username === u;
+  await put('dev_bot_token', token);
+  await put('dev_bot_username', u);
+  await pool.query(`DELETE FROM app_settings WHERE key IN ('dev_bot_error','dev_bot_offset'${same ? '' : ",'dev_owner_chat','dev_owner_name','dev_testers'"})`);
+  await audit(pool, req.user.id, 'settings.dev_bot', 'settings', 'dev_bot', { bot: u });
+  res.json({ ok: true, bot: u });
+}));
+r.delete('/dev-bot', wrap(async (req, res) => {
+  ownerOnly(req);
+  await pool.query("DELETE FROM app_settings WHERE key IN ('dev_bot_token','dev_bot_username','dev_bot_error','dev_bot_offset','dev_owner_chat','dev_owner_name','dev_testers','dev_link_owner','dev_link_tester')");
+  await audit(pool, req.user.id, 'settings.dev_bot_off', 'settings', 'dev_bot', {});
+  res.json({ ok: true });
+}));
+// одноразовая ссылка: o — владелец (подтверждает задачи), t — тестировщик. Действует сутки.
+r.post('/dev-bot/link', wrap(async (req, res) => {
+  ownerOnly(req);
+  const s = await getAll();
+  if (!s.dev_bot_token) throw new HttpError(409, 'NO_BOT', 'Сначала сохраните токен бота доработок');
+  const role = req.body?.role === 'owner' ? 'o' : 't';
+  const tok = crypto.randomBytes(9).toString('base64url');
+  await put(role === 'o' ? 'dev_link_owner' : 'dev_link_tester', `${tok}|${Date.now()}`);
+  res.json({ url: `https://t.me/${s.dev_bot_username}?start=${role}${tok}` });
+}));
+r.delete('/dev-bot/tester/:chat', wrap(async (req, res) => {
+  ownerOnly(req);
+  const s = await getAll();
+  await put('dev_testers', JSON.stringify(devTesters(s).filter((x) => String(x.chat) !== String(req.params.chat))));
+  res.json({ ok: true });
+}));
+// приватный репозиторий для подтверждённых задач: owner/name + токен с правом Issues и Contents (чтение и запись) только на этот репозиторий
+r.put('/dev-bot/github', wrap(async (req, res) => {
+  ownerOnly(req);
+  const repo = String(req.body?.repo || '').trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$|\/+$/g, '');
+  const token = String(req.body?.token || '').trim() || (await getAll()).dev_gh_token;
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new HttpError(400, 'VALIDATION', 'Укажите репозиторий так: имя-владельца/имя-репозитория');
+  if (!token || token.length < 20) throw new HttpError(400, 'VALIDATION', 'Вставьте токен GitHub');
+  let j;
+  try {
+    const r2 = await fetch(`https://api.github.com/repos/${repo}`, { headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'expo-cargo-devbot' }, signal: AbortSignal.timeout(10000) });
+    j = await r2.json(); if (!r2.ok) throw new HttpError(400, 'VALIDATION', r2.status === 404 ? 'Репозиторий не найден или токен не даёт к нему доступ' : `GitHub не принял токен (${r2.status})`);
+  } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(502, 'GH', 'Не удалось связаться с GitHub, попробуйте ещё раз'); }
+  if (!j.private) throw new HttpError(400, 'VALIDATION', 'Репозиторий публичный. Для задач нужен приватный: в баг-репортах бывают телефоны клиентов');
+  await put('dev_gh_repo', repo);
+  await put('dev_gh_token', token);
+  await audit(pool, req.user.id, 'settings.dev_github', 'settings', 'dev_bot', { repo });
+  res.json({ ok: true, repo });
+}));
+r.delete('/dev-bot/github', wrap(async (req, res) => {
+  ownerOnly(req);
+  await pool.query("DELETE FROM app_settings WHERE key IN ('dev_gh_repo','dev_gh_token')");
+  res.json({ ok: true });
+}));
+
 // данные для личного кабинета клиента: адрес склада в Китае, адрес/телефон/часы склада в Астане. Пустое поле — блок в кабинете скрыт.
 const CAB_KEYS = { china_address: 3000, wh_address: 300, wh_phone: 60, wh_hours: 120, wh_map: 500 };
 r.get('/cabinet', wrap(async (req, res) => {
