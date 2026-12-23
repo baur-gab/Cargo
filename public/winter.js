@@ -33,12 +33,12 @@ html[data-theme=dark] #wnt-drift path:nth-of-type(2){fill:#a9bbe3}html[data-them
 /* ночная панорама Астана — Китай за сугробами (фото Unsplash, см. public/winter/SOURCES.md) */
 #wnt-sky{display:none}
 html.winter #wnt-sky{display:block;position:fixed;left:0;right:0;bottom:40px;width:100%;aspect-ratio:780/460;pointer-events:none;z-index:0;--sky:url(/winter/sky-m.webp);--tw:url(/winter/tower-m.webp)}
-/* светлая тема: векторные силуэты (public/winter/skyline.js) вместо ночных фото */
+/* светлая тема: зимние фото — ЭКСПО (Нур Алем) слева, Запретный город справа (public/winter/light-*.webp, выбор владельца 2026-12-23) */
 html.winter:not([data-theme=dark]) #wnt-sky{display:none}
 #wnt-lsky{display:none}
 html.winter:not([data-theme=dark]) #wnt-lsky{display:block;position:fixed;left:0;right:0;bottom:52px;height:380px;pointer-events:none;z-index:0}
 @media (max-width:699px){html.winter:not([data-theme=dark]) #wnt-lsky{bottom:56px;height:230px}}
-#wnt-lsky svg{width:100%;height:100%;display:block}
+#wnt-lsky img{width:100%;height:100%;display:block;object-fit:cover;object-position:50% 100%}
 #wnt-sky>*{position:absolute;inset:0}
 #wnt-sky .b{background:var(--sky) 50% 100%/100% 100% no-repeat}
 #wnt-sky .g{background:var(--sky) 50% 100%/100% 100% no-repeat;filter:blur(7px) brightness(1.7) saturate(1.2);opacity:.25;animation:wsglow 6s ease-in-out infinite alternate}
@@ -154,15 +154,11 @@ html.winter #wnt-sky{--tx:87.95%;--ty:36.3%;--tww:11.28%;--twh:51.3%;--sx:38.46%
     root.appendChild(d); setTimeout(() => d.remove(), 1700);
   }
 
-  // векторные силуэты для светлой темы: скрипт грузится один раз, перерисовка при смене телефон/компьютер
-  let skyNarrow = null;
+  // зимние фото для светлой темы: на телефоне — отдельный кадр, на компьютере — панорама ЭКСПО + Запретный город
   function lightSky() {
     const box = document.getElementById('wnt-lsky'); if (!box) return;
-    const draw = () => { skyNarrow = innerWidth < 700; box.innerHTML = window.wntSkyline(); };
-    if (window.wntSkyline) return draw();
-    const sc = document.createElement('script'); sc.src = '/winter/skyline.js?v=1'; sc.onload = draw; document.head.appendChild(sc);
+    box.innerHTML = '<picture><source media="(max-width:699px)" srcset="/winter/light-m.webp?v=1"><img src="/winter/light-d.webp?v=1" alt="" decoding="async"></picture>';
   }
-  addEventListener('resize', () => { if (skyNarrow !== null && (innerWidth < 700) !== skyNarrow) lightSky(); });
 
   function on() {
     if (root) return;
