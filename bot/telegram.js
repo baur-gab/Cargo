@@ -484,19 +484,11 @@ async function clientDebtText(mine) {
   const t = await fin.getTariff();
   return `💰 ${total > 0 ? `К оплате: <b>${tenge(total)}</b>` : 'Долга нет'}\n\n${lines.join('\n')}${t ? `\n\nТариф: ${tenge(t)} за 1 кг. Оплатить можно при получении товара.` : ''}`;
 }
-async function clientHistoryText(chat) {
-  const { rows } = await pool.query(
-    `SELECT * FROM (
-       SELECT p.received_at at, 'in' k, p.track, NULL::numeric amount, c.code FROM parcels p JOIN clients c ON c.id=p.client_id WHERE c.telegram_chat_id=$1 AND p.received_at IS NOT NULL AND p.received_at >= now() - interval '3 months'
-       UNION ALL SELECT p.issued_at, 'out', p.track, NULL, c.code FROM parcels p JOIN clients c ON c.id=p.client_id WHERE c.telegram_chat_id=$1 AND p.issued_at IS NOT NULL AND p.issued_at >= now() - interval '3 months'
-       UNION ALL SELECT w.created_at, 'w', w.weight_kg::text, w.amount, c.code FROM weighings w JOIN clients c ON c.id=w.client_id WHERE c.telegram_chat_id=$1 AND w.created_at >= now() - interval '3 months'
-       UNION ALL SELECT y.created_at, CASE WHEN y.method='discount' THEN 'disc' ELSE 'pay' END, NULL, y.amount, c.code FROM payments y JOIN clients c ON c.id=y.client_id WHERE c.telegram_chat_id=$1 AND y.created_at >= now() - interval '3 months'
-     ) x ORDER BY at DESC LIMIT 60`, [chat]);
-  const transit = (await pool.query(`SELECT count(*)::int n FROM parcels p JOIN clients c ON c.id=p.client_id WHERE c.telegram_chat_id=$1 AND p.status='in_transit'`, [chat])).rows[0].n;
-  if (!rows.length) return `За последние 3 месяца событий нет.${transit ? `\n\nВ пути (ещё не пришли на склад): ${transit} шт.` : ''}`;
-  const t = { in: (x) => `📥 Пришёл на склад: <code>${esc(x.track)}</code>`, out: (x) => `✅ Выдан: <code>${esc(x.track)}</code>`,
-    w: (x) => `⚖️ Взвешено ${Number(x.track).toLocaleString('ru-RU')} кг${x.amount != null ? ` — ${tenge(x.amount)}` : ''}`, pay: (x) => `💳 Оплата ${tenge(x.amount)}`, disc: (x) => `🏷 Скидка ${tenge(x.amount)}` };
-  return `🕘 История за последние 3 месяца:\n\n${rows.map((x) => `${dmy(x.at)} · ${t[x.k](x)}`).join('\n')}${transit ? `\n\nВ пути (ещё не пришли на склад): ${transit} шт.` : ''}`;
+async function clientHistoryText(mine) {
+  const rows = await tracks.clientHistory(mine.map((c) => c.id));
+  if (!rows.length) return 'За последние 3 месяца поступлений и выдач не было.';
+  const t = { in: '📥 Пришёл на склад', out: '✅ Выдан' };
+  return `🕘 История за последние 3 месяца:\n\n${rows.map((x) => `${dmy(x.at)} · ${t[x.k]}: <code>${esc(x.track)}</code>`).join('\n')}`;
 }
 
 async function clientsOf(chat) {
@@ -649,7 +641,7 @@ async function handleClient(msg) {
     const lines = rows.slice(0, 50).map((p) => `<code>${esc(p.track)}</code> · ${new Date(p.received_at).toLocaleDateString('ru-RU')}${p.branch ? ' · ' + esc(p.branch) : ''}`);
     return send(chat, `📦 Ждут вас на складе: <b>${rows.length} шт.</b>\n\n${lines.join('\n')}${rows.length > 50 ? `\n…и ещё ${rows.length - 50}` : ''}`, CLIENT_KB);
   }
-  if (/истори|\/history/i.test(text)) return send(chat, await clientHistoryText(chat), CLIENT_KB);
+  if (/истори|\/history/i.test(text)) return send(chat, await clientHistoryText(mine), CLIENT_KB);
   if (text === PW_BTN || /парол|\/password/i.test(text)) {
     const rows = mine.map((c) => [{ text: `🔑 Новый пароль для EXPO${c.code}`, callback_data: `pw:${c.id}` }]);
     return send(chat, `Сброс пароля от личного кабинета ${CABINET}\n\nНажмите кнопку — я пришлю новый пароль, старый перестанет работать.`, kb(rows));

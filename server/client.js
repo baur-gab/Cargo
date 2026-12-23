@@ -22,7 +22,7 @@ r.post('/auth/login', wrap(async (req, res) => {
   res.json({ token: sign({ kind: 'client', id: c.id, code: c.code }), client: { code: c.code, name: `${c.first_name}` }, pw_temp: !!c.pw_temp });
 }));
 
-const { normTrack, SELF, addClientTrack } = require('./tracks');
+const { normTrack, SELF, addClientTrack, clientHistory } = require('./tracks');
 
 // регистрация на сайте: имя, телефон, пароль → следующий свободный код EXPO (как при регистрации в боте)
 const { normPhone, fmtPhone } = require('./phone');
@@ -88,6 +88,8 @@ r.get('/parcels', wrap(async (req, res) => {
       ORDER BY (p.status='on_stock') DESC, (p.status='in_transit') DESC, p.id DESC LIMIT 500`, [req.user.id, SELF]);
   res.json(rows);
 }));
+// история за 3 месяца: только поступление на склад и выдача
+r.get('/history', wrap(async (req, res) => res.json(await clientHistory([req.user.id], 300))));
 // заказы клиента по месяцам за год: сколько пришло на склад и сколько получено
 r.get('/monthly', wrap(async (req, res) => {
   const { rows } = await pool.query(
