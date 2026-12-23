@@ -36,9 +36,10 @@ html.winter #wnt-sky{display:block;position:fixed;left:0;right:0;bottom:40px;wid
 /* светлая тема: зимние фото — ЭКСПО (Нур Алем) слева, Запретный город справа (public/winter/light-*.webp, выбор владельца 2026-12-23) */
 html.winter:not([data-theme=dark]) #wnt-sky{display:none}
 #wnt-lsky{display:none}
-html.winter:not([data-theme=dark]) #wnt-lsky{display:block;position:fixed;left:0;right:0;bottom:52px;height:380px;pointer-events:none;z-index:0}
-@media (max-width:699px){html.winter:not([data-theme=dark]) #wnt-lsky{bottom:56px;height:230px}}
-#wnt-lsky img{width:100%;height:100%;display:block;object-fit:cover;object-position:50% 100%}
+/* высота по ширине экрана — кадр виден целиком на любом мониторе (2880×690 на ПК, 780×460 на телефоне) */
+html.winter:not([data-theme=dark]) #wnt-lsky{display:block;position:fixed;left:0;right:0;bottom:52px;height:calc(100vw * 690 / 2880);pointer-events:none;z-index:0}
+@media (max-width:699px){html.winter:not([data-theme=dark]) #wnt-lsky{bottom:56px;height:calc(100vw * 460 / 780)}}
+#wnt-lsky img{width:100%;height:100%;display:block;object-fit:contain;object-position:50% 100%}
 #wnt-sky>*{position:absolute;inset:0}
 #wnt-sky .b{background:var(--sky) 50% 100%/100% 100% no-repeat}
 #wnt-sky .g{background:var(--sky) 50% 100%/100% 100% no-repeat;filter:blur(7px) brightness(1.7) saturate(1.2);opacity:.25;animation:wsglow 6s ease-in-out infinite alternate}
