@@ -276,9 +276,9 @@ function areaChart(series) {
     <defs>${grad('gIn', '#2f6bff')}${grad('gOut', '#12a37a')}</defs>${grid}${lab}${area('received', '#2f6bff', 'gIn')}${area('issued', '#12a37a', 'gOut')}${hits}</svg>`;
 }
 function donut(c) {
-  // «Ожидается» — трек добавил сам клиент, файла из Китая ещё нет; «В пути» — остальные in_transit
+  // 3 статуса (решение владельца 2026-12-23): «В пути» (в т.ч. треки, добавленные клиентами), «На складе», «Выдано»
   const exp = c.expected || 0;
-  const parts = [['Ожидается', exp, '#8a94a6'], ['В пути', c.in_transit - exp, '#2f6bff'], ['На складе', c.on_stock, '#f5b44a'], ['Выдано', c.issued, '#12a37a']];
+  const parts = [['В пути', c.in_transit, '#2f6bff'], ['На складе', c.on_stock, '#f5b44a'], ['Выдано', c.issued, '#12a37a']];
   const tot = parts.reduce((a, b) => a + b[1], 0) || 1; let acc = 0; const R = 70, C = 2 * Math.PI * R;
   const arcs = parts.map(([, v, col]) => { const len = (v / tot) * C; const a = `<circle r="${R}" cx="90" cy="90" fill="none" stroke="${col}" stroke-width="26" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-acc}" transform="rotate(-90 90 90)"/>`; acc += len; return a; }).join('');
   // точки легенды — тоже svg с тем же цветом, чтобы в тёмной теме цвет менялся так же, как у кольца
@@ -290,7 +290,7 @@ function donut(c) {
   <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
     ${kpi('Принято сегодня', c.recv_today)}${kpi('Выдано сегодня', c.iss_today)}
     ${kpi('Клиентов ждут выдачи', c.clients_waiting)}${kpi('Не взвешено на складе', c.unweighed)}
-    ${kpi('Лежат больше 14 дней', c.stale14, true)}${kpi('Ожидается (добавили клиенты)', exp)}
+    ${kpi('Лежат больше 14 дней', c.stale14, true)}${kpi('В пути, добавили клиенты', exp)}
   </div>`;
 }
 const spark = (c) => `<svg class="spark" width="90" height="36" viewBox="0 0 90 36" aria-hidden="true">${[8, 14, 12, 20, 26, 34].map((h, i) => `<rect x="${i * 15}" y="${36 - h}" width="9" rx="3" height="${h}" fill="${c}" opacity="${0.35 + i * 0.13}"/>`).join('')}</svg>`;

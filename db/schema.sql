@@ -338,3 +338,14 @@ WITH m AS (
  d AS (DELETE FROM parcels s USING m WHERE s.id=m.sid RETURNING s.import_id),
  di AS (DELETE FROM imports i WHERE i.id IN (SELECT import_id FROM d) AND i.filename='Кабинет клиента')
 SELECT track FROM u;
+
+-- 2026-12-23: единый формат телефонов «8 7XX XXX XX XX» (решение владельца). Каждый запуск приводит к нему все номера,
+-- которые распознаются как 11-значный номер (с +7/7/8 в начале или 10 цифр без кода). Остальные не трогаем.
+UPDATE clients c SET phone = substr(d,1,1)||' '||substr(d,2,3)||' '||substr(d,5,3)||' '||substr(d,8,2)||' '||substr(d,10,2)
+  FROM (SELECT id, CASE WHEN length(x)=11 AND left(x,1) IN ('7','8') THEN '8'||substr(x,2) WHEN length(x)=10 THEN '8'||x END d
+          FROM (SELECT id, regexp_replace(phone,'\D','','g') x FROM clients) q) n
+ WHERE n.id=c.id AND n.d IS NOT NULL
+   AND c.phone <> substr(d,1,1)||' '||substr(d,2,3)||' '||substr(d,5,3)||' '||substr(d,8,2)||' '||substr(d,10,2);
+
+-- 2026-12-23: временный пароль из 4 цифр (выдаёт бот). После входа с ним кабинет сразу просит придумать новый.
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS pw_temp boolean NOT NULL DEFAULT false;
