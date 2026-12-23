@@ -171,6 +171,12 @@ function parcelsCard(full){
   <form class="add" id="addf"><input id="addt" placeholder="${tr('Добавить трек-код заранее')}" autocomplete="off" autocapitalize="characters"><button class="btn sec">➕</button></form><div id="addm" style="margin-top:8px"></div>
   <small class="mut">${tr('Добавьте трек-код, как только продавец отправит товар: вы будете видеть его в списке, а на складе он сразу найдёт вас.')}</small></div>`;
 }
+// история за 3 месяца: только поступление на склад и выдача (задача №2 из бота доработок)
+let histAll=false;
+function historyCard(){const h=D.history||[],list=histAll?h:h.slice(0,10);
+ return `<div class="card"><h3>${tr('История за 3 месяца')} <span class="badge">${h.length}</span></h3>
+  ${list.map(x=>`<div class="pk"><div class="ic">${x.k==='in'?'📥':'✅'}</div><div class="t"><b>${esc(x.track)}</b><small>${tr(x.k==='in'?'Поступил на склад':'Выдан')}</small></div><small class="mut">${dd(x.at)}</small></div>`).join('')||`<div class="empty">${tr('За последние 3 месяца поступлений и выдач не было')}</div>`}
+  ${h.length>10&&!histAll?`<button class="btn sec" id="hall" style="margin-top:8px;width:100%">${tr('Показать всё')} (${h.length})</button>`:''}</div>`}
 function chinaCard(){const a=D.me.cab.china_address;if(!a)return'';const full=a.replace(/\{код\}/gi,String(D.me.code)).replace(/\{телефон\}/gi,D.me.phone||'');
  return `<div class="card c-addr"><h3>${tr('Мой адрес склада в Китае')}</h3><div class="addr" id="cn">${esc(full)}</div>
   <div class="btns" style="margin-top:0"><button class="btn" id="cpa">${tr('📋 Скопировать адрес')}</button></div></div>`}
@@ -222,7 +228,7 @@ function view(){
    ${chartCard()}
   </div>`}
  if(tab==='feedback')return feedbackView();
- if(tab==='parcels')return `<div class="grid fade">${parcelsCard(true)}</div>`;
+ if(tab==='parcels')return `<div class="grid fade">${parcelsCard(true)}${historyCard()}</div>`;
  if(tab==='store')return `<div class="grid two fade">${chinaCard()}${warehouseCard()}${!c.china_address&&!c.wh_address&&!c.wh_phone?'<div class="card empty">'+tr('Адрес склада скоро появится здесь')+'</div>':''}</div>`;
  return `<div class="grid two fade"><div class="grid"><div class="card"><h3>${tr('Профиль')}</h3><form class="pk" id="nmf"><div class="t"><small>${tr('Имя')}</small><input id="nm" value="${esc(me.first_name)}" placeholder="${tr('Напишите ваше имя')}" autocomplete="name" style="margin-top:4px"></div><button class="btn sec" style="align-self:flex-end">${tr('Сохранить')}</button></form><div id="nmm"></div><div class="pk"><div class="t"><small>${tr('Телефон')}</small><b style="font-family:inherit">${esc(me.phone)||'—'}</b></div></div><div class="pk"><div class="t"><small>${tr('Личный код')}</small><b style="font-family:inherit">EXPO${me.code}</b></div></div></div>${tgCard()}</div>
   <div class="grid"><div class="card"><h3>${tr('Сменить пароль')}</h3><form id="pwf" style="display:grid;gap:8px"><label class="f">${tr('Текущий пароль')}<input id="pwo" type="password" required autocomplete="current-password"></label><label class="f">${tr('Новый пароль')}<input id="pwn" type="password" required minlength="6" autocomplete="new-password"></label><button class="btn">${tr('Сохранить')}</button><div id="pwm"></div></form></div>
@@ -262,6 +268,7 @@ function bind(){
  const out=()=>{tok=null;localStorage.removeItem('ctok');login()};$('#o2').onclick=out;if($('#o'))$('#o').onclick=out;
  if($('#cpc'))$('#cpc').onclick=(e)=>copy('EXPO'+D.me.code,e.currentTarget);
  if($('#cpa'))$('#cpa').onclick=(e)=>copy($('#cn').textContent,e.currentTarget);
+ if($('#hall'))$('#hall').onclick=()=>{histAll=true;paint()};
  if($('#q'))$('#q').oninput=(e)=>{q=e.target.value;const pos=e.target.selectionStart;paint();const i=$('#q');i.focus();i.setSelectionRange(pos,pos)};
  if($('#addf'))$('#addf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/tracks',{track:$('#addt').value});await load();$('#addm').innerHTML=r.in_transit?`<div class="msg ok">${tr('Нашли в отправке из Китая: <b>{x}</b> — статус «В пути»',{x:esc(r.track)})}</div>`:`<div class="msg ok">${tr('Добавлен: <b>{x}</b>',{x:esc(r.track)})}</div>`}catch(x){$('#addm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm(tr('Удалить трек-код {x} из своего списка?',{x:b.dataset.del})))return;try{await api('/tracks/delete',{track:b.dataset.del});await load()}catch(x){alert(x.message)}});
@@ -281,7 +288,7 @@ async function connectTg(e){
   $('#tgr').onclick=load;
  }catch(x){if(w)w.close();if($('#tgm'))$('#tgm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`;else alert(x.message)}
 }
-async function load(){const [me,parcels,monthly]=await Promise.all([api('/me'),api('/parcels'),api('/monthly').catch(()=>null)]);D={me,parcels,monthly};if(me.theme&&me.theme!==document.documentElement.dataset.theme)applyTheme(me.theme);
+async function load(){const [me,parcels,monthly,history]=await Promise.all([api('/me'),api('/parcels'),api('/monthly').catch(()=>null),api('/history').catch(()=>[])]);D={me,parcels,monthly,history};if(me.theme&&me.theme!==document.documentElement.dataset.theme)applyTheme(me.theme);
  if(langPicked){langPicked=false;if(me.lang!==i18n.lang){me.lang=i18n.lang;api('/lang',{lang:i18n.lang}).catch(()=>{})}}else if(me.lang&&me.lang!==i18n.lang)i18n.set(me.lang);
  paint()}
 async function main(){ // главная всегда открывает кабинет клиента; сотрудники входят по ссылке «Я сотрудник» (/admin)
