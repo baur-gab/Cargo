@@ -349,3 +349,6 @@ UPDATE clients c SET phone = substr(d,1,1)||' '||substr(d,2,3)||' '||substr(d,5,
 
 -- 2026-12-23: временный пароль из 4 цифр (выдаёт бот). После входа с ним кабинет сразу просит придумать новый.
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS pw_temp boolean NOT NULL DEFAULT false;
+
+-- 2026-12-23: тема кабинета клиента (light/dark) хранится в профиле, одна на всех устройствах
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS theme text;
