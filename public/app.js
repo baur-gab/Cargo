@@ -440,7 +440,7 @@ VIEWS.clients = async (el) => {
     e.preventDefault();
     try {
       const c = await api('POST', '/clients', { first_name: $('#fn').value, phone: $('#ph').value, code: $('#mc')?.value || undefined, branch_id: brVal() || undefined });
-      $('#nm').innerHTML = `<div class="msg ok">Клиент зарегистрирован. Личный код: <b class="big">${c.code}</b><br>Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b> · вход на главной странице сайта</div>`;
+      $('#nm').innerHTML = `<div class="msg ok">Клиент зарегистрирован. Личный код: <b class="big">${c.code}</b><br>${c.initial ? 'Вход в кабинет: телефон и первичный пароль («Регистрация» → «Действующий клиент»), потом клиент придумает свой' : `Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b> · вход на главной странице сайта`}</div>`;
       $('#nf').reset(); list();
     } catch (err) { msg($('#nm'), err.message); }
   });
@@ -1953,6 +1953,7 @@ VIEWS.settings = async (el) => {
   head('Настройки', 'Приёмка и резервные копии базы');
   const s = await autoSettings();
   const cab = await api('GET', '/settings/cabinet').catch(() => ({}));
+  s.ip_set = S.user.role === 'owner' ? (await api('GET', '/settings/initial-password').catch(() => ({}))).set : false;
   const mb = (n) => (n / 1048576).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' МБ';
   el.innerHTML = `<div class="card"><h3>Проверка трек-кода при приёмке</h3>
     <p class="hint">Если включено, принять можно только трек-код, который уже есть в «Импорте отправлений». Если выключено, новый трек-код заводится в базу прямо при приёмке.</p>
@@ -1966,6 +1967,10 @@ VIEWS.settings = async (el) => {
       <p class="hint" style="margin:0">Напишите <b>{код}</b> там, где нужен номер клиента (например, «EXPO {код}» → «EXPO 1849»), и <b>{телефон}</b> там, где нужен его телефон.</p>
       <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><label class="f">Адрес склада в Астане<input id="cbw" value="${esc(cab.wh_address)}" placeholder="ул. …, 1"></label><label class="f">Телефон склада<input id="cbp" value="${esc(cab.wh_phone)}" placeholder="8 7XX XXX XX XX"></label><label class="f">Часы работы<input id="cbh" value="${esc(cab.wh_hours)}" placeholder="Пн–Сб 10:00–20:00"></label><label class="f">Ссылка на карту (2ГИС, необязательно)<input id="cbm" value="${esc(cab.wh_map)}" placeholder="https://2gis.kz/…"></label></div>
       <div><button class="btn sec" id="cbsv">Сохранить</button> <a class="btn sec" href="/" target="_blank" rel="noopener">Открыть кабинет</a></div><div id="cbmm"></div></div></div>
+    ${S.user.role === 'owner' ? `<div class="card"><h3>Первичный пароль клиентов</h3>
+    <p class="hint">Этот пароль получают клиенты, которых вы заводите сами: при приёмке, в «Клиенты» и импортом из Excel. Клиент входит на сайте через «Регистрация» → «Действующий клиент» по телефону и этому паролю, а потом сразу придумывает свой. Пароль хранится зашифрованным, посмотреть его потом нельзя.</p>
+    <div class="list"><div class="msg ${s.ip_set ? 'ok' : 'wr'}" id="ipst">${s.ip_set ? 'Первичный пароль задан' : 'Не задан: новым клиентам выдаётся случайный пароль'}</div>
+      <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><label class="f">${s.ip_set ? 'Новый первичный пароль' : 'Первичный пароль'}<input id="ipw" type="text" autocomplete="off" spellcheck="false" placeholder="не короче 6 символов"></label><button class="btn sec" id="ips" style="align-self:end">Сохранить</button>${s.ip_set ? '<button class="btn sec" id="ipd" style="align-self:end">Отключить</button>' : ''}</div><div id="ipm"></div></div></div>` : ''}
     <div class="card"><h3>Резервные копии базы</h3>
     <p class="hint">Раз в сутки, пока компьютер включён, сайт сам сохраняет копию всей базы (клиенты, посылки, взвешивания, оплаты). Если компьютер был выключен, копия сделается при следующем запуске. Старые копии удаляются, остаются последние.</p>
     ${s.backup_error ? `<div class="msg er">Последняя попытка не удалась: ${esc(s.backup_error)}</div>` : ''}
@@ -1975,6 +1980,8 @@ VIEWS.settings = async (el) => {
     <div class="tbl" style="margin-top:12px"><table><thead><tr><th>Файл</th><th>Когда</th><th>Размер</th></tr></thead><tbody>${s.backups.map((b) => `<tr><td class="mono">${esc(b.name)}</td><td>${dt(b.at)}</td><td>${mb(b.size)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">Пока нет</td></tr>'}</tbody></table></div></div>`;
   $('#rsv').onclick = act(async () => { try { await api('PUT', '/settings/auto', { receive_require_import: $('#ri').checked, receive_auto_create: $('#rac').checked }); msg($('#rim'), 'Сохранено', 'ok'); } catch (e) { msg($('#rim'), e.message); } });
   $('#cbsv').onclick = act(async () => { try { await api('PUT', '/settings/cabinet', { china_address: $('#cba').value, wh_address: $('#cbw').value, wh_phone: $('#cbp').value, wh_hours: $('#cbh').value, wh_map: $('#cbm').value }); msg($('#cbmm'), 'Сохранено', 'ok'); } catch (e) { msg($('#cbmm'), e.message); } });
+  if ($('#ips')) $('#ips').onclick = act(async () => { try { if (!$('#ipw').value) return msg($('#ipm'), 'Введите пароль'); await api('PUT', '/settings/initial-password', { password: $('#ipw').value }); VIEWS.settings(el); } catch (e) { msg($('#ipm'), e.message); } });
+  if ($('#ipd')) $('#ipd').onclick = act(async () => { if (!confirm('Отключить первичный пароль? Новые клиенты будут получать случайный пароль.')) return; await api('PUT', '/settings/initial-password', { password: '' }); VIEWS.settings(el); });
   $('#bs').onclick = act(async () => { try { await api('PUT', '/settings/auto', { backup_keep: $('#bk').value }); msg($('#bm'), 'Сохранено', 'ok'); } catch (e) { msg($('#bm'), e.message); } });
   $('#bn').onclick = act(async () => { $('#bn').disabled = true; msg($('#bm'), 'Сохраняю…', 'wr'); try { await api('POST', '/settings/backup-now'); VIEWS.settings(el); } catch (e) { msg($('#bm'), e.message); $('#bn').disabled = false; } });
 };

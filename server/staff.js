@@ -28,6 +28,7 @@ const normTrack = (s) => {
   return t.replace(/[^A-Z0-9-]/g, '');
 };
 const OWNER = 'owner', BA = 'branch_admin', WH = 'warehouse';
+const { clientPassword } = require('./initpw');
 const genPassword = () => crypto.randomBytes(4).toString('hex');
 
 // ---------- auth ----------
@@ -204,7 +205,7 @@ r.post('/clients', wrap(async (req, res) => {
     manual = Number(manualRaw);
   }
   const b = branchOf(req, branch_id) || await defaultBranch();
-  const password = genPassword();
+  const pw = await clientPassword(pool);
   const client = await tx(async (c) => {
     let code;
     if (manual) {
@@ -220,12 +221,12 @@ r.post('/clients', wrap(async (req, res) => {
       }
     }
     const { rows } = await c.query(
-      'INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,code,first_name,last_name,phone',
-      [code, first_name.trim(), '', fmtPhone(phone), bcrypt.hashSync(password, 10), b]);
+      'INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,pw_temp) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id,code,first_name,last_name,phone',
+      [code, first_name.trim(), '', fmtPhone(phone), pw.hash, b, pw.temp]);
     await audit(c, req.user.id, 'client.create', 'client', rows[0].id, { code, manual_code: !!manual });
     return rows[0];
   });
-  res.json({ ...client, password });
+  res.json({ ...client, password: pw.plain, initial: pw.temp });
 }));
 
 r.patch('/clients/:id', roles(OWNER, BA), wrap(async (req, res) => {
@@ -375,13 +376,14 @@ r.post('/clients/import', roles(OWNER), upload.single('file'), wrap(async (req, 
   errors.sort((a, b2) => a.row - b2.row);
   const summary = { total: table.length - start, ok: fresh.length, skipped: errors.length, errors: errors.slice(0, 300), preview: fresh.slice(0, 10) };
   if (dry) return res.json({ ...summary, dry: true });
+  const init = await clientPassword(pool, 4);
   await tx(async (c) => {
     for (const g of fresh) {
-      await c.query('INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,$2,$3,$4,$5,$6)',
-        [g.code, g.first, '', g.phone, bcrypt.hashSync(genPassword(), 4), branch]);
+      await c.query('INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,pw_temp) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [g.code, g.first, '', g.phone, init.temp ? init.hash : bcrypt.hashSync(genPassword(), 4), branch, init.temp]);
     }
-    // новые коды продолжаются после самого большого загруженного, старые номера не переиспользуются
-    await c.query(`UPDATE counters SET last_value=GREATEST(last_value,(SELECT COALESCE(max(code),0) FROM clients)) WHERE name='client_code'`);
+    // счётчик кодов не трогаем: новые клиенты получают следующий свободный номер после счётчика, занятые пропускаются.
+    // Раньше счётчик прыгал на самый большой код из файла (например 9999 → новые с 10000).
     await audit(c, req.user.id, 'client.import', 'client', '', { file: req.file.originalname, ok: fresh.length, skipped: errors.length });
   });
   res.json(summary);
@@ -614,8 +616,9 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
     const autoPhone = normPhone(req.body.phone);
     let created = false;
     if (!cl && req.body.auto_create && code >= 1 && code <= 9999 && await autoCreateOn(c)) {
-      cl = (await c.query(`INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,'','',$2,$3,$4)
-        ON CONFLICT (code) DO NOTHING RETURNING id,code,first_name,last_name,active`, [code, autoPhone.length === 11 ? fmtPhone(autoPhone) : '', bcrypt.hashSync(genPassword(), 8), branch])).rows[0]
+      const pw = await clientPassword(c, 8);
+      cl = (await c.query(`INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,pw_temp) VALUES ($1,'','',$2,$3,$4,$5)
+        ON CONFLICT (code) DO NOTHING RETURNING id,code,first_name,last_name,active`, [code, autoPhone.length === 11 ? fmtPhone(autoPhone) : '', pw.hash, branch, pw.temp])).rows[0]
         || (await c.query('SELECT id,code,first_name,last_name,active FROM clients WHERE code=$1', [code])).rows[0];
       created = true;
       await audit(c, req.user.id, 'client.create', 'client', cl.id, { code, manual_code: true, auto_created: true, phone: autoPhone.length === 11 ? fmtPhone(autoPhone) : '' });
