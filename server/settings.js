@@ -250,6 +250,22 @@ r.delete('/dev-bot/github', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// первичный пароль для клиентов, которых заводят сотрудники (хранится только хеш; только главный администратор)
+const { KEY: INIT_PW } = require('./initpw');
+const bcryptjs = require('bcryptjs');
+r.get('/initial-password', wrap(async (req, res) => {
+  res.json({ set: !!(await getAll())[INIT_PW] });
+}));
+r.put('/initial-password', wrap(async (req, res) => {
+  ownerOnly(req);
+  const p = String(req.body?.password || '');
+  if (!p) { await pool.query('DELETE FROM app_settings WHERE key=$1', [INIT_PW]); await audit(pool, req.user.id, 'settings.initial_password_off', 'settings', 'initial_password', {}); return res.json({ ok: true, set: false }); }
+  if (p.length < 6) throw new HttpError(400, 'VALIDATION', 'Первичный пароль — не короче 6 символов');
+  await put(INIT_PW, bcryptjs.hashSync(p, 10));
+  await audit(pool, req.user.id, 'settings.initial_password', 'settings', 'initial_password', {});
+  res.json({ ok: true, set: true });
+}));
+
 // данные для личного кабинета клиента: адрес склада в Китае, адрес/телефон/часы склада в Астане. Пустое поле — блок в кабинете скрыт.
 const CAB_KEYS = { china_address: 3000, wh_address: 300, wh_phone: 60, wh_hours: 120, wh_map: 500 };
 r.get('/cabinet', wrap(async (req, res) => {
