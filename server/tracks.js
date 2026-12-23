@@ -43,14 +43,12 @@ async function addClientTrack(clientId, code, raw) {
   return { ok: true, track };
 }
 
-// история клиента за 3 месяца (кабинет и клиентский бот): только поступление на склад и выдача,
-// без взвешиваний, оплат и скидок (решение владельца 2026-12-23, задача №2 из бота доработок)
+// история клиента за 3 месяца (кабинет и клиентский бот): только выданные посылки; то, что в пути и на складе,
+// клиент видит в «Мои посылки» (задачи №2 и №3 из бота доработок, 2026-12-23)
 async function clientHistory(ids, limit = 60) {
   const { rows } = await pool.query(
-    `SELECT at, k, track FROM (
-       SELECT id, received_at at, 'in' k, track FROM parcels WHERE client_id=ANY($1) AND received_at >= now() - interval '3 months'
-       UNION ALL SELECT id, issued_at, 'out', track FROM parcels WHERE client_id=ANY($1) AND issued_at >= now() - interval '3 months'
-     ) x ORDER BY at DESC, k DESC, id DESC LIMIT $2`, [ids, limit]);
+    `SELECT issued_at at, track FROM parcels WHERE client_id=ANY($1) AND status='issued' AND issued_at >= now() - interval '3 months'
+      ORDER BY issued_at DESC, id DESC LIMIT $2`, [ids, limit]);
   return rows;
 }
 

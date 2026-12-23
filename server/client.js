@@ -88,7 +88,7 @@ r.get('/parcels', wrap(async (req, res) => {
       ORDER BY (p.status='on_stock') DESC, (p.status='in_transit') DESC, p.id DESC LIMIT 500`, [req.user.id, SELF]);
   res.json(rows);
 }));
-// история за 3 месяца: только поступление на склад и выдача
+// история за 3 месяца: только выданные посылки
 r.get('/history', wrap(async (req, res) => res.json(await clientHistory([req.user.id], 300))));
 // заказы клиента по месяцам за год: сколько пришло на склад и сколько получено
 r.get('/monthly', wrap(async (req, res) => {
