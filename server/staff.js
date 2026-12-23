@@ -16,10 +16,11 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 // трек-код: только A-Z 0-9 -. USB-сканер при русской раскладке печатает буквы кириллицей по тем же клавишам
 // (JT… → ОЕ…), поэтому строку целиком на кириллице переводим по раскладке. Если кириллица смешана с латиницей
 // (скопировано из Excel), это похожие буквы: С → C, Т → T и т. д.
+const { kzFix } = require('./kzlayout');
 const RU_KEYS = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', EN_KEYS = 'QWERTYUIOPASDFGHJKLZXCVBNM';
 const HOMO = { А: 'A', В: 'B', Е: 'E', Ё: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J' };
 const normTrack = (s) => {
-  let t = String(s ?? '').normalize('NFKC').toUpperCase();
+  let t = kzFix(String(s ?? '').normalize('NFKC')).toUpperCase();
   if (/[А-ЯЁІЈ]/.test(t) && /\d/.test(t)) { // только похожее на трек-код (с цифрами), не заголовок «Трек-код»
     const mixed = /[A-Z]/.test(t);
     t = [...t].map((ch) => (mixed ? HOMO[ch] : EN_KEYS[RU_KEYS.indexOf(ch)]) ?? ch).join('');
