@@ -7,6 +7,7 @@ const { pool, tx, audit, clientBotUsername } = require('./db');
 const { sign, staff, roles, HttpError, checkLoginLimit, loginFailed, loginOk } = require('./auth');
 const fin = require('./finance');
 const photos = require('./photos');
+const { normPhone, fmtPhone } = require('./phone');
 
 const r = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -192,6 +193,7 @@ r.post('/clients', wrap(async (req, res) => {
   const { phone, branch_id } = req.body;
   const first_name = String(req.body.first_name ?? '').trim(); // имя необязательно (решение владельца 2026-12-20)
   if (!phone) throw new HttpError(400, 'VALIDATION', 'Заполните телефон');
+  if (normPhone(phone).length !== 11) throw new HttpError(400, 'VALIDATION', 'Телефон в виде 8 7XX XXX XX XX');
   // код вручную (временно, для тестов): только главный администратор, 3–4 цифры как в EXPO-коде
   const manualRaw = String(req.body.code ?? '').trim().toUpperCase().replace(/^EXP[OО0]?\s*/, '');
   let manual = null;
@@ -218,7 +220,7 @@ r.post('/clients', wrap(async (req, res) => {
     }
     const { rows } = await c.query(
       'INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,code,first_name,last_name,phone',
-      [code, first_name.trim(), '', phone.trim(), bcrypt.hashSync(password, 10), b]);
+      [code, first_name.trim(), '', fmtPhone(phone), bcrypt.hashSync(password, 10), b]);
     await audit(c, req.user.id, 'client.create', 'client', rows[0].id, { code, manual_code: !!manual });
     return rows[0];
   });
@@ -229,17 +231,17 @@ r.patch('/clients/:id', roles(OWNER, BA), wrap(async (req, res) => {
   const { first_name, phone, active, reset_password, telegram_unlink } = req.body;
   const t = (s) => (s == null ? null : String(s).trim() || null);
   if (phone != null && normPhone(phone).length < 10) throw new HttpError(400, 'VALIDATION', 'Проверьте номер телефона');
-  const pw = reset_password ? genPassword() : null;
+  const pw = reset_password ? String(crypto.randomInt(0, 10000)).padStart(4, '0') : null; // временный, клиент сменит при входе
   const before = (await pool.query('SELECT first_name,last_name,phone,active,telegram_chat_id FROM clients WHERE id=$1', [req.params.id])).rows[0];
   if (!before) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
   const { rows } = await pool.query(
     `UPDATE clients SET first_name=COALESCE($2,first_name), last_name=COALESCE($3,last_name), phone=COALESCE($4,phone),
-       active=COALESCE($5,active), password_hash=COALESCE($6,password_hash),
+       active=COALESCE($5,active), password_hash=COALESCE($6,password_hash), pw_temp=CASE WHEN $6 IS NULL THEN pw_temp ELSE true END,
        telegram_chat_id=CASE WHEN $7 THEN NULL ELSE telegram_chat_id END,
        telegram_username=CASE WHEN $7 THEN NULL ELSE telegram_username END,
        telegram_linked_at=CASE WHEN $7 THEN NULL ELSE telegram_linked_at END
      WHERE id=$1 RETURNING id,code,first_name,last_name,phone,active`,
-    [req.params.id, t(first_name), null, t(phone), active ?? null, pw ? bcrypt.hashSync(pw, 10) : null, !!telegram_unlink]);
+    [req.params.id, t(first_name), null, phone == null ? null : t(fmtPhone(phone)), active ?? null, pw ? bcrypt.hashSync(pw, 10) : null, !!telegram_unlink]);
   const changes = {};
   for (const k of ['first_name', 'phone', 'active']) if (rows[0][k] !== before[k]) changes[k] = { old: before[k], new: rows[0][k] };
   if (telegram_unlink && before.telegram_chat_id) changes.telegram = 'отвязан';
@@ -333,7 +335,6 @@ async function readTable(file) {
   });
   return out;
 }
-const fmtPhone = (s) => { const d = normPhone(s); return d.length === 11 ? d : String(s ?? '').trim(); };
 
 r.post('/clients/import', roles(OWNER), upload.single('file'), wrap(async (req, res) => {
   if (!req.file) throw new HttpError(400, 'VALIDATION', 'Прикрепите файл');
@@ -613,10 +614,10 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
     let created = false;
     if (!cl && req.body.auto_create && code >= 1 && code <= 9999 && await autoCreateOn(c)) {
       cl = (await c.query(`INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,'','',$2,$3,$4)
-        ON CONFLICT (code) DO NOTHING RETURNING id,code,first_name,last_name,active`, [code, autoPhone.length === 11 ? autoPhone : '', bcrypt.hashSync(genPassword(), 8), branch])).rows[0]
+        ON CONFLICT (code) DO NOTHING RETURNING id,code,first_name,last_name,active`, [code, autoPhone.length === 11 ? fmtPhone(autoPhone) : '', bcrypt.hashSync(genPassword(), 8), branch])).rows[0]
         || (await c.query('SELECT id,code,first_name,last_name,active FROM clients WHERE code=$1', [code])).rows[0];
       created = true;
-      await audit(c, req.user.id, 'client.create', 'client', cl.id, { code, manual_code: true, auto_created: true, phone: autoPhone.length === 11 ? autoPhone : '' });
+      await audit(c, req.user.id, 'client.create', 'client', cl.id, { code, manual_code: true, auto_created: true, phone: autoPhone.length === 11 ? fmtPhone(autoPhone) : '' });
     }
     if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', `Клиента EXPO${code || ''} нет в базе. ${NO_CLIENT_HINT}`);
     if (!cl.active) throw new HttpError(409, 'CLIENT_DISABLED', 'Клиент отключён');
@@ -744,7 +745,6 @@ const autoCreateOn = async (c = pool) => (await c.query("SELECT value FROM app_s
 const NO_CLIENT_HINT = 'Создайте клиента на сайте в «Клиенты» и примите товар снова';
 
 // 8 775 123 45 67, +7 775..., 7775... -> 87751234567
-const normPhone = (s) => { let d = String(s ?? '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '7') d = '8' + d.slice(1); if (d.length === 10) d = '8' + d; return d; };
 // активные клиенты с этим телефоном (сравниваем последние 10 цифр)
 async function clientsByPhone(phone) {
   const d = normPhone(phone);
@@ -783,15 +783,15 @@ async function phoneCheck(row) {
     if (by.length === 1) return { client_code: String(by[0].code), code_from: 'phone', phone_check: 'by_phone', client_name: nm(by[0]),
       phone_text: `Код клиента не распознан, клиент найден по телефону ${ph}: EXPO${by[0].code} (${nm(by[0])})` };
     if (by.length > 1) return { phone_check: 'phone_many', candidates: by.map((c) => ({ code: c.code, name: nm(c) })),
-      phone_text: `Код клиента не распознан. Телефон ${ph} есть у нескольких клиентов: ${by.map((c) => `EXPO${c.code}`).join(', ')}` };
-    return { phone_check: 'unknown', phone_text: `Код клиента не распознан, телефона ${ph} нет в базе` };
+      phone_text: `Код клиента не распознан. Телефон ${fmtPhone(ph)} есть у нескольких клиентов: ${by.map((c) => `EXPO${c.code}`).join(', ')}` };
+    return { phone_check: 'unknown', phone_text: `Код клиента не распознан, телефона ${fmtPhone(ph)} нет в базе` };
   }
   const cl = (await pool.query('SELECT code,first_name,last_name,phone FROM clients WHERE code=$1', [Number(row.client_code)])).rows[0];
   if (!cl && !(await autoCreateOn())) {
     const by = ph.length === 11 ? await clientsByPhone(ph) : [];
     if (by.length) return { client_code: String(by[0].code), code_read: row.client_code, code_from: 'phone', phone_check: 'by_phone', client_name: nm(by[0]), no_create: true,
       candidates: by.length > 1 ? by.map((c) => ({ code: c.code, name: nm(c) })) : undefined,
-      phone_text: `Клиента EXPO${row.client_code} нет в базе, но телефон ${ph} есть у клиента EXPO${by[0].code} (${nm(by[0])}). Возможно, код прочитан неверно` };
+      phone_text: `Клиента EXPO${row.client_code} нет в базе, но телефон ${fmtPhone(ph)} есть у клиента EXPO${by[0].code} (${nm(by[0])}). Возможно, код прочитан неверно` };
     return { phone_check: 'no_client', phone_text: `Клиента EXPO${row.client_code} нет в базе. ${NO_CLIENT_HINT}` };
   }
   if (!cl) {
@@ -801,7 +801,7 @@ async function phoneCheck(row) {
     // кода нет в базе, но телефон уже есть у клиента: скорее всего код прочитан неверно
     if (by.length) return { client_code: String(by[0].code), code_read: row.client_code, code_from: 'phone', phone_check: 'by_phone', client_name: nm(by[0]),
       candidates: by.length > 1 ? by.map((c) => ({ code: c.code, name: nm(c) })) : undefined,
-      phone_text: `Клиента EXPO${row.client_code} нет в базе, но телефон ${ph} есть у клиента EXPO${by[0].code} (${nm(by[0])}). Возможно, код прочитан неверно` };
+      phone_text: `Клиента EXPO${row.client_code} нет в базе, но телефон ${fmtPhone(ph)} есть у клиента EXPO${by[0].code} (${nm(by[0])}). Возможно, код прочитан неверно` };
     return { phone_check: 'new_client', phone_text: `Клиента EXPO${row.client_code} нет в базе — при приёмке он будет создан автоматически с телефоном ${ph}` };
   }
   const who = cl.first_name || 'без имени';
@@ -809,10 +809,10 @@ async function phoneCheck(row) {
   const a = ph, b = normPhone(cl.phone);
   const diff = a.length === b.length ? [...a].filter((ch, i) => ch !== b[i]).length : 99;
   if (diff === 0) return { phone_check: 'match', client_name: who, phone_text: `Телефон совпадает: ${cl.phone} (${who})` };
-  if (diff === 1) return { phone_check: 'close', client_name: who, phone_text: `Телефон почти совпадает (1 цифра отличается, возможно плохо прочитано): на накладной ${a}, у клиента ${cl.phone} (${who})` };
+  if (diff === 1) return { phone_check: 'close', client_name: who, phone_text: `Телефон почти совпадает (1 цифра отличается, возможно плохо прочитано): на накладной ${fmtPhone(a)}, у клиента ${cl.phone} (${who})` };
   const other = (await clientsByPhone(a)).filter((c) => c.code !== cl.code);
   return { phone_check: 'mismatch', client_name: who, candidates: other.length ? other.map((c) => ({ code: c.code, name: nm(c) })) : undefined,
-    phone_text: `ТЕЛЕФОН НЕ СОВПАДАЕТ: на накладной ${a}, у клиента ${cl.code} ${cl.phone} (${who}).${other.length ? ` Этот телефон у клиента ${other.map((c) => `EXPO${c.code}`).join(', ')}.` : ''} Проверьте код клиента` };
+    phone_text: `ТЕЛЕФОН НЕ СОВПАДАЕТ: на накладной ${fmtPhone(a)}, у клиента ${cl.code} ${cl.phone} (${who}).${other.length ? ` Этот телефон у клиента ${other.map((c) => `EXPO${c.code}`).join(', ')}.` : ''} Проверьте код клиента` };
 }
 
 // поиск клиента по телефону — для приёмки, когда код не распознан

@@ -10,30 +10,22 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 r.post('/auth/login', wrap(async (req, res) => {
   const login = String(req.body?.login || '').trim();
   checkLoginLimit('client', req, login);
-  const { rows } = await pool.query('SELECT * FROM clients WHERE (code::text=$1 OR phone=$1) AND active', [login]);
+  const ph = normPhone(login); // телефон можно ввести в любом виде: 8 7XX…, +7 7XX…, 7XX…
+  const { rows } = await pool.query(`SELECT * FROM clients WHERE active AND (code::text=$1 OR ($2<>'' AND right(regexp_replace(phone,'\\D','','g'),10)=$2))
+    ORDER BY (code::text=$1) DESC, id LIMIT 1`, [login.replace(/^EXP[OО0]?\s*/i, ''), /^8\d{10}$/.test(ph) ? ph.slice(-10) : '']);
   const c = rows[0];
   if (!c || !(await bcrypt.compare(String(req.body?.password || ''), c.password_hash))) {
     loginFailed('client', req, login);
     throw new HttpError(401, 'BAD_CREDENTIALS', 'Неверный код или пароль');
   }
   loginOk('client', req, login);
-  res.json({ token: sign({ kind: 'client', id: c.id, code: c.code }), client: { code: c.code, name: `${c.first_name}` } });
+  res.json({ token: sign({ kind: 'client', id: c.id, code: c.code }), client: { code: c.code, name: `${c.first_name}` }, pw_temp: !!c.pw_temp });
 }));
 
-const RU_KEYS = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', EN_KEYS = 'QWERTYUIOPASDFGHJKLZXCVBNM';
-const HOMO = { А: 'A', В: 'B', Е: 'E', Ё: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', У: 'Y', І: 'I', Ј: 'J' };
-const normTrack = (s) => {
-  let t = String(s ?? '').normalize('NFKC').toUpperCase();
-  if (/[А-ЯЁІЈ]/.test(t) && /\d/.test(t)) {
-    const mixed = /[A-Z]/.test(t);
-    t = [...t].map((ch) => (mixed ? HOMO[ch] : EN_KEYS[RU_KEYS.indexOf(ch)]) ?? ch).join('');
-  }
-  return t.replace(/[^A-Z0-9-]/g, '');
-};
-const SELF = 'Кабинет клиента'; // imports.filename для трек-кодов, которые клиент добавил сам
+const { normTrack, SELF, addClientTrack } = require('./tracks');
 
 // регистрация на сайте: имя, телефон, пароль → следующий свободный код EXPO (как при регистрации в боте)
-const normPhone = (x) => { let d = String(x ?? '').replace(/\D/g, ''); if (d.length === 11 && (d[0] === '7' || d[0] === '8')) d = '8' + d.slice(1); else if (d.length === 10) d = '8' + d; return d; };
+const { normPhone, fmtPhone } = require('./phone');
 const regHits = new Map(); // ip -> [время] — не больше 5 регистраций в час с одного адреса
 r.post('/auth/register', wrap(async (req, res) => {
   const name = String(req.body?.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
@@ -54,7 +46,7 @@ r.post('/auth/register', wrap(async (req, res) => {
       if (!(await c.query('SELECT 1 FROM clients WHERE code=$1', [code])).rows[0]) break;
     }
     const row = (await c.query(`INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,$2,'',$3,$4,$5) RETURNING id,code,first_name`,
-      [code, name, phone, bcrypt.hashSync(password, 10), branch])).rows[0];
+      [code, name, fmtPhone(phone), bcrypt.hashSync(password, 10), branch])).rows[0];
     await audit(c, null, 'client.create', 'client', row.id, { code, self_registered: true, via: 'site' });
     return row;
   });
@@ -69,11 +61,10 @@ r.use(client);
 
 // клиент видит только свои данные; веса, цены и финансы не отдаются
 r.get('/me', wrap(async (req, res) => {
-  const c = (await pool.query('SELECT code,first_name,last_name,phone,(telegram_chat_id IS NOT NULL) telegram,telegram_username,telegram_linked_at FROM clients WHERE id=$1', [req.user.id])).rows[0];
-  // 4 статуса для клиента: «Ожидается» — трек добавил сам клиент, «В пути» — пришёл файлом из Китая, «На складе», «Выдан»
-  const s = (await pool.query(`SELECT count(*) FILTER (WHERE p.status='in_transit' AND i.filename=$2)::int expected,
-    count(*) FILTER (WHERE p.status='in_transit' AND i.filename IS DISTINCT FROM $2)::int in_transit, count(*) FILTER (WHERE p.status='on_stock')::int on_stock,
-    count(*) FILTER (WHERE p.status='issued')::int issued FROM parcels p LEFT JOIN imports i ON i.id=p.import_id WHERE p.client_id=$1`, [req.user.id, SELF])).rows[0];
+  const c = (await pool.query('SELECT code,first_name,last_name,phone,pw_temp,(telegram_chat_id IS NOT NULL) telegram,telegram_username,telegram_linked_at FROM clients WHERE id=$1', [req.user.id])).rows[0];
+  // 3 статуса для клиента (решение владельца 2026-12-23): «В пути» (в т.ч. треки, которые клиент добавил сам), «На складе», «Выдан»
+  const s = (await pool.query(`SELECT count(*) FILTER (WHERE status='in_transit')::int in_transit, count(*) FILTER (WHERE status='on_stock')::int on_stock,
+    count(*) FILTER (WHERE status='issued')::int issued FROM parcels WHERE client_id=$1`, [req.user.id])).rows[0];
   const cab = Object.fromEntries((await pool.query("SELECT key,value FROM app_settings WHERE key LIKE 'cab\\_%'")).rows.map((x) => [x.key.slice(4), x.value]));
   res.json({ ...c, ...s, cab, bot: await clientBotUsername() });
 }));
@@ -130,34 +121,8 @@ r.post('/telegram-unlink', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// клиент сам добавляет трек-код заранее: товар виден как «В пути» и при приёмке сразу привязан к нему
-r.post('/tracks', wrap(async (req, res) => {
-  const track = normTrack(req.body?.track);
-  if (!/^[A-Z0-9-]{6,40}$/.test(track)) throw new HttpError(400, 'VALIDATION', 'Трек-код: от 6 до 40 латинских букв и цифр');
-  const n = (await pool.query(`SELECT count(*)::int n FROM parcels p JOIN imports i ON i.id=p.import_id WHERE p.client_id=$1 AND i.filename=$2 AND p.status='in_transit'`, [req.user.id, SELF])).rows[0].n;
-  if (n >= 200) throw new HttpError(409, 'LIMIT', 'Слишком много ожидаемых трек-кодов. Дождитесь, пока часть придёт на склад');
-  // трек уже пришёл в файле из Китая (точно так же или без/с буквами в начале) и ещё ничей — клиент забирает его, статус «В пути»
-  const key = track.replace(/^[A-Z]{1,3}/, '');
-  const china = key.length >= 8 ? (await pool.query(
-    `SELECT p.id,p.track FROM parcels p JOIN imports i ON i.id=p.import_id WHERE i.filename<>$2 AND p.client_id IS NULL AND p.status='in_transit'
-       AND (p.track=$1 OR regexp_replace(p.track,'^[A-Z]{1,3}','')=$3)`, [track, SELF, key])).rows : [];
-  if (china.length === 1) {
-    await tx(async (c) => {
-      await c.query('UPDATE parcels SET client_id=$2 WHERE id=$1 AND client_id IS NULL', [china[0].id, req.user.id]);
-      await audit(c, null, 'client.track_add', 'parcel', china[0].track, { code: req.user.code, claimed: true });
-    });
-    return res.json({ ok: true, track: china[0].track, in_transit: true });
-  }
-  const ex = (await pool.query('SELECT client_id FROM parcels WHERE track=$1', [track])).rows[0];
-  if (ex) throw new HttpError(409, 'TRACK_EXISTS', ex.client_id === req.user.id ? 'Этот трек-код уже есть в вашем списке' : 'Этот трек-код уже есть в базе. Если это ваш товар, напишите менеджеру');
-  const branch = (await pool.query('SELECT id FROM branches WHERE active ORDER BY id LIMIT 1')).rows[0]?.id || null;
-  await tx(async (c) => {
-    const imp = (await c.query('INSERT INTO imports(filename,user_id,branch_id,total,ok) VALUES ($1,NULL,$2,1,1) RETURNING id', [SELF, branch])).rows[0];
-    await c.query('INSERT INTO parcels(track,import_id,branch_id,client_id) VALUES ($1,$2,$3,$4)', [track, imp.id, branch, req.user.id]);
-    await audit(c, null, 'client.track_add', 'parcel', track, { code: req.user.code });
-  });
-  res.json({ ok: true, track });
-}));
+// клиент сам добавляет трек-код заранее (сайт и клиентский бот): товар виден как «В пути» и при приёмке сразу привязан к нему
+r.post('/tracks', wrap(async (req, res) => res.json(await addClientTrack(req.user.id, req.user.code, req.body?.track))));
 r.post('/tracks/delete', wrap(async (req, res) => {
   const track = normTrack(req.body?.track);
   const p = (await pool.query(`SELECT p.id,p.import_id FROM parcels p JOIN imports i ON i.id=p.import_id
@@ -186,8 +151,19 @@ r.post('/password', wrap(async (req, res) => {
   const c = (await pool.query('SELECT password_hash FROM clients WHERE id=$1', [req.user.id])).rows[0];
   if (!c || !(await bcrypt.compare(old, c.password_hash))) throw new HttpError(400, 'VALIDATION', 'Текущий пароль неверный');
   if (nw.length < 6) throw new HttpError(400, 'VALIDATION', 'Новый пароль — не короче 6 символов');
-  await pool.query('UPDATE clients SET password_hash=$2 WHERE id=$1', [req.user.id, bcrypt.hashSync(nw, 10)]);
+  await pool.query('UPDATE clients SET password_hash=$2, pw_temp=false WHERE id=$1', [req.user.id, bcrypt.hashSync(nw, 10)]);
   await audit(pool, null, 'client.password_self', 'client', req.user.id, { code: req.user.code });
+  res.json({ ok: true });
+}));
+// вход по временному паролю из бота (4 цифры): кабинет сразу просит придумать свой, старый вводить не нужно
+r.post('/password/set', wrap(async (req, res) => {
+  const nw = String(req.body?.password || ''), again = String(req.body?.password2 ?? nw);
+  const c = (await pool.query('SELECT pw_temp FROM clients WHERE id=$1', [req.user.id])).rows[0];
+  if (!c?.pw_temp) throw new HttpError(409, 'NOT_TEMP', 'Пароль уже задан. Сменить его можно в профиле');
+  if (nw.length < 6) throw new HttpError(400, 'VALIDATION', 'Пароль — не короче 6 символов');
+  if (nw !== again) throw new HttpError(400, 'VALIDATION', 'Пароли не совпадают');
+  await pool.query('UPDATE clients SET password_hash=$2, pw_temp=false WHERE id=$1', [req.user.id, bcrypt.hashSync(nw, 10)]);
+  await audit(pool, null, 'client.password_self', 'client', req.user.id, { code: req.user.code, after_temp: true });
   res.json({ ok: true });
 }));
 

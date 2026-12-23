@@ -298,7 +298,7 @@ async function handleInput(msg, link, a, text) {
     p.code = code;
     if (!canCreate) return send(chat, `Клиента EXPO${code} нет в базе. ${NO_CLIENT}`, kb([again('code'), again('phone')]));
     if (normPhone(p.phone).length === 11) {
-      return send(chat, `Клиента EXPO${code} нет в базе. Создать его с телефоном ${esc(normPhone(p.phone))} и принять товар?`,
+      return send(chat, `Клиента EXPO${code} нет в базе. Создать его с телефоном ${esc(fmtPhone(p.phone))} и принять товар?`,
         kb([[{ text: `🆕 Создать EXPO${code} и принять`, callback_data: `r:${offer(chat, p.track, code, p.photo, normPhone(p.phone))}` }], again('phone'), again('code')]));
     }
     return send(chat, `Клиента EXPO${code} нет в базе. Можно создать его без телефона (телефон добавите потом на сайте) или сначала ввести телефон.`,
@@ -310,15 +310,15 @@ async function handleInput(msg, link, a, text) {
   try { r = await site(link, 'GET', `/clients/by-phone/${ph}`); } catch (e) { return send(chat, `🔴 ${esc(e.message)}`); }
   p.phone = ph;
   if (r.clients.length) {
-    return send(chat, `Трек-код: <code>${esc(p.track)}</code>\nТелефон ${esc(ph)}: ${r.clients.map((c) => `EXPO${c.code} — ${esc(c.name)}`).join(', ')}`,
+    return send(chat, `Трек-код: <code>${esc(p.track)}</code>\nТелефон ${esc(fmtPhone(ph))}: ${r.clients.map((c) => `EXPO${c.code} — ${esc(c.name)}`).join(', ')}`,
       kb(r.clients.map((c) => accept(c.code, c.name))));
   }
-  if (!canCreate) return send(chat, `Телефона ${esc(ph)} нет в базе. ${NO_CLIENT}`, kb([again('code'), again('phone')]));
+  if (!canCreate) return send(chat, `Телефона ${esc(fmtPhone(ph))} нет в базе. ${NO_CLIENT}`, kb([again('code'), again('phone')]));
   if (p.code) {
-    return send(chat, `Телефона ${esc(ph)} нет в базе. Создать клиента EXPO${esc(p.code)} с этим телефоном и принять товар?`,
+    return send(chat, `Телефона ${esc(fmtPhone(ph))} нет в базе. Создать клиента EXPO${esc(p.code)} с этим телефоном и принять товар?`,
       kb([[{ text: `🆕 Создать EXPO${p.code} и принять`, callback_data: `r:${offer(chat, p.track, p.code, p.photo, ph)}` }], again('code')]));
   }
-  return send(chat, `Телефона ${esc(ph)} нет в базе. Введите код клиента: если его тоже нет в базе, клиент будет создан с этим телефоном.`, kb([again('code'), again('phone')]));
+  return send(chat, `Телефона ${esc(fmtPhone(ph))} нет в базе. Введите код клиента: если его тоже нет в базе, клиент будет создан с этим телефоном.`, kb([again('code'), again('phone')]));
 }
 
 async function handleManual(msg, link, track, codeRaw) {
@@ -437,12 +437,38 @@ async function issueFinish(q, link, how) {
 // Клиент привязывает Telegram одним из двух способов (оба безопасны — чужой код так не «присвоить»):
 //  1) кнопка «Поделиться номером»: Telegram сам передаёт номер, привязанный к аккаунту, ищем клиента с этим номером;
 //  2) персональная ссылка t.me/<бот>?start=c<токен>, которую сотрудник делает на сайте в карточке клиента.
-const normPhone = (s) => { let d = String(s ?? '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '7') d = '8' + d.slice(1); if (d.length === 10) d = '8' + d; return d; };
+const { normPhone, fmtPhone } = require('../server/phone');
 const CONTACT_KB = { reply_markup: { keyboard: [[{ text: '📱 Поделиться номером', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true } };
 const FB_BTN = '💡 Оставить предложение по улучшению';
 const PW_BTN = '🔑 Пароль от кабинета';
+// временный пароль — 4 цифры; после входа кабинет сразу просит придумать свой (clients.pw_temp)
+const tempPassword = () => String(crypto.randomInt(0, 10000)).padStart(4, '0');
 const CABINET = (process.env.PUBLIC_URL || 'https://expo-cargoast.kz').replace(/\/+$/, '') + '/';
-const CLIENT_KB = { reply_markup: { keyboard: [[{ text: '📦 Мои посылки' }, { text: '🕘 История' }], [{ text: PW_BTN }], [{ text: FB_BTN }]], resize_keyboard: true } };
+const TR_BTN = '🔎 Ввести трек-номер';
+const CLIENT_KB = { reply_markup: { keyboard: [[{ text: '📦 Мои посылки' }, { text: '🕘 История' }], [{ text: TR_BTN }, { text: PW_BTN }], [{ text: FB_BTN }]], resize_keyboard: true } };
+const trState = new Map(); // chat -> время нажатия «Ввести трек-номер»: следующее сообщение — трек-код
+const tracks = require('../server/tracks');
+const ST_RU = { in_transit: '🚚 В пути', on_stock: '🏬 На складе', issued: '✅ Выдан' };
+// клиент присылает трек-номер: если товар уже есть — показываем статус, иначе добавляем к его коду («В пути», как в кабинете)
+async function clientTrack(chat, mine, raw) {
+  const track = tracks.normTrack(raw);
+  if (!/^[A-Z0-9-]{6,40}$/.test(track)) return send(chat, 'Трек-номер — это от 6 до 40 латинских букв и цифр, например JT1234567890123. Отправьте его ещё раз.', CLIENT_KB);
+  const key = track.replace(/^[A-Z]{1,3}/, '');
+  const ids = mine.map((c) => c.id);
+  const own = (await pool.query(`SELECT p.track,p.status,p.received_at,p.issued_at,c.code FROM parcels p JOIN clients c ON c.id=p.client_id
+     WHERE p.client_id=ANY($1) AND (p.track=$2 OR ($3<>'' AND length($3)>=8 AND regexp_replace(p.track,'^[A-Z]{1,3}','')=$3)) ORDER BY p.id DESC LIMIT 1`, [ids, track, key])).rows[0];
+  if (own) {
+    const when = own.status === 'on_stock' && own.received_at ? ` с ${new Date(own.received_at).toLocaleDateString('ru-RU')}` : own.status === 'issued' && own.issued_at ? ` ${new Date(own.issued_at).toLocaleDateString('ru-RU')}` : '';
+    return send(chat, `📦 <code>${esc(own.track)}</code> (EXPO${own.code})\nСтатус: <b>${ST_RU[own.status] || own.status}</b>${when}${own.status === 'on_stock' ? '\n\nМожно забирать!' : ''}`, CLIENT_KB);
+  }
+  try {
+    const r = await tracks.addClientTrack(mine[0].id, mine[0].code, track);
+    return send(chat, `✅ Трек-номер <code>${esc(r.track)}</code> добавлен к коду <b>EXPO${mine[0].code}</b>. Статус: <b>🚚 В пути</b>.\nКогда товар придёт на склад, я сразу напишу.`, CLIENT_KB);
+  } catch (e) {
+    if (e.status && e.status < 500) return send(chat, esc(e.message), CLIENT_KB);
+    throw e;
+  }
+}
 const fbState = new Map(); // chat -> время нажатия «Оставить предложение»: следующее сообщение клиента — это предложение
 const fin = require('../server/finance');
 const tenge = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₸';
@@ -497,7 +523,7 @@ const cap = (s) => s.trim().replace(/\s+/g, ' ').replace(/(^|[\s-])(\p{L})/gu, (
 async function regAskConfirm(chat, st) {
   st.step = 'confirm';
   const br = st.branch ? (await pool.query('SELECT name FROM branches WHERE id=$1', [st.branch])).rows[0]?.name : null;
-  return send(chat, `Проверьте:\n\nИмя: <b>${esc(st.first)}</b>\nТелефон: <b>${esc(st.phone)}</b>${br ? `\nФилиал: <b>${esc(br)}</b>` : ''}`,
+  return send(chat, `Проверьте:\n\nИмя: <b>${esc(st.first)}</b>\nТелефон: <b>${esc(fmtPhone(st.phone))}</b>${br ? `\nФилиал: <b>${esc(br)}</b>` : ''}`,
     kb([[{ text: '✅ Всё верно, получить код', callback_data: 'reg:ok' }], [{ text: '✏️ Исправить', callback_data: 'reg:go' }]]));
 }
 async function regInput(msg, st) {
@@ -518,7 +544,7 @@ async function regCreate(q, st) {
   const ex = (await pool.query(`SELECT id FROM clients WHERE active AND right(regexp_replace(phone,'\\D','','g'),10)=$1`, [st.phone.slice(-10)])).rows;
   regState.delete(chat);
   if (ex.length) return linkClients({ chat: { id: chat }, from: q.from }, ex.map((x) => x.id), 'phone');
-  const password = crypto.randomBytes(4).toString('hex');
+  const password = tempPassword();
   const bcrypt = require('bcryptjs');
   const c = await pool.connect();
   let cl;
@@ -530,9 +556,9 @@ async function regCreate(q, st) {
       if (!(await c.query('SELECT 1 FROM clients WHERE code=$1', [code])).rows[0]) break;
     }
     cl = (await c.query(
-      `INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,telegram_chat_id,telegram_username,telegram_linked_at,telegram_bot)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now()) RETURNING id,code`,
-      [code, st.first, '', st.phone, bcrypt.hashSync(password, 10), st.branch, chat, q.from?.username || null, MODE])).rows[0];
+      `INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,telegram_chat_id,telegram_username,telegram_linked_at,telegram_bot,pw_temp)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now(),$9,true) RETURNING id,code`,
+      [code, st.first, '', fmtPhone(st.phone), bcrypt.hashSync(password, 10), st.branch, chat, q.from?.username || null, MODE])).rows[0];
     await c.query('INSERT INTO audit_log(user_id,action,entity,entity_id,details) VALUES (NULL,$1,$2,$3,$4)',
       ['client.create', 'client', String(cl.id), { code, self_registered: true, chat_id: chat, username: q.from?.username || '' }]);
     await c.query('COMMIT');
@@ -540,7 +566,7 @@ async function regCreate(q, st) {
   const site = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
   return send(chat, `🎉 Готово, ${esc(st.first)}! Вы зарегистрированы в Expo Cargo AST.\n\nВаш личный код: <b>EXPO${cl.code}</b>\n\n` +
     `Пишите этот код на каждой посылке вместе с вашим номером телефона. Когда товары придут на склад, я сразу сообщу сюда.\n\n` +
-    `Пароль от личного кабинета: <code>${password}</code>${site ? ` (вход: ${site}/)` : ''}. Сохраните его, повторно он не показывается.`, CLIENT_KB);
+    `Временный пароль от личного кабинета: <code>${password}</code>${site ? ` (вход: ${site}/)` : ''}. После входа сайт попросит придумать свой пароль.`, CLIENT_KB);
 }
 async function regCallback(q, data) {
   const chat = q.message.chat.id;
@@ -584,7 +610,7 @@ async function handleClient(msg) {
     if (!rows.length && all.length) return send(chat, 'Ваш номер есть в базе, но аккаунт отключён. Обратитесь к менеджеру Expo Cargo AST.', { reply_markup: { remove_keyboard: true } });
     if (!rows.length) {
       regState.set(chat, { step: 'ask', phone: ph, t: Date.now() });
-      await send(chat, `Номер ${esc(ph)} не найден среди клиентов Expo Cargo AST.`, { reply_markup: { remove_keyboard: true } });
+      await send(chat, `Номер ${esc(fmtPhone(ph))} не найден среди клиентов Expo Cargo AST.`, { reply_markup: { remove_keyboard: true } });
       return send(chat, 'Хотите зарегистрироваться и сразу получить личный код EXPO?\n\nЕсли вы уже клиент, но давали другой номер, нажмите «Я уже клиент».',
         kb([[{ text: '✅ Зарегистрироваться', callback_data: 'reg:go' }], [{ text: 'Я уже клиент', callback_data: 'reg:old' }]]));
     }
@@ -603,6 +629,18 @@ async function handleClient(msg) {
       return send(chat, '🙏 Спасибо! Предложение передано руководству Expo Cargo AST.', CLIENT_KB);
     }
   }
+  const tr = trState.get(chat);
+  if (tr && text && !text.startsWith('/') && text !== TR_BTN && !/^(📦|🕘|🔑|💡)/.test(text)) {
+    trState.delete(chat);
+    if (/^отмен/i.test(text)) return send(chat, 'Хорошо, отменили.', CLIENT_KB);
+    if (Date.now() - tr < 3600e3) return clientTrack(chat, mine, text);
+  }
+  if (text === TR_BTN || /^\/track/i.test(text)) {
+    trState.set(chat, Date.now());
+    return send(chat, '🔎 Отправьте трек-номер посылки (например JT1234567890123).\n\nЕсли товар уже у нас, я покажу статус. Если ещё нет, добавлю его к вашему коду, и вы получите сообщение, когда он придёт на склад.');
+  }
+  // трек-номер можно прислать и без кнопки: одно «слово» из латиницы и цифр, минимум 8 цифр
+  if (/^[A-Za-zА-Яа-я]{0,3}\d{8,}[A-Za-z0-9-]*$/.test(text.replace(/\s/g, ''))) return clientTrack(chat, mine, text);
   if (/посылк|товар|\/my/i.test(text)) {
     const { rows } = await pool.query(
       `SELECT c.code,p.track,p.received_at,b.name branch FROM parcels p JOIN clients c ON c.id=p.client_id LEFT JOIN branches b ON b.id=p.branch_id
@@ -620,7 +658,7 @@ async function handleClient(msg) {
     fbState.set(chat, Date.now());
     return send(chat, '💡 Напишите одним сообщением, что можно улучшить в работе Expo Cargo AST. Мы читаем каждое предложение.\n\nПередумали — напишите «отмена».', { reply_markup: { remove_keyboard: true } });
   }
-  return send(chat, `Ваш код: ${mine.map((c) => `<b>EXPO${c.code}</b>`).join(', ')}. Уведомления о товарах приходят сюда автоматически.\n\n📦 Мои посылки — что ждёт вас на складе\n🕘 История — что пришло, выдано и оплачено за 3 месяца\n🔑 Пароль от кабинета — если забыли пароль от сайта\n💡 Предложение — напишите, что улучшить`, CLIENT_KB)
+  return send(chat, `Ваш код: ${mine.map((c) => `<b>EXPO${c.code}</b>`).join(', ')}. Уведомления о товарах приходят сюда автоматически.\n\n📦 Мои посылки — что ждёт вас на складе\n🔎 Ввести трек-номер — узнать статус или добавить посылку\n🕘 История — что пришло, выдано и оплачено за 3 месяца\n🔑 Пароль от кабинета — если забыли пароль от сайта\n💡 Предложение — напишите, что улучшить`, CLIENT_KB)
     // в боте сотрудников Telegram сотрудника может быть привязан и к своему коду клиента — даём войти как сотрудник
     .then((m) => (MODE === 'main' ? send(chat, 'Вы сотрудник? Войдите, чтобы принимать и выдавать товары (или отправьте /staff):', kb([[{ text: '👷 Войти как сотрудник', callback_data: 'staff' }]])) : m));
 }
@@ -845,11 +883,11 @@ async function handleCallback(q) {
     const c = (await pool.query('SELECT id,code,phone FROM clients WHERE id=$1 AND telegram_chat_id=$2 AND active', [Number(data.slice(3)), chat])).rows[0];
     await tg('editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
     if (!c) return answer('Этот код не привязан к вашему Telegram');
-    const password = crypto.randomBytes(4).toString('hex');
-    await pool.query('UPDATE clients SET password_hash=$2 WHERE id=$1', [c.id, require('bcryptjs').hashSync(password, 10)]);
+    const password = tempPassword();
+    await pool.query('UPDATE clients SET password_hash=$2, pw_temp=true WHERE id=$1', [c.id, require('bcryptjs').hashSync(password, 10)]);
     await pool.query('INSERT INTO audit_log(user_id,action,entity,entity_id,details) VALUES (NULL,$1,$2,$3,$4)', ['client.password_reset_bot', 'client', String(c.id), { code: c.code }]);
     await answer('Готово');
-    return send(chat, `🔑 Новый пароль для <b>EXPO${c.code}</b>: <code>${password}</code>\n\nВход: ${CABINET}\nЛогин — код <b>${c.code}</b>${c.phone ? ` или телефон ${esc(c.phone)}` : ''}.\nСохраните пароль. Если забудете — снова нажмите «${PW_BTN}».`, CLIENT_KB);
+    return send(chat, `🔑 Временный пароль для <b>EXPO${c.code}</b>: <code>${password}</code>\n\nВход: ${CABINET}\nЛогин — код <b>${c.code}</b>${c.phone ? ` или телефон ${esc(c.phone)}` : ''}.\nПосле входа сайт сразу попросит придумать свой пароль. Если забудете — снова нажмите «${PW_BTN}».`, CLIENT_KB);
   }
   if (MODE === 'client') return answer('');
   if (data === 'staff') { await answer(''); regState.delete(chat); return askLogin(chat); }
