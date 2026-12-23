@@ -158,7 +158,7 @@ html.winter #wnt-sky{--tx:87.95%;--ty:36.3%;--tww:11.28%;--twh:51.3%;--sx:38.46%
   // зимние фото для светлой темы: на телефоне — отдельный кадр, на компьютере — панорама ЭКСПО + Запретный город
   function lightSky() {
     const box = document.getElementById('wnt-lsky'); if (!box) return;
-    box.innerHTML = '<picture><source media="(max-width:699px)" srcset="/winter/light-m.webp?v=1"><img src="/winter/light-d.webp?v=1" alt="" decoding="async"></picture>';
+    box.innerHTML = '<picture><source media="(max-width:699px)" srcset="/winter/light-m.webp?v=1"><img src="/winter/light-d.webp?v=2" alt="" decoding="async"></picture>';
   }
 
   function on() {
