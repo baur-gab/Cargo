@@ -117,7 +117,7 @@ function login(){
  $('#rg').onclick=()=>register('new');
  $('#f').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/auth/login',{login:$('#l').value,password:$('#p').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';main()}catch(x){$('#e').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  $('#fg').onclick=async(e)=>{e.preventDefault();let b=null;try{b=(await api('/bot')).bot}catch(x){}
-  $('#fgm').innerHTML=`<div class="msg ok">${tr('Новый пароль можно получить в нашем Telegram-боте{bot}: нажмите «🔑 Пароль от кабинета». Если Telegram ещё не подключён, сначала нажмите в боте «Старт» и «📱 Поделиться номером».',{bot:b?` <a href="https://t.me/${esc(b)}" target="_blank" rel="noopener"><b>@${esc(b)}</b></a>`:''})}</div>`};
+  $('#fgm').innerHTML=`<div class="msg ok">${tr('Новый пароль можно получить в нашем Telegram-боте{bot}: нажмите «🔑 Пароль от кабинета». Если Telegram ещё не подключён, сначала нажмите в боте «Старт» и «📱 Поделиться номером».',{bot:b?` <a href="https://t.me/${esc(b)}" target="_blank" rel="noopener"><b>@${esc(b)}</b></a>`:''})}<br><br>${tr('Бот пишет, что номер не найден? Значит, этого номера нет в базе: позвоните в техподдержку {s} или зарегистрируйтесь заново.',{s:SUPPORT})}</div>`};
 }
 
 // регистрация: «Новый клиент» получает код EXPO, «Действующий клиент» (уже есть в базе) входит по телефону

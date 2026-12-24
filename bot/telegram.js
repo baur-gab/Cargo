@@ -441,6 +441,7 @@ const { normPhone, fmtPhone } = require('../server/phone');
 const CONTACT_KB = { reply_markup: { keyboard: [[{ text: '📱 Поделиться номером', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true } };
 const FB_BTN = '💡 Оставить предложение по улучшению';
 const PW_BTN = '🔑 Пароль от кабинета';
+const SUPPORT = '8 775 687 91 97';
 // временный пароль — 4 цифры; после входа кабинет сразу просит придумать свой (clients.pw_temp)
 const tempPassword = () => String(crypto.randomInt(0, 10000)).padStart(4, '0');
 const CABINET = (process.env.PUBLIC_URL || 'https://expo-cargoast.kz').replace(/\/+$/, '') + '/';
@@ -578,8 +579,11 @@ async function regCallback(q, data) {
   await tg('editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
   if (!st || Date.now() - st.t > 3600e3) { regState.delete(chat); await answer('Начните заново'); return clientWelcome(chat); }
   if (data === 'reg:old') {
-    regState.delete(chat); await answer('');
-    return send(chat, 'Сообщите менеджеру Expo Cargo AST ваш код EXPO, он пришлёт персональную ссылку для подключения уведомлений.');
+    st.step = 'ask'; await answer(''); // номер помним: из этого сообщения можно сразу зарегистрироваться
+    return send(chat, `Кода EXPO с номером ${esc(fmtPhone(st.phone))} у нас сейчас нет.\n\n`
+      + `• Если код записан на другой номер, позвоните в техподдержку <b>${SUPPORT}</b> и назовите код: вам пришлют ссылку для подключения.\n`
+      + '• Если ваш код удалили, техподдержка восстановит его, или зарегистрируйтесь заново и получите новый код.',
+      kb([[{ text: '✅ Зарегистрироваться', callback_data: 'reg:go' }]]));
   }
   if (data === 'reg:go') { st.step = 'first'; await answer(''); return send(chat, 'Напишите ваше <b>имя</b>:'); }
   if (data.startsWith('regb:') && st.step === 'branch') {
