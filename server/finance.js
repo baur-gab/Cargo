@@ -1,12 +1,9 @@
-// Финансы: тариф за кг, начисления за взвешивания, оплаты и долги клиентов (в тенге).
-// Долг клиента = начисления (вес, пакеты) − оплаты, и он никогда не бывает меньше нуля.
-// Понятия «переплата» нет (решение владельца 2026-12-24): если приняли больше, чем нужно, лишнее не переносится
-// на следующую выдачу. Поэтому долг считается по ходу событий: остаток ниже нуля сразу обнуляется.
-// Всё, что было до включения правила (app_settings.no_overpay_since), берётся одним итогом: старые выдачи,
-// где переплату уже вычли, не превращаются в долг.
+// Финансы: тариф за кг, начисления за взвешивания и оплаты (в тенге).
+// Долгов и переплат нет (решение владельца 2026-12-24): к оплате при выдаче — только эта выдача, вес × тариф + пакеты,
+// добавленные кнопкой. Прошлые оплаты и выдачи на сумму не влияют; приняли меньше — разница записывается скидкой.
 // В «Финансах», «Отчётах» и вечернем отчёте начисление считается в момент ВЫДАЧИ (решение владельца 2026-12-20):
 // сумма взвешивания делится поровну на его посылки и засчитывается по дате выдачи каждой посылки.
-// Взвешенное, но ещё не выданное — «ждёт выдачи» (к оплате при выдаче, но в долг и начисления не входит).
+// Взвешенное, но ещё не выданное — «ждёт выдачи» (к оплате при выдаче, но в начисления пока не входит).
 // Сумма взвешивания фиксируется по тарифу на момент взвешивания; у старых взвешиваний без суммы — по текущему тарифу.
 const express = require('express');
 const { pool, tx, audit } = require('./db');
@@ -15,7 +12,7 @@ const { staff, roles, HttpError } = require('./auth');
 const r = express.Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const METHODS = { cash: 'Наличные', kaspi: 'Kaspi', transfer: 'Перевод', card: 'Карта' };
-// скидка при выдаче — строка в payments с method='discount': уменьшает долг, но это не полученные деньги
+// скидка при выдаче — строка в payments с method='discount': разница между суммой к оплате и принятой, это не полученные деньги
 const DISCOUNT = 'discount', LABELS = { ...METHODS, discount: 'Скидка' };
 
 async function getTariff(q = pool) {
@@ -56,43 +53,13 @@ const ISSUED_CHARGES = (T) => `wa AS (SELECT w.id, w.client_id, w.branch_id, w.c
              UNION ALL SELECT client_id, branch_id, created_at, bag_fee, 0 FROM issues WHERE bag_fee>0),
      pend AS (SELECT wa.client_id, wa.branch_id, wa.amt/wa.n amt FROM wa JOIN parcels p ON p.weighing_id=wa.id WHERE wa.n>0 AND p.status<>'issued')`;
 
-// начислено / оплачено / долг по клиентам (branch = null — вся сеть)
-async function balances(q, { branch = null, clientId = null, issuedOnly = false } = {}) {
-  const t = await getTariff(q);
-  const ch = issuedOnly
-    ? `${ISSUED_CHARGES(1)}, ch AS (SELECT client_id, sum(amt) s FROM chg WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id),
-       pe AS (SELECT client_id, sum(amt) s FROM pend WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id)`
-    : `ch AS (SELECT client_id, sum(s) s FROM (SELECT client_id, branch_id, COALESCE(amount, round(weight_kg*$1)) s FROM weighings
-                    UNION ALL SELECT client_id, branch_id, bag_fee FROM issues WHERE bag_fee>0) x
-                  WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id),
-       pe AS (SELECT NULL::int client_id, 0::numeric s WHERE false)`;
-  const { rows } = await q.query(
-    `WITH ${ch},
-          pa AS (SELECT client_id, sum(amount) s FROM payments
-                  WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id),
-          -- события: начисления (+) и оплаты (−). Оплата при выдаче относится ко времени самой выдачи
-          cut AS (SELECT COALESCE((SELECT value::timestamptz FROM app_settings WHERE key='no_overpay_since'), '-infinity') t),
-          ev AS (SELECT x.client_id, GREATEST(x.at, cut.t) at, x.s FROM (
-                    SELECT client_id, branch_id, created_at at, COALESCE(amount, round(weight_kg*$1)) s FROM weighings
-                    UNION ALL SELECT client_id, branch_id, created_at, bag_fee FROM issues WHERE bag_fee>0
-                    UNION ALL SELECT p.client_id, p.branch_id, COALESCE(i.created_at, p.created_at), -p.amount FROM payments p LEFT JOIN issues i ON i.id=p.issue_id) x, cut
-                  WHERE ($2::int IS NULL OR x.branch_id=$2) AND ($3::int IS NULL OR x.client_id=$3)),
-          -- остаток после каждого момента времени (события одной выдачи — один момент), самый низкий уровень ниже нуля отбрасывается
-          run AS (SELECT client_id, sum(s) OVER (PARTITION BY client_id ORDER BY at) bal FROM ev),
-          tot AS (SELECT client_id, sum(s) s FROM ev GROUP BY client_id),
-          fd AS (SELECT tot.client_id, tot.s - LEAST(0, (SELECT min(bal) FROM run WHERE run.client_id=tot.client_id)) s FROM tot)
-     SELECT c.id, c.code, c.first_name, c.last_name, c.phone,
-            COALESCE(ch.s,0)::float charged, COALESCE(pa.s,0)::float paid, GREATEST(0, COALESCE(fd.s,0)-COALESCE(pe.s,0))::float debt, COALESCE(pe.s,0)::float pending,
-            (SELECT count(*)::int FROM parcels p WHERE p.client_id=c.id AND p.status='on_stock') on_stock,
-            (SELECT max(w.created_at) FROM weighings w WHERE w.client_id=c.id) last_weighed
-       FROM clients c LEFT JOIN ch ON ch.client_id=c.id LEFT JOIN pa ON pa.client_id=c.id LEFT JOIN pe ON pe.client_id=c.id LEFT JOIN fd ON fd.client_id=c.id
-      WHERE (ch.s IS NOT NULL OR pa.s IS NOT NULL OR pe.s IS NOT NULL) AND ($3::int IS NULL OR c.id=$3)`, [t, branch, clientId]);
-  return rows;
+// к оплате за взвешенные товары, которые ещё на складе (сумма взвешивания делится поровну на его посылки): client_id → ₸
+async function pendingDue(q, { branch = null, clientId = null } = {}) {
+  const { rows } = await q.query(`WITH ${ISSUED_CHARGES(1)}
+     SELECT client_id, sum(amt)::float s FROM pend WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id`, [await getTariff(q), branch, clientId]);
+  return new Map(rows.map((x) => [x.client_id, money(x.s)]));
 }
-async function clientDebt(q, clientId) {
-  const b = (await balances(q, { clientId }))[0];
-  return { charged: money(b?.charged), paid: money(b?.paid), debt: money(b?.debt) };
-}
+const clientDue = async (q, clientId) => (await pendingDue(q, { clientId })).get(Number(clientId)) || 0;
 
 r.use(staff);
 const branchOf = (req, explicit) => (req.user.role === 'owner' ? (explicit ? Number(explicit) : null) : req.user.branch_id);
@@ -126,8 +93,8 @@ r.get('/summary', roles('owner', 'branch_admin'), wrap(async (req, res) => {
   const pf = noPer ? kzToday : day(req.query.from), pt = noPer ? kzToday : day(req.query.to);
   const loc = (col) => `((${col} AT TIME ZONE 'UTC') + interval '5 hours')::date`;
   const per = (col, f, t) => `(${f}::date IS NULL OR ${loc(col)} >= ${f}::date) AND (${t}::date IS NULL OR ${loc(col)} <= ${t}::date)`;
-  const [all, today, pays, tariff] = await Promise.all([
-    balances(pool, { branch: b, issuedOnly: true }),
+  const [pend, today, pays, tariff] = await Promise.all([
+    pendingDue(pool, { branch: b }),
     pool.query(`WITH ${ISSUED_CHARGES(2)} SELECT
         (SELECT COALESCE(sum(amt),0)::float FROM chg WHERE ${per('at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) charged,
         (SELECT COALESCE(sum(amount),0)::float FROM payments WHERE method<>'discount' AND ${per('created_at', '$3', '$4')} AND ($1::int IS NULL OR branch_id=$1)) paid,
@@ -139,13 +106,12 @@ r.get('/summary', roles('owner', 'branch_admin'), wrap(async (req, res) => {
        WHERE ($1::int IS NULL OR p.branch_id=$1) AND ${per('p.created_at', '$2', '$3')} ORDER BY p.id DESC LIMIT 300`, [b, pf, pt]),
     getTiers(),
   ]);
-  const debtors = all.filter((x) => money(x.debt) > 0).map((x) => ({ ...x, debt: money(x.debt), charged: money(x.charged), paid: money(x.paid) })).sort((a, z) => z.debt - a.debt);
   res.json({
-    tariff: tariff.tariff, tier_kg: tariff.tier_kg, tier_rate: tariff.tier_rate, debt_total: debtors.reduce((s, x) => s + x.debt, 0), debtors_count: debtors.length,
-    pending_total: money(all.reduce((s, x) => s + x.pending, 0)), pending_clients: all.filter((x) => money(x.pending) > 0).length,
-    overpaid: [], // переплат нет; поле оставлено для вкладок, открытых до обновления
+    tariff: tariff.tariff, tier_kg: tariff.tier_kg, tier_rate: tariff.tier_rate,
+    pending_total: [...pend.values()].reduce((s, x) => s + x, 0), pending_clients: [...pend.values()].filter((x) => x > 0).length,
+    debt_total: 0, debtors_count: 0, overpaid: [], top: [], debtors: [], // долгов нет; пустые поля — для вкладок, открытых до обновления
     today: { charged: money(today.rows[0].charged), paid: money(today.rows[0].paid), discount: money(today.rows[0].discount), kg: today.rows[0].kg, pay_count: today.rows[0].pay_count, from: pf, to: pt },
-    top: debtors.slice(0, 3), debtors: debtors.slice(0, 200), payments: pays.rows, methods: METHODS, labels: LABELS,
+    payments: pays.rows, methods: METHODS, labels: LABELS,
   });
 }));
 
@@ -153,7 +119,7 @@ r.get('/client/:code', wrap(async (req, res) => {
   const code = Number(String(req.params.code).toUpperCase().replace(/^EXP[OО0]?\s*/, ''));
   const c = (await pool.query('SELECT id,code,first_name,last_name,phone FROM clients WHERE code=$1', [code])).rows[0];
   if (!c) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
-  res.json({ client: c, ...(await clientDebt(pool, c.id)), tariff: await getTariff() });
+  res.json({ client: c, debt: 0, tariff: await getTariff() });
 }));
 
 // принять оплату (при выдаче или отдельно)
@@ -171,7 +137,7 @@ r.post('/payments', roles('owner', 'branch_admin', 'warehouse'), wrap(async (req
     const cl = (await c.query('SELECT id,branch_id FROM clients WHERE id=$1', [Number(req.body.client_id)])).rows[0];
     if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
     const id = await addPayment(c, req, { ...req.body, branch_id: branchOf(req, req.body.branch_id) || cl.branch_id });
-    return { id, ...(await clientDebt(c, cl.id)) };
+    return { id, debt: 0 };
   });
   res.json(out);
 }));
@@ -186,7 +152,7 @@ async function payDoc(q, id) {
   const edits = (await q.query(
     `SELECT a.created_at,a.details,u.full_name user_name FROM audit_log a LEFT JOIN users u ON u.id=a.user_id
       WHERE a.action='finance.payment_edit' AND a.details->>'payment_id'=$1 ORDER BY a.id DESC LIMIT 20`, [String(id)])).rows;
-  return { ...p, local: kzLocal(p.created_at), edits, ...(await clientDebt(q, p.client_id)) };
+  return { ...p, local: kzLocal(p.created_at), edits };
 }
 r.get('/payments/:id', roles('owner', 'branch_admin'), wrap(async (req, res) => {
   res.json({ ...(await payDoc(pool, Number(req.params.id))), methods: LABELS, can_edit: true });
@@ -234,4 +200,4 @@ r.delete('/payments/:id', roles('owner'), wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-module.exports = { BAG_PRICE, router: r, getTariff, getTiers, rateFor, retier, clientDebt, addPayment, balances, METHODS, LABELS, ISSUED_CHARGES };
+module.exports = { BAG_PRICE, router: r, getTariff, getTiers, rateFor, retier, pendingDue, clientDue, addPayment, METHODS, LABELS, ISSUED_CHARGES };

@@ -372,6 +372,3 @@ CREATE TABLE IF NOT EXISTS dev_tasks (
   done_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-
--- с этого момента переплата не переносится на следующие выдачи (решение владельца 2026-12-24), см. server/finance.js
-INSERT INTO app_settings(key,value) VALUES ('no_overpay_since', now()::text) ON CONFLICT (key) DO NOTHING;

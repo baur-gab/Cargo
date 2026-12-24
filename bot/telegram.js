@@ -339,34 +339,36 @@ const canImport = (link) => ['owner', 'branch_admin'].includes(link?.role);
 // кнопка загрузки файла из Китая — только главному админу и админу филиала
 const staffKb = (link) => ({ reply_markup: { keyboard: [[{ text: '📥 Приёмка' }, { text: '📤 Выдача' }], ...(canImport(link) ? [[{ text: IMPORT_BTN }]] : [])], resize_keyboard: true, is_persistent: true } });
 const mode = new Map();   // chat -> 'receive' | 'issue'
-const issues = new Map(); // chat -> { client, parcels, done:Set, debt, methods, t }
+const issues = new Map(); // chat -> { client, parcels, done:Set, share:Map(трек → ₸), methods, t }
 const tenge0 = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₸';
 
 async function issueOpen(chat, link, q, silent = false) {
   const r = await site(link, 'GET', '/issue/client?q=' + encodeURIComponent(q));
   if (!r.parcels.length) { issues.delete(chat); return send(chat, `Клиент EXPO${r.client.code} ${esc(r.client.first_name)}: на складе нет товаров к выдаче.`); }
-  issues.set(chat, { client: r.client, parcels: r.parcels.map((p) => p.track), done: new Set(), debt: Number(r.debt) || 0, methods: r.methods, t: Date.now() });
+  issues.set(chat, { client: r.client, parcels: r.parcels.map((p) => p.track), done: new Set(), share: new Map(r.parcels.map((p) => [p.track, p.share || 0])), methods: r.methods, t: Date.now() });
   return silent ? null : issueStatus(chat, link);
 }
+// к оплате — только за отмеченные товары этой выдачи
+const issueDue = (st) => Math.round([...st.done].reduce((s, t) => s + (st.share.get(t) || 0), 0));
 async function issueStatus(chat, link, note = '') {
   const st = issues.get(chat);
   if (!st) return send(chat, '📤 <b>Выдача.</b> Пришлите код клиента (EXPO208), телефон или фото/трек-код любого его товара.');
   const left = st.parcels.filter((t) => !st.done.has(t));
-  const all = left.length === 0;
+  const all = left.length === 0, due = issueDue(st);
   const lines = st.parcels.map((t) => `${st.done.has(t) ? '✅' : '⬜️'} <code>${esc(t)}</code>`);
   const text = (note ? note + '\n\n' : '') +
     `📤 <b>Выдача: EXPO${st.client.code}</b> ${esc(st.client.first_name)}\n` +
     `Отсканировано: <b>${st.done.size} из ${st.parcels.length}</b>\n\n${lines.slice(0, 40).join('\n')}${lines.length > 40 ? `\n…и ещё ${lines.length - 40}` : ''}\n\n` +
-    (st.debt > 0 ? `💰 К оплате: <b>${tenge0(st.debt)}</b>\n` : '💰 Долга нет\n') +
+    (due > 0 ? `💰 К оплате: <b>${tenge0(due)}</b>\n` : '') +
     (all ? 'Все товары найдены — можно выдавать.' : 'Сканируйте остальные: фото наклейки или трек-код текстом.');
   const btn = [];
   const canPartial = ['owner', 'branch_admin'].includes(link.role);
   if (st.done.size && (all || canPartial)) {
     const n = st.done.size;
-    if (st.debt > 0) {
-      btn.push([{ text: `💵 Оплачено наличными ${tenge0(st.debt)} — выдать ${n}`, callback_data: 'i:cash' }]);
-      btn.push([{ text: `💳 Оплачено Kaspi ${tenge0(st.debt)} — выдать ${n}`, callback_data: 'i:kaspi' }]);
-      btn.push([{ text: `Выдать ${n} без оплаты (останется долг)`, callback_data: 'i:none' }]);
+    if (due > 0) {
+      btn.push([{ text: `💵 Оплачено наличными ${tenge0(due)} — выдать ${n}`, callback_data: 'i:cash' }]);
+      btn.push([{ text: `💳 Оплачено Kaspi ${tenge0(due)} — выдать ${n}`, callback_data: 'i:kaspi' }]);
+      btn.push([{ text: `Выдать ${n} без оплаты`, callback_data: 'i:none' }]);
     } else btn.push([{ text: `✅ Выдать ${n} шт.`, callback_data: 'i:none' }]);
   }
   btn.push([{ text: '✖️ Отменить выдачу', callback_data: 'i:cancel' }]);
@@ -423,13 +425,13 @@ async function issueFinish(q, link, how) {
   const chat = q.message.chat.id;
   const st = issues.get(chat);
   if (!st) return send(chat, 'Выдача уже завершена или отменена.');
-  const pay = how === 'cash' || how === 'kaspi' ? { amount: st.debt, method: how } : undefined;
+  const pay = how === 'cash' || how === 'kaspi' ? { amount: issueDue(st), method: how } : undefined;
   try {
     const r = await site(link, 'POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], payment: pay });
     issues.delete(chat);
     await tg('editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
     return send(chat, `✅ Выдано клиенту EXPO${st.client.code}: <b>${r.issued}</b> шт.${r.left ? `, оставлено на складе: ${r.left}` : ''}` +
-      `${pay ? `\n💵 Оплата ${tenge0(pay.amount)} записана` : ''}${r.debt > 0 ? `\n💰 Долг клиента: <b>${tenge0(r.debt)}</b>` : ''}\n\nСледующий клиент: пришлите код, телефон или фото наклейки.`);
+      `${pay ? `\n💵 Оплата ${tenge0(pay.amount)} записана` : ''}\n\nСледующий клиент: пришлите код, телефон или фото наклейки.`);
   } catch (e) { return send(chat, `🔴 ${esc(e.message)}`); }
 }
 
@@ -475,15 +477,15 @@ const fin = require('../server/finance');
 const tenge = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₸';
 const dmy = (d) => new Date(d).toLocaleDateString('ru-RU');
 
-async function clientDebtText(mine) {
+async function clientDueText(mine) {
   const lines = [];
   let total = 0;
   for (const c of mine) {
-    const d = await fin.clientDebt(pool, c.id); total += Math.max(0, d.debt);
-    lines.push(`<b>EXPO${c.code}</b>: начислено ${tenge(d.charged)}, оплачено ${tenge(d.paid)}${d.debt > 0 ? `, <b>к оплате ${tenge(d.debt)}</b>` : ', долга нет'}`);
+    const due = await fin.clientDue(pool, c.id); total += due;
+    lines.push(`<b>EXPO${c.code}</b>: ${due > 0 ? `<b>к оплате ${tenge(due)}</b>` : 'сейчас к оплате ничего нет'}`);
   }
   const t = await fin.getTariff();
-  return `💰 ${total > 0 ? `К оплате: <b>${tenge(total)}</b>` : 'Долга нет'}\n\n${lines.join('\n')}${t ? `\n\nТариф: ${tenge(t)} за 1 кг. Оплатить можно при получении товара.` : ''}`;
+  return `💰 ${total > 0 ? `К оплате: <b>${tenge(total)}</b>` : 'Сейчас к оплате ничего нет'}\n\n${lines.join('\n')}${t ? `\n\nТариф: ${tenge(t)} за 1 кг. Оплатить можно при получении товара.` : ''}`;
 }
 async function clientHistoryText(mine) {
   const rows = await tracks.clientHistory(mine.map((c) => c.id));
@@ -729,9 +731,9 @@ async function remindersTick(s, force = false) {
   for (const g of due.values()) {
     const all = rows.filter((p) => p.client_id === g.client_id);
     const oldest = Math.floor(Math.max(...all.map((p) => p.age)));
-    const d = await fin.clientDebt(pool, g.client_id);
+    const toPay = await fin.clientDue(pool, g.client_id);
     const tr = all.slice(0, 30).map((p) => p.track).join('\n') + (all.length > 30 ? `\n…и ещё ${all.length - 30}` : '');
-    const text = `Здравствуйте${g.first_name ? ', ' + g.first_name : ''}!\n⏰ Напоминаем: на складе Expo Cargo AST${g.branch ? ' · ' + g.branch : ''} вас ждут товары — ${all.length} шт., самый давний лежит ${oldest} дн.\n\nТрек-коды:\n${tr}\n\n${d.debt > 0 ? `💰 К оплате: ${tenge(d.debt)}\n` : ''}Ваш код: EXPO${g.code}. Пожалуйста, заберите товар.`;
+    const text = `Здравствуйте${g.first_name ? ', ' + g.first_name : ''}!\n⏰ Напоминаем: на складе Expo Cargo AST${g.branch ? ' · ' + g.branch : ''} вас ждут товары — ${all.length} шт., самый давний лежит ${oldest} дн.\n\nТрек-коды:\n${tr}\n\n${toPay > 0 ? `💰 К оплате: ${tenge(toPay)}\n` : ''}Ваш код: EXPO${g.code}. Пожалуйста, заберите товар.`;
     await pool.query('INSERT INTO telegram_outbox(batch_id,client_id,chat_id,text) VALUES ($1,$2,$3,$4)', [`remind-${localDate()}`, g.client_id, g.telegram_chat_id, text]);
     await pool.query('UPDATE parcels SET reminded_days=$2 WHERE id=ANY($1)', [all.map((p) => p.id), g.level]);
   }
@@ -746,15 +748,11 @@ async function reportText() {
   const rows = (await pool.query(`SELECT method, sum(amount)::float s, count(*)::int n FROM payments WHERE created_at>=current_date GROUP BY method ORDER BY 2 DESC`)).rows;
   const disc = rows.find((x) => x.method === 'discount'), pays = rows.filter((x) => x.method !== 'discount'); // скидки — не полученные деньги
   const paid = pays.reduce((a, x) => a + x.s, 0);
-  const debtors = (await fin.balances(pool, { issuedOnly: true })).map((x) => ({ ...x, debt: Math.round(x.debt) })).filter((x) => x.debt > 0).sort((a, b) => b.debt - a.debt);
-  const debt = debtors.reduce((a, x) => a + x.debt, 0);
   const m = fin.METHODS;
   return `📊 <b>Финансовый отчёт Expo Cargo AST за ${dmy(new Date())}</b>\n\n` +
     `⚖️ Взвешено при выдаче: <b>${today.kg.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}</b> кг на ${tenge(today.charged)}\n` +
     `💳 Получено денег: <b>${tenge(paid)}</b>${pays.length ? '\n' + pays.map((x) => `   • ${m[x.method] || x.method}: ${tenge(x.s)}`).join('\n') : ''}\n` +
-    (disc ? `🏷 Скидки: <b>${tenge(disc.s)}</b> (${disc.n})\n` : '') + '\n' +
-    `💰 Долг всех клиентов: <b>${tenge(debt)}</b> (должников: ${debtors.length})` +
-    (debtors.length ? `\n\nТоп-3 должника:\n${debtors.slice(0, 3).map((c, i) => `${['🥇', '🥈', '🥉'][i]} EXPO${c.code} ${esc(c.first_name)} — ${tenge(c.debt)}`).join('\n')}` : '');
+    (disc ? `🏷 Скидки: <b>${tenge(disc.s)}</b> (${disc.n})\n` : '');
 }
 async function reportTick(s) {
   const now = new Date(), [hh, mm] = String(s.report_time || '21:00').split(':').map(Number);
