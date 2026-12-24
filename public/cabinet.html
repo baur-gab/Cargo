@@ -98,7 +98,7 @@ const phoneHref=(p)=>'tel:'+String(p).replace(/[^\d+]/g,'');
 const mapHref=(c)=>c.wh_map||('https://2gis.kz/search/'+encodeURIComponent(c.wh_address));
 
 // техподдержка (просьба владельца 2026-12-23): на входе, внизу бокового меню (ПК) и внизу страницы (телефон)
-const SUPPORT='8 775 687 91 97',supportLine=()=>`<a class="sup" href="tel:+77756879197"><span>🛟 ${tr('Тех поддержка')}</span> <b>${SUPPORT}</b></a>`;
+const SUPPORT='8 700 929 14 54',supportLine=()=>`<a class="sup" href="tel:+77009291454"><span>🛟 ${tr('Тех поддержка')}</span> <b>${SUPPORT}</b></a>`;
 // язык: переключатель на входе, в шапке и в «Профиле»; у клиента хранится в базе (clients.lang), как и тема
 const LANGS=[['kk','Қазақша'],['ru','Русский']];
 let langPicked=false; // выбрал язык на странице входа — после входа сохраняем его в профиль
