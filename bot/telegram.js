@@ -480,7 +480,7 @@ async function clientDebtText(mine) {
   let total = 0;
   for (const c of mine) {
     const d = await fin.clientDebt(pool, c.id); total += Math.max(0, d.debt);
-    lines.push(`<b>EXPO${c.code}</b>: начислено ${tenge(d.charged)}, оплачено ${tenge(d.paid)}${d.debt > 0 ? `, <b>к оплате ${tenge(d.debt)}</b>` : d.debt < 0 ? `, переплата ${tenge(-d.debt)}` : ', долга нет'}`);
+    lines.push(`<b>EXPO${c.code}</b>: начислено ${tenge(d.charged)}, оплачено ${tenge(d.paid)}${d.debt > 0 ? `, <b>к оплате ${tenge(d.debt)}</b>` : ', долга нет'}`);
   }
   const t = await fin.getTariff();
   return `💰 ${total > 0 ? `К оплате: <b>${tenge(total)}</b>` : 'Долга нет'}\n\n${lines.join('\n')}${t ? `\n\nТариф: ${tenge(t)} за 1 кг. Оплатить можно при получении товара.` : ''}`;

@@ -1,5 +1,9 @@
 // Финансы: тариф за кг, начисления за взвешивания, оплаты и долги клиентов (в тенге).
-// Долг клиента = сумма за все его взвешивания − все его оплаты.
+// Долг клиента = начисления (вес, пакеты) − оплаты, и он никогда не бывает меньше нуля.
+// Понятия «переплата» нет (решение владельца 2026-12-24): если приняли больше, чем нужно, лишнее не переносится
+// на следующую выдачу. Поэтому долг считается по ходу событий: остаток ниже нуля сразу обнуляется.
+// Всё, что было до включения правила (app_settings.no_overpay_since), берётся одним итогом: старые выдачи,
+// где переплату уже вычли, не превращаются в долг.
 // В «Финансах», «Отчётах» и вечернем отчёте начисление считается в момент ВЫДАЧИ (решение владельца 2026-12-20):
 // сумма взвешивания делится поровну на его посылки и засчитывается по дате выдачи каждой посылки.
 // Взвешенное, но ещё не выданное — «ждёт выдачи» (к оплате при выдаче, но в долг и начисления не входит).
@@ -65,12 +69,23 @@ async function balances(q, { branch = null, clientId = null, issuedOnly = false 
   const { rows } = await q.query(
     `WITH ${ch},
           pa AS (SELECT client_id, sum(amount) s FROM payments
-                  WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id)
+                  WHERE ($2::int IS NULL OR branch_id=$2) AND ($3::int IS NULL OR client_id=$3) GROUP BY client_id),
+          -- события: начисления (+) и оплаты (−). Оплата при выдаче относится ко времени самой выдачи
+          cut AS (SELECT COALESCE((SELECT value::timestamptz FROM app_settings WHERE key='no_overpay_since'), '-infinity') t),
+          ev AS (SELECT x.client_id, GREATEST(x.at, cut.t) at, x.s FROM (
+                    SELECT client_id, branch_id, created_at at, COALESCE(amount, round(weight_kg*$1)) s FROM weighings
+                    UNION ALL SELECT client_id, branch_id, created_at, bag_fee FROM issues WHERE bag_fee>0
+                    UNION ALL SELECT p.client_id, p.branch_id, COALESCE(i.created_at, p.created_at), -p.amount FROM payments p LEFT JOIN issues i ON i.id=p.issue_id) x, cut
+                  WHERE ($2::int IS NULL OR x.branch_id=$2) AND ($3::int IS NULL OR x.client_id=$3)),
+          -- остаток после каждого момента времени (события одной выдачи — один момент), самый низкий уровень ниже нуля отбрасывается
+          run AS (SELECT client_id, sum(s) OVER (PARTITION BY client_id ORDER BY at) bal FROM ev),
+          tot AS (SELECT client_id, sum(s) s FROM ev GROUP BY client_id),
+          fd AS (SELECT tot.client_id, tot.s - LEAST(0, (SELECT min(bal) FROM run WHERE run.client_id=tot.client_id)) s FROM tot)
      SELECT c.id, c.code, c.first_name, c.last_name, c.phone,
-            COALESCE(ch.s,0)::float charged, COALESCE(pa.s,0)::float paid, (COALESCE(ch.s,0)-COALESCE(pa.s,0))::float debt, COALESCE(pe.s,0)::float pending,
+            COALESCE(ch.s,0)::float charged, COALESCE(pa.s,0)::float paid, GREATEST(0, COALESCE(fd.s,0)-COALESCE(pe.s,0))::float debt, COALESCE(pe.s,0)::float pending,
             (SELECT count(*)::int FROM parcels p WHERE p.client_id=c.id AND p.status='on_stock') on_stock,
             (SELECT max(w.created_at) FROM weighings w WHERE w.client_id=c.id) last_weighed
-       FROM clients c LEFT JOIN ch ON ch.client_id=c.id LEFT JOIN pa ON pa.client_id=c.id LEFT JOIN pe ON pe.client_id=c.id
+       FROM clients c LEFT JOIN ch ON ch.client_id=c.id LEFT JOIN pa ON pa.client_id=c.id LEFT JOIN pe ON pe.client_id=c.id LEFT JOIN fd ON fd.client_id=c.id
       WHERE (ch.s IS NOT NULL OR pa.s IS NOT NULL OR pe.s IS NOT NULL) AND ($3::int IS NULL OR c.id=$3)`, [t, branch, clientId]);
   return rows;
 }
@@ -128,7 +143,7 @@ r.get('/summary', roles('owner', 'branch_admin'), wrap(async (req, res) => {
   res.json({
     tariff: tariff.tariff, tier_kg: tariff.tier_kg, tier_rate: tariff.tier_rate, debt_total: debtors.reduce((s, x) => s + x.debt, 0), debtors_count: debtors.length,
     pending_total: money(all.reduce((s, x) => s + x.pending, 0)), pending_clients: all.filter((x) => money(x.pending) > 0).length,
-    overpaid: all.filter((x) => money(x.debt) < 0).map((x) => ({ code: x.code, name: `${x.first_name}`.trim(), amount: -money(x.debt) })),
+    overpaid: [], // переплат нет; поле оставлено для вкладок, открытых до обновления
     today: { charged: money(today.rows[0].charged), paid: money(today.rows[0].paid), discount: money(today.rows[0].discount), kg: today.rows[0].kg, pay_count: today.rows[0].pay_count, from: pf, to: pt },
     top: debtors.slice(0, 3), debtors: debtors.slice(0, 200), payments: pays.rows, methods: METHODS, labels: LABELS,
   });

@@ -976,7 +976,7 @@ VIEWS.parcels = async (el) => {
 };
 
 const tg = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU') + ' ₸';
-const debtBox = (d) => `<div class="kpi"><div class="l">Всего к оплате клиентом</div><div class="big" style="color:${d.debt > 0 ? 'var(--er)' : 'var(--ok)'}">${tg(Math.max(0, d.debt))}</div><small style="color:var(--mut)">начислено ${tg(d.charged)} · оплачено ${tg(d.paid)}${d.debt < 0 ? ` · переплата ${tg(-d.debt)}` : ''}</small></div>`;
+const debtBox = (d) => `<div class="kpi"><div class="l">Всего к оплате клиентом</div><div class="big" style="color:${d.debt > 0 ? 'var(--er)' : 'var(--ok)'}">${tg(Math.max(0, d.debt))}</div><small style="color:var(--mut)">начислено ${tg(d.charged)} · оплачено ${tg(d.paid)}</small></div>`;
 
 // ---- Голосовая приёмка (бета): трек — ручным сканером, номер клиента — голосом в гарнитуру ----
 // Отдельная страница, обычная «Приёмка» не меняется. Распознавание речи — встроенное в Chrome (Web Speech API, ru-RU).
@@ -1319,8 +1319,8 @@ VIEWS.issue = async (el) => {
       return Math.round(w * r) + (st.tier_kg ? done().reduce((a, p) => a + Math.round((p.wkg || 0) * r) - (p.wamt || 0), 0) : 0); };
     const bagSum = () => (st.bags || 0) * (st.bag_price || 100); // пакеты: +100 ₸ за каждый
     const extra = () => wcost() + bagSum();
-    // переплата с прошлых выдач уменьшает сумму: показываем её отдельной строкой, чтобы итог не выглядел ошибкой (задача №9)
-    const over = () => (st.debt < 0 ? ` − переплата клиента <b>${tg(-st.debt)}</b>` : '');
+    // к оплате = эта выдача (вес × тариф + пакеты) + неоплаченное раньше, если есть; переплат нет, st.debt не бывает меньше нуля
+    const over = () => (st.debt > 0 ? ` + неоплаченное ранее <b>${tg(st.debt)}</b>` : '');
     const showCost = () => { const c = wcost(), base = st.tier_kg ? done().reduce((a, p) => a + (p.wkg || 0), 0) : 0; const w = Number(String(st.weight || '').replace(',', '.')), adj = c - Math.round(w * (wrate() || 0));
       $('#iwc').innerHTML = c || wrate() ? `За вес: <b>${tg(Math.round(w * wrate()))}</b> (тариф ${tg(wrate())} за кг${st.tier_kg ? `, от ${kg(st.tier_kg)} — ${tg(st.tier_rate)}` : ''}${base ? `; общий вес выдачи ${kg(base + w)}` : ''})${adj ? `, перерасчёт уже взвешенных ${kg(base)}: <b>${adj > 0 ? '+' : '−'}${tg(Math.abs(adj))}</b>` : ''}${bagSum() ? ` + пакеты <b>${tg(bagSum())}</b>` : ''}${over()}. Итого к оплате: <b>${tg(Math.max(0, st.debt + c + bagSum()))}</b>` : (st.weight && !st.tariff ? 'Тариф за кг не задан: вес сохранится без суммы' : '') || (bagSum() ? `Пакеты <b>${tg(bagSum())}</b>${over()}. Итого к оплате: <b>${tg(Math.max(0, st.debt + bagSum()))}</b>` : ''); };
     // оплатили меньше, чем к оплате: введённая сумма — правильная, разница всегда скидка (клиент в долгу не остаётся)
@@ -1383,8 +1383,7 @@ VIEWS.finance = async (el) => {
         <label class="f">Комментарий<input id="pcm" placeholder="необязательно"></label><button class="btn">Записать оплату</button><div id="pm2"></div></form></div>
     </div>
     <div class="card"><h3>Все должники</h3><div class="tbl"><table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>На складе</th><th>Начислено</th><th>Оплачено</th><th>Долг</th><th></th></tr></thead><tbody>
-      ${d.debtors.map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name)}</td><td class="nw">${esc(c.phone)}</td><td>${fmt(c.on_stock)}</td><td class="nw">${tg(c.charged)}</td><td class="nw">${tg(c.paid)}</td><td class="nw"><b style="color:var(--er)">${tg(c.debt)}</b></td><td><button class="btn sec" data-pay="${c.code}" data-sum="${c.debt}" style="min-height:36px">Оплата</button></td></tr>`).join('') || '<tr><td colspan="8" class="empty">Должников нет</td></tr>'}</tbody></table></div>
-      ${d.overpaid.length ? `<p class="hint">Переплата: ${d.overpaid.map((x) => `EXPO${x.code} ${esc(x.name)} — ${tg(x.amount)}`).join('; ')}</p>` : ''}</div>
+      ${d.debtors.map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name)}</td><td class="nw">${esc(c.phone)}</td><td>${fmt(c.on_stock)}</td><td class="nw">${tg(c.charged)}</td><td class="nw">${tg(c.paid)}</td><td class="nw"><b style="color:var(--er)">${tg(c.debt)}</b></td><td><button class="btn sec" data-pay="${c.code}" data-sum="${c.debt}" style="min-height:36px">Оплата</button></td></tr>`).join('') || '<tr><td colspan="8" class="empty">Должников нет</td></tr>'}</tbody></table></div></div>
     <div class="card"><h3>${isToday ? 'Оплаты сегодня' : 'Оплаты за период'}</h3><div class="tbl"><table><thead><tr><th>Время</th><th>Клиент</th><th>Сумма</th><th>Способ</th><th>Кто принял</th><th>Комментарий</th>${owner ? '<th></th>' : ''}</tr></thead><tbody>
       ${d.payments.map((p) => `<tr><td class="nw"><a href="#" data-pdoc="${p.id}" title="Открыть документ оплаты">${dt(p.created_at)} ›</a></td><td><b class="mono">EXPO${p.code}</b> ${esc(p.first_name)}</td><td class="nw"><b>${tg(p.amount)}</b></td><td>${esc((d.labels || d.methods)[p.method] || p.method)}</td><td>${esc(p.user_name || '')}</td><td>${p.issue_id ? 'при выдаче ' : ''}${esc(p.comment)}</td>${owner ? `<td><button class="btn sec" data-del="${p.id}" style="min-height:36px">Отменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="empty">Оплат за этот период нет</td></tr>'}</tbody></table></div></div>`;
     if ($('#trf')) $('#trf').onclick = (e) => {
@@ -1483,7 +1482,7 @@ async function openIssueDoc(id) {
       <label class="f">Скидка, ₸<input id="dpd" inputmode="decimal" value="${d.discount || ''}" placeholder="0" ${ed ? '' : 'disabled'}></label>
       ${ed ? '<button class="btn" style="align-self:end">Сохранить оплату</button>' : ''}
     </form>
-    <p class="hint" style="margin:8px 0 0">Долг клиента сейчас: <b>${tg(Math.max(0, d.debt))}</b>${d.debt < 0 ? ` (переплата ${tg(-d.debt)})` : ''}</p><div id="dm" style="margin-top:10px"></div>`;
+    <p class="hint" style="margin:8px 0 0">Долг клиента сейчас: <b>${tg(Math.max(0, d.debt))}</b></p><div id="dm" style="margin-top:10px"></div>`;
     const done = (text) => { docDialog.changed = true; msg($('#dm'), text, 'ok'); };
     document.querySelectorAll('[data-dp]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openParcelDoc(a.dataset.dp); }));
     if (!ed) return;
@@ -1518,7 +1517,7 @@ async function openPayDoc(id) {
       ${docRow('Сумма', `<b style="font-size:18px">${tg(d.amount)}</b> · ${esc(d.methods[d.method] || d.method)}`)}
       ${d.issue_id ? docRow('Выдача', `оплата при выдаче · <a href="#" id="dio">документ выдачи №${d.issue_id}</a>`) : ''}
       ${d.comment ? docRow('Комментарий', esc(d.comment)) : ''}
-      ${docRow('Клиент сейчас', `начислено ${tg(d.charged)} · оплачено ${tg(d.paid)} · ${d.debt > 0 ? `долг <b style="color:var(--er)">${tg(d.debt)}</b>` : d.debt < 0 ? `переплата <b>${tg(-d.debt)}</b>` : 'долга нет'}`)}
+      ${docRow('Клиент сейчас', `начислено ${tg(d.charged)} · оплачено ${tg(d.paid)} · ${d.debt > 0 ? `долг <b style="color:var(--er)">${tg(d.debt)}</b>` : 'долга нет'}`)}
       ${d.edits.length ? docRow('Изменения', d.edits.map((e) => { const x = auditText({ action: 'finance.payment_edit', details: e.details, client_code: d.client_code }); return `<div style="margin:2px 0"><small style="color:var(--mut)">${dt(e.created_at)}${e.user_name ? ' · ' + esc(e.user_name) : ''}</small><br>${esc(x.d.replace(/^оплата №\d+: /, ''))}</div>`; }).join('')) : ''}
     </div>
     ${ed ? `<form id="dpe" class="form" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
