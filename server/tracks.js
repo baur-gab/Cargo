@@ -20,17 +20,20 @@ async function addClientTrack(clientId, code, raw) {
   if (!/^[A-Z0-9-]{6,40}$/.test(track)) throw new HttpError(400, 'VALIDATION', 'Трек-код: от 6 до 40 латинских букв и цифр');
   const n = (await pool.query(`SELECT count(*)::int n FROM parcels p JOIN imports i ON i.id=p.import_id WHERE p.client_id=$1 AND i.filename=$2 AND p.status='in_transit'`, [clientId, SELF])).rows[0].n;
   if (n >= 200) throw new HttpError(409, 'LIMIT', 'Слишком много ожидаемых трек-кодов. Дождитесь, пока часть придёт на склад');
-  // трек уже пришёл в файле из Китая (точно так же или без/с буквами в начале) и ещё ничей — клиент забирает его, статус «В пути»
+  // трек уже есть в базе «В пути» и ничей — клиент забирает его. Неважно, откуда он взялся: файл из Китая, ручной ввод
+  // или его раньше добавлял клиент, которого потом удалили (задача №11). Точное совпадение важнее, чем без/с буквами в начале
   const key = track.replace(/^[A-Z]{1,3}/, '');
-  const china = key.length >= 8 ? (await pool.query(
-    `SELECT p.id,p.track FROM parcels p JOIN imports i ON i.id=p.import_id WHERE i.filename<>$2 AND p.client_id IS NULL AND p.status='in_transit'
-       AND (p.track=$1 OR regexp_replace(p.track,'^[A-Z]{1,3}','')=$3)`, [track, SELF, key])).rows : [];
-  if (china.length === 1) {
-    await tx(async (c) => {
-      await c.query('UPDATE parcels SET client_id=$2 WHERE id=$1 AND client_id IS NULL', [china[0].id, clientId]);
-      await audit(c, null, 'client.track_add', 'parcel', china[0].track, { code: code, claimed: true });
+  const free = (await pool.query(
+    `SELECT id,track FROM parcels WHERE client_id IS NULL AND status='in_transit'
+       AND (track=$1 OR ($2 AND regexp_replace(track,'^[A-Z]{1,3}','')=$3))`, [track, key.length >= 8, key])).rows;
+  const mine = free.find((x) => x.track === track) || (free.length === 1 ? free[0] : null);
+  if (mine) {
+    const got = await tx(async (c) => {
+      const u = await c.query("UPDATE parcels SET client_id=$2 WHERE id=$1 AND client_id IS NULL AND status='in_transit'", [mine.id, clientId]);
+      if (u.rowCount) await audit(c, null, 'client.track_add', 'parcel', mine.track, { code: code, claimed: true });
+      return u.rowCount;
     });
-    return { ok: true, track: china[0].track, in_transit: true };
+    if (got) return { ok: true, track: mine.track, in_transit: true };
   }
   const ex = (await pool.query('SELECT client_id FROM parcels WHERE track=$1', [track])).rows[0];
   if (ex) throw new HttpError(409, 'TRACK_EXISTS', ex.client_id === clientId ? 'Этот трек-код уже есть в вашем списке' : 'Этот трек-код уже есть в базе. Если это ваш товар, напишите менеджеру');
