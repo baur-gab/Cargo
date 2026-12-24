@@ -339,8 +339,14 @@ async function editClient(c, onDone) {
     <label class="f">Имя (необязательно)<input id="ef" value="${esc(c.first_name)}"></label>
     <label class="f">Телефон<input id="ep" type="tel" value="${esc(c.phone)}" required></label>
     <label class="row" style="gap:8px"><input type="checkbox" id="ea" ${c.active ? 'checked' : ''} style="width:20px;height:20px;min-height:auto"> Клиент активен (отключённому нельзя принять товар)</label>
-    <div class="row"><button class="btn" id="es">Сохранить</button><button class="btn sec" id="erp" type="button">Сбросить пароль кабинета</button><button class="btn dng" id="edel" type="button">Удалить клиента</button></div>
+    <div class="row"><button class="btn" id="es">Сохранить</button><button class="btn dng" id="edel" type="button">Удалить клиента</button></div>
     <div id="em"></div>
+    <hr style="border:0;border-top:1px solid #e3e8f2;width:100%">
+    <h3 style="margin:0">Пароль кабинета</h3>
+    <label class="f">Новый пароль, от 6 символов<input id="epw" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="72"></label>
+    <label class="row" style="gap:8px;flex-wrap:nowrap"><input type="checkbox" id="ept" style="width:20px;height:20px;min-height:auto;flex:none"> Попросить клиента сменить его при первом входе</label>
+    <div class="row"><button class="btn" id="eps" type="button">Задать пароль</button><button class="btn sec" id="erp" type="button">Сбросить на случайный</button></div>
+    <div id="epm"></div>
     <hr style="border:0;border-top:1px solid #e3e8f2;width:100%">
     <h3 style="margin:0">Telegram</h3>
     <div id="etg"></div><div id="elk"></div></form></dialog>`);
@@ -376,10 +382,22 @@ async function editClient(c, onDone) {
       Object.assign(c, r); msg($('#em'), 'Сохранено', 'ok'); onDone();
     } catch (err) { msg($('#em'), err.message); }
   });
+  const setPw = act(async () => {
+    const v = $('#epw').value.trim();
+    if (v.length < 6 || /\s/.test(v)) return msg($('#epm'), 'Пароль — не короче 6 символов и без пробелов');
+    if (!confirm(`Задать клиенту EXPO${c.code} этот пароль? Старый перестанет работать.`)) return;
+    try {
+      await api('PATCH', '/clients/' + c.id, { password: v, password_temp: $('#ept').checked });
+      $('#epw').value = '';
+      $('#epm').innerHTML = `<div class="msg ok">Пароль задан: <b class="mono">${esc(v)}</b><br>Логин: код <b>${c.code}</b> или телефон клиента.${/[а-яёәіңғүұқөһ]/i.test(v) ? '<br>⚠️ В пароле есть русские или казахские буквы: клиент должен вводить его в той же раскладке.' : ''}</div>`;
+    } catch (err) { msg($('#epm'), err.message); }
+  });
+  $('#eps').onclick = setPw;
+  $('#epw').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); setPw(); } }; // Enter не должен сохранять остальную карточку
   $('#erp').onclick = act(async () => {
     if (!confirm('Сделать новый пароль для личного кабинета клиента? Старый перестанет работать.')) return;
     const r = await api('PATCH', '/clients/' + c.id, { reset_password: true });
-    $('#em').innerHTML = `<div class="msg ok">Новый пароль кабинета (показывается один раз): <b class="mono">${esc(r.password)}</b></div>`;
+    $('#epm').innerHTML = `<div class="msg ok">Новый пароль кабинета (показывается один раз): <b class="mono">${esc(r.password)}</b></div>`;
   });
   $('#edel').onclick = act(async () => {
     try {
@@ -1576,7 +1594,7 @@ function auditText(a) {
     case 'client.create': return { t: d.self_registered ? (d.via === 'site' ? 'Клиент зарегистрировался сам на сайте' : 'Клиент зарегистрировался сам в Telegram') : d.auto_created ? 'Клиент создан автоматически при приёмке' : 'Создан клиент', o: cli(), d: d.auto_created ? (d.phone ? `по коду и телефону с наклейки, тел. ${d.phone}` : 'по коду с наклейки, без телефона') : d.manual_code ? 'личный код задан вручную' : d.self_registered ? (d.username ? '@' + d.username : '') : 'код выдан автоматически' };
     case 'client.update': {
       const ch = Object.entries(d).filter(([k]) => FIELD_RU[k] && d[k] && typeof d[k] === 'object').map(([k, v]) => `${FIELD_RU[k]}: ${yn(v.old) ?? '—'} → ${yn(v.new) ?? '—'}`);
-      if (d.password) ch.push('пароль кабинета сброшен'); if (d.telegram) ch.push('Telegram отвязан');
+      if (d.password) ch.push(`пароль кабинета ${d.password}`); if (d.telegram) ch.push('Telegram отвязан');
       return { t: 'Изменены данные клиента', o: cli(), d: ch.join('; ') || 'без изменений' };
     }
     case 'client.restore': return { t: 'Восстановлен удалённый клиент', o: cli(d.code, d.name), d: d.phone ? `тел. ${d.phone}` : '' };
