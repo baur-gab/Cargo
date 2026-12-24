@@ -372,3 +372,9 @@ CREATE TABLE IF NOT EXISTS dev_tasks (
   done_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- ошибки системы → «Бот доработок»: каждая новая ошибка становится задачей с кнопками «В работу» / «Отклонить».
+-- Старые ошибки из журнала не присылаем: только те, что случились после включения
+ALTER TABLE dev_tasks ADD COLUMN IF NOT EXISTS error_id int;
+CREATE UNIQUE INDEX IF NOT EXISTS dev_tasks_error_idx ON dev_tasks(error_id) WHERE error_id IS NOT NULL;
+INSERT INTO app_settings(key,value) VALUES ('dev_errors_since', now()::text) ON CONFLICT (key) DO NOTHING;
