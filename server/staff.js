@@ -184,6 +184,35 @@ r.get('/clients/by-code/:code', wrap(async (req, res) => {
   res.json(rows[0]);
 }));
 
+// удалённые клиенты, чей код сейчас свободен: по одной, последней записи об удалении на код
+r.get('/clients/deleted', roles(OWNER, BA), wrap(async (req, res) => {
+  const { rows } = await pool.query(`SELECT * FROM (
+      SELECT DISTINCT ON (a.details->>'code') a.id, a.created_at, u.full_name user_name, (a.details->>'code')::int code, a.details->>'name' "name", a.details->>'phone' phone
+        FROM audit_log a LEFT JOIN users u ON u.id=a.user_id WHERE a.action='client.delete' AND a.details->>'code' ~ '^\\d+$'
+       ORDER BY a.details->>'code', a.id DESC) d
+     WHERE NOT EXISTS (SELECT 1 FROM clients c WHERE c.code=d.code) ORDER BY d.id DESC LIMIT 100`);
+  res.json(rows);
+}));
+// вернуть удалённого клиента с прежним кодом, именем и телефоном (задача №8 из бота доработок, 2026-12-24).
+// Пароль — первичный (или случайный, если первичный не задан). Оплаты, взвешивания и привязка товаров не возвращаются.
+r.post('/clients/restore', roles(OWNER, BA), wrap(async (req, res) => {
+  const pw = await clientPassword(pool);
+  const branch = await defaultBranch();
+  const out = await tx(async (c) => {
+    const a = (await c.query("SELECT details FROM audit_log WHERE id=$1 AND action='client.delete' FOR UPDATE", [Number(req.body?.id) || 0])).rows[0];
+    const code = Number(a?.details?.code), phone = normPhone(a?.details?.phone || '');
+    if (!code) throw new HttpError(404, 'NOT_FOUND', 'Запись об удалении клиента не найдена');
+    if ((await c.query('SELECT 1 FROM clients WHERE code=$1', [code])).rows[0]) throw new HttpError(409, 'CODE_TAKEN', `Код EXPO${code} уже занят`);
+    const same = phone ? (await c.query(`SELECT code FROM clients WHERE right(regexp_replace(phone,'\\D','','g'),10)=$1 LIMIT 1`, [phone.slice(-10)])).rows[0] : null;
+    if (same) throw new HttpError(409, 'PHONE_EXISTS', `Телефон ${fmtPhone(phone)} уже записан на EXPO${same.code}: клиент зарегистрировался заново`);
+    const cl = (await c.query(`INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,pw_temp) VALUES ($1,$2,'',$3,$4,$5,$6) RETURNING id,code,first_name,phone`,
+      [code, a.details.name || '', phone ? fmtPhone(phone) : '', pw.hash, branch, pw.temp])).rows[0];
+    await audit(c, req.user.id, 'client.restore', 'client', cl.id, { code, name: cl.first_name, phone: cl.phone });
+    return cl;
+  });
+  res.json({ ...out, password: pw.plain, initial: pw.temp });
+}));
+
 r.get('/clients/:id', wrap(async (req, res) => {
   const c = await pool.query(`SELECT ${clientSelect} FROM clients c WHERE c.id=$1`, [req.params.id]);
   if (!c.rows[0]) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
@@ -1157,7 +1186,8 @@ r.post('/docs/issue/:id/return', roles(OWNER, BA), wrap(async (req, res) => {
 // поиск в журнале по-русски: «выдача», «оплата», «клиент»… → коды действий
 const AUDIT_WORDS = {
   'приём': ['parcel.receive'], 'прием': ['parcel.receive'], 'выдач': ['parcel.issue', 'issue.complete'], 'взвеш': ['parcel.weigh', 'weighing.correct'], 'вес': ['parcel.weigh', 'weighing.correct'],
-  'оплат': ['finance.payment', 'finance.payment_cancel'], 'тариф': ['finance.tariff'], 'клиент': ['client.create', 'client.update', 'client.delete', 'client.import'],
+  'оплат': ['finance.payment', 'finance.payment_cancel'], 'тариф': ['finance.tariff'], 'клиент': ['client.create', 'client.update', 'client.delete', 'client.restore', 'client.import'],
+  'восст': ['client.restore'],
   'удал': ['client.delete', 'parcel.delete', 'import.delete_parcels', 'photo.delete', 'finance.payment_cancel'], 'сотрудник': ['user.create', 'user.update', 'telegram.login'],
   'импорт': ['import.create', 'import.manual', 'import.delete_parcels', 'client.import'], 'telegram': ['settings.client_bot', 'settings.client_bot_off', 'client.telegram_link', 'client.telegram_link_self', 'client.telegram_unlink_self', 'client.telegram_linked', 'telegram.login', 'telegram.mailing'],
   'рассыл': ['telegram.mailing'], 'копи': ['backup.create'], 'настрой': ['settings.update', 'settings.client_bot', 'settings.client_bot_off'], 'фото': ['photo.delete'], 'исправ': ['parcel.correct', 'weighing.correct', 'parcel.reassign'], 'перен': ['parcel.reassign'], 'документ': ['issue.edit', 'issue.return', 'parcel.rename'], 'скидк': ['finance.discount'],

@@ -385,7 +385,7 @@ async function editClient(c, onDone) {
     try {
       const i = await api('GET', `/clients/${c.id}/delete-info`);
       const extra = [i.on_stock ? `• товаров на складе: ${i.on_stock} — вернутся в «В пути» без клиента` : '', i.parcels - i.on_stock > 0 ? `• выданные товары останутся в базе без клиента` : '', i.payments ? `• оплаты (${i.payments}), взвешивания и история выдач клиента будут удалены` : '• взвешивания и история выдач клиента будут удалены'].filter(Boolean).join('\n');
-      if (!confirm(`Удалить клиента EXPO${i.code} (${i.first_name})?\n\n${extra}\n\nОтменить удаление будет нельзя.`)) return;
+      if (!confirm(`Удалить клиента EXPO${i.code} (${i.first_name})?\n\n${extra}\n\nКлиента можно будет восстановить с тем же кодом («Клиенты» → «Удалённые клиенты»), но без оплат и взвешиваний.`)) return;
       if (prompt(`Для подтверждения введите код клиента: ${i.code}`) !== String(i.code)) { msg($('#em'), 'Код не совпал — клиент не удалён'); return; }
       await api('DELETE', '/clients/' + c.id);
       dlg.close(); onDone();
@@ -403,13 +403,28 @@ VIEWS.clients = async (el) => {
     <label class="f">Имя (необязательно)<input id="fn"></label><label class="f">Телефон<input id="ph" type="tel" required></label>${owner ? '<label class="f">Личный код вручную (необязательно)<input id="mc" inputmode="numeric" maxlength="8" placeholder="пусто = выдать автоматически"></label>' : ''}${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
     ${owner ? `<div class="card"><h3>Загрузить базу клиентов из файла</h3>
       <p class="hint" style="margin-top:0">Файл Excel (.xlsx) или CSV, столбцы: <b>Код | Имя | Телефон</b> (код — «208» или «EXPO208», телефон в любом виде). <details style="display:inline"><summary style="display:inline;cursor:pointer;color:var(--blue)">подробнее</summary> Столбец «Фамилия» в старых файлах пропускается. Клиенты с кодом, который уже есть в базе, пропускаются (ничего не перезаписывается). Новые коды продолжатся после самого большого из файла.</details></p>
-      <form class="form" id="cif">${branchSelect('cib')}<label class="f">Файл .xlsx или .csv<input type="file" id="cifl" accept=".xlsx,.csv" required></label><button class="btn sec">Проверить файл</button><button class="btn sec" type="button" id="ctpl">⬇ Скачать шаблон</button></form><div id="cim" style="margin-top:12px"></div></div>` : ''}</div>`;
+      <form class="form" id="cif">${branchSelect('cib')}<label class="f">Файл .xlsx или .csv<input type="file" id="cifl" accept=".xlsx,.csv" required></label><button class="btn sec">Проверить файл</button><button class="btn sec" type="button" id="ctpl">⬇ Скачать шаблон</button></form><div id="cim" style="margin-top:12px"></div></div>` : ''}</div>
+    ${canEdit ? '<div class="card"><details id="cdd"><summary style="cursor:pointer;font-weight:700">Удалённые клиенты</summary><p class="hint">Восстановленный клиент получает прежний код, имя и телефон. Оплаты, взвешивания и старые посылки не возвращаются.</p><div id="cdm"></div><div class="tbl" id="cdl"></div></details></div>' : ''}`;
   let rows = [];
   const list = async () => {
     rows = await api('GET', '/clients?q=' + encodeURIComponent($('#q').value));
     $('#tb').innerHTML = `<table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Telegram</th><th>Регистрация</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((c, i) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name) || '<span style="color:var(--mut)">без имени</span>'} ${c.active ? '' : '<span class="tag er">отключён</span>'}</td><td class="nw">${esc(c.phone)}</td><td>${c.in_transit}</td><td>${c.on_stock}</td><td>${c.issued}</td><td>${tgTag(c)}</td><td>${dd(c.created_at)}</td>${canEdit ? `<td><button class="btn sec" data-ed="${i}" style="min-height:36px">Изменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="9" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
     document.querySelectorAll('[data-ed]').forEach((b) => (b.onclick = () => editClient({ ...rows[b.dataset.ed] }, () => list())));
   };
+  const LOGIN_INIT = 'Вход в кабинет: телефон и первичный пароль («Регистрация» → «Действующий клиент»), потом клиент придумает свой';
+  const deleted = async () => {
+    const d = await api('GET', '/clients/deleted');
+    $('#cdl').innerHTML = `<table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>Удалён</th><th>Кто удалил</th><th></th></tr></thead><tbody>${d.map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.name) || '<span style="color:var(--mut)">без имени</span>'}</td><td class="nw">${esc(c.phone) || '—'}</td><td class="nw">${dt(c.created_at)}</td><td>${esc(c.user_name || '')}</td><td><button class="btn sec" data-rst="${c.id}" data-code="${c.code}" style="min-height:36px">Восстановить</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Удалённых клиентов нет</td></tr>'}</tbody></table>`;
+    document.querySelectorAll('[data-rst]').forEach((b) => (b.onclick = act(async () => {
+      if (!confirm(`Восстановить клиента EXPO${b.dataset.code}?`)) return;
+      try {
+        const c = await api('POST', '/clients/restore', { id: Number(b.dataset.rst) });
+        await Promise.all([deleted(), list()]);
+        $('#cdm').innerHTML = `<div class="msg ok">Клиент <b>EXPO${c.code}</b> восстановлен.<br>${c.initial ? LOGIN_INIT : `Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b>`}</div>`;
+      } catch (err) { msg($('#cdm'), err.message); }
+    })));
+  };
+  if (canEdit) $('#cdd').ontoggle = act(async () => { if ($('#cdd').open) await deleted(); });
   let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(list, 250); };
   if (owner) {
     const send = async (dry) => {
@@ -440,7 +455,7 @@ VIEWS.clients = async (el) => {
     e.preventDefault();
     try {
       const c = await api('POST', '/clients', { first_name: $('#fn').value, phone: $('#ph').value, code: $('#mc')?.value || undefined, branch_id: brVal() || undefined });
-      $('#nm').innerHTML = `<div class="msg ok">Клиент зарегистрирован. Личный код: <b class="big">${c.code}</b><br>${c.initial ? 'Вход в кабинет: телефон и первичный пароль («Регистрация» → «Действующий клиент»), потом клиент придумает свой' : `Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b> · вход на главной странице сайта`}</div>`;
+      $('#nm').innerHTML = `<div class="msg ok">Клиент зарегистрирован. Личный код: <b class="big">${c.code}</b><br>${c.initial ? LOGIN_INIT : `Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b> · вход на главной странице сайта`}</div>`;
       $('#nf').reset(); list();
     } catch (err) { msg($('#nm'), err.message); }
   });
@@ -1556,6 +1571,7 @@ function auditText(a) {
       if (d.password) ch.push('пароль кабинета сброшен'); if (d.telegram) ch.push('Telegram отвязан');
       return { t: 'Изменены данные клиента', o: cli(), d: ch.join('; ') || 'без изменений' };
     }
+    case 'client.restore': return { t: 'Восстановлен удалённый клиент', o: cli(d.code, d.name), d: d.phone ? `тел. ${d.phone}` : '' };
     case 'client.delete': return { t: 'Удалён клиент', o: cli(d.code, d.name), d: [d.phone ? `тел. ${d.phone}` : '', d.returned_to_transit ? `товаров вернулось в «В пути»: ${n(d.returned_to_transit)}` : '', d.issued_unlinked ? `выданных товаров отвязано: ${n(d.issued_unlinked)}` : ''].filter(Boolean).join('; ') };
     case 'client.import': return { t: 'Загрузка базы клиентов', o: d.file ? `файл «${d.file}»` : 'файл', d: `загружено: ${n(d.ok)}, пропущено: ${n(d.skipped)}` };
     case 'client.telegram_link': return { t: 'Сделана ссылка для подключения Telegram', o: cli(), d: 'ссылку отправляют клиенту' };
