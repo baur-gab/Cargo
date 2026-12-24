@@ -22,7 +22,7 @@ r.post('/auth/login', wrap(async (req, res) => {
   res.json({ token: sign({ kind: 'client', id: c.id, code: c.code }), client: { code: c.code, name: `${c.first_name}` }, pw_temp: !!c.pw_temp });
 }));
 
-const { normTrack, SELF, addClientTrack, clientHistory } = require('./tracks');
+const { normTrack, SELF, LABEL, setLabel, addClientTrack, clientHistory } = require('./tracks');
 
 // регистрация на сайте: имя, телефон, пароль → следующий свободный код EXPO (как при регистрации в боте)
 const { normPhone, fmtPhone } = require('./phone');
@@ -83,7 +83,7 @@ r.post('/feedback', wrap(async (req, res) => {
 }));
 r.get('/parcels', wrap(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT p.track,p.status,p.shipped_at,p.received_at,p.issued_at,(i.filename=$2 AND p.status='in_transit') self
+    `SELECT p.track,p.status,p.shipped_at,p.received_at,p.issued_at,(i.filename=$2 AND p.status='in_transit') self, ${LABEL}
        FROM parcels p LEFT JOIN imports i ON i.id=p.import_id WHERE p.client_id=$1
       ORDER BY (p.status='on_stock') DESC, (p.status='in_transit') DESC, p.id DESC LIMIT 500`, [req.user.id, SELF]);
   res.json(rows);
@@ -124,7 +124,17 @@ r.post('/telegram-unlink', wrap(async (req, res) => {
 }));
 
 // клиент сам добавляет трек-код заранее (сайт и клиентский бот): товар виден как «В пути» и при приёмке сразу привязан к нему
-r.post('/tracks', wrap(async (req, res) => res.json(await addClientTrack(req.user.id, req.user.code, req.body?.track))));
+r.post('/tracks', wrap(async (req, res) => {
+  const out = await addClientTrack(req.user.id, req.user.code, req.body?.track);
+  if (String(req.body?.label || '').trim()) out.label = await setLabel(req.user.id, out.track, req.body.label);
+  res.json(out);
+}));
+// клиент называет свою посылку («кроссовки»); пустое название убирает его, трек-номер не меняется
+r.post('/tracks/label', wrap(async (req, res) => {
+  const track = normTrack(req.body?.track);
+  if (!(await pool.query('SELECT 1 FROM parcels WHERE track=$1 AND client_id=$2', [track, req.user.id])).rows[0]) throw new HttpError(404, 'NOT_FOUND', 'Этого трек-кода нет в вашем списке');
+  res.json({ ok: true, label: await setLabel(req.user.id, track, req.body?.label) });
+}));
 r.post('/tracks/delete', wrap(async (req, res) => {
   const track = normTrack(req.body?.track);
   const p = (await pool.query(`SELECT p.id,p.import_id FROM parcels p JOIN imports i ON i.id=p.import_id
@@ -135,6 +145,7 @@ r.post('/tracks/delete', wrap(async (req, res) => {
     await c.query('DELETE FROM imports WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM parcels WHERE import_id=$1)', [p.import_id]);
     await audit(c, null, 'client.track_delete', 'parcel', track, { code: req.user.code });
   });
+  await setLabel(req.user.id, track, '');
   res.json({ ok: true });
 }));
 

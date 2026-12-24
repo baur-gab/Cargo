@@ -704,7 +704,7 @@ async function notifyRows(req) {
   const br = branch ? (await pool.query('SELECT name FROM branches WHERE id=$1', [branch])).rows[0] : null;
   return { rows, branch: br?.name || null };
 }
-const DEFAULT_TG = 'Здравствуйте, {имя}!\n📦 На склад Expo Cargo AST{филиал} пришли ваши товары: {кол} шт.\nВаш код: {код}\n\nТрек-коды:\n{треки}\n\nЖдём вас за получением!';
+const DEFAULT_TG = 'Здравствуйте, {имя}!\n📦 На склад в Астане{филиал} пришли ваши товары: {кол} шт.\nВаш код: {код}\n\nТрек-коды:\n{треки}\n\nЖдём вас за получением!';
 function fillTemplate(tpl, c, branch) {
   const tr = c.tracks.length > 40 ? [...c.tracks.slice(0, 40), `…и ещё ${c.tracks.length - 40}`] : c.tracks;
   const map = { '{имя}': c.first_name, '{фамилия}': '', '{код}': 'EXPO' + c.code, '{кол}': String(c.tracks.length),
