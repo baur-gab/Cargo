@@ -5,7 +5,7 @@ const express = require('express');
 const { pool } = require('./db');
 const { staff, roles, HttpError } = require('./auth');
 
-const SOURCES = { site: 'Сайт', browser: 'Страница сайта', bot: 'Telegram-бот', scanner: 'Сканер фото', backup: 'Резервная копия' };
+const SOURCES = { site: 'Сайт', browser: 'Страница сайта', bot: 'Telegram-бот', scanner: 'Сканер фото', backup: 'Резервная копия', deploy: 'Обновление сайта' };
 const cut = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n) + '…' : s; };
 
 // никогда не бросает исключений: журнал не должен ломать основную работу
@@ -52,9 +52,9 @@ r.get('/improvements', wrap(async (req, res) => {
 }));
 
 async function tgStatus() {
-  const { rows } = await pool.query("SELECT key,value FROM app_settings WHERE key IN ('errors_chat_id','errors_chat_name','telegram_bot_username')");
+  const { rows } = await pool.query("SELECT key,value FROM app_settings WHERE key IN ('errors_chat_id','errors_chat_name','telegram_bot_username','dev_bot_token','dev_bot_error','dev_owner_chat','dev_bot_username')");
   const s = Object.fromEntries(rows.map((x) => [x.key, x.value]));
-  return { linked: !!s.errors_chat_id, name: s.errors_chat_name || null, bot: s.telegram_bot_username || null };
+  return { linked: !!s.errors_chat_id, name: s.errors_chat_name || null, bot: s.telegram_bot_username || null, dev: s.dev_bot_token && s.dev_owner_chat && !s.dev_bot_error ? s.dev_bot_username || 'бот доработок' : null };
 }
 
 r.get('/', wrap(async (req, res) => {
@@ -93,9 +93,27 @@ r.delete('/telegram', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 r.post('/test', wrap(async (req, res) => {
-  await log({ source: 'site', level: 'warn', title: 'Проверка уведомлений: это тестовая запись', details: `Создана вручную на вкладке «Ошибки» (${req.user.name})`, key: `test-${Date.now()}` });
+  await log({ source: 'site', level: 'warn', title: 'Проверка уведомлений: это тестовая запись, её можно отклонить', details: `Создана вручную на вкладке «Ошибки» (${req.user.name})`, key: `test-${Date.now()}` });
   res.json({ ok: true });
 }));
+
+// обновление с GitHub не выкатилось: сервер пишет итог в deploy-status.json. Обычная выкатка занимает 1–2 минуты,
+// поэтому жалуемся, только если один и тот же статус, отличный от ok, держится дольше 10 минут
+const DEPLOY_URL = process.env.DEPLOY_STATUS_URL ?? 'https://expo-cargoast.kz/deploy-status.json';
+const DEPLOY_WAIT = Number(process.env.DEPLOY_WAIT_MS) || 10 * 60e3;
+let badDeploy = null;
+async function checkDeploy() {
+  const res = await fetch(`${DEPLOY_URL}?t=${Date.now()}`, { signal: AbortSignal.timeout(15000) });
+  if (!res.ok) return;
+  const d = await res.json();
+  if (!d.state || d.state === 'ok') { badDeploy = null; return; }
+  const k = `${d.commit}|${d.state}`;
+  if (badDeploy?.k !== k) badDeploy = { k, at: Date.now() };
+  if (badDeploy.sent || Date.now() - badDeploy.at < DEPLOY_WAIT) return;
+  badDeploy.sent = true;
+  await log({ source: 'deploy', title: `Обновление сайта не выкатилось: ${cut(d.subject || d.commit, 150)}`, key: `deploy ${d.commit}`,
+    details: `Статус: ${d.state}, шаг: ${d.step || '—'}\nКоммит: ${d.commit}\nВремя: ${d.at || '—'}` });
+}
 
 // бот перестал отмечаться больше 5 минут — записываем (уведомление придёт, когда бот снова заработает)
 function start() {
@@ -108,6 +126,7 @@ function start() {
     } catch {}
   }, 60e3);
   t.unref();
+  if (DEPLOY_URL) setInterval(() => checkDeploy().catch(() => {}), 2 * 60e3).unref();
 }
 
-module.exports = { log, router: r, start, SOURCES };
+module.exports = { checkDeploy, log, router: r, start, SOURCES };

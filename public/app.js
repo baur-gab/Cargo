@@ -723,12 +723,15 @@ VIEWS.errors = async (el) => {
   $('#tbi').onclick = () => tab(true);
   const LV = { error: ['ошибка', 'er'], warn: ['предупреждение', 'wr'] };
   const drawTg = (t) => {
-    $('#et').innerHTML = t.linked
+    $('#et').innerHTML = t.dev
+      ? `<p style="margin:0 0 10px">Новые ошибки приходят в «Бот доработок» (<b>@${esc(t.dev)}</b>) как задачи с кнопками «✅ В работу» и «❌ Отклонить». Повторы той же ошибки не присылаются. Когда ошибка исправлена, она сама отмечается решённой.</p>
+         <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sec" id="ett">Отправить тестовую ошибку</button></div>`
+      : t.linked
       ? `<p style="margin:0 0 10px">Ошибки приходят в Telegram: <b>${esc(t.name || 'подключено')}</b>. Новая ошибка приходит сразу, повтор той же ошибки не чаще раза в 6 часов.</p>
          <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sec" id="ett">Отправить тестовую ошибку</button><button class="btn sec" id="etl">Подключить другой Telegram</button><button class="btn dng" id="etx">Отключить</button></div>`
       : `<p style="margin:0 0 10px">Нажмите кнопку, откройте ссылку на телефоне или в Telegram на компьютере под своим личным аккаунтом и нажмите «Старт» (Start). После этого бот будет присылать вам новые ошибки.</p>
          <button class="btn" id="etl">Подключить Telegram</button>`;
-    $('#etl').onclick = async () => {
+    if ($('#etl')) $('#etl').onclick = async () => {
       try {
         const r = await api('POST', '/errors/telegram');
         $('#etm').innerHTML = `<div class="msg ok">Ссылка действует сутки: <a href="${esc(r.url)}" target="_blank" rel="noopener"><b>${esc(r.url)}</b></a><br>Откройте её и нажмите «Старт». Потом обновите эту страницу.</div>`;
@@ -1783,7 +1786,7 @@ async function devBotCard(el) {
   try { d = await api('GET', '/settings/dev-bot'); } catch (e) { el.innerHTML = `<h3>Бот доработок</h3><div class="msg er">${esc(e.message)}</div>`; return; }
   const blink = (u) => `<a href="https://t.me/${esc(u)}" target="_blank" rel="noopener">@${esc(u)}</a>`;
   el.innerHTML = `<h3>Бот доработок</h3>
-    <p class="hint">Тестировщик пишет в этого бота баги и идеи (можно со скриншотом). Вам приходит задача с кнопками «✅ В работу» и «❌ Отклонить». Подтверждённые задачи уходят Claude через приватный репозиторий GitHub, а когда всё готово и выкачено, бот пишет «готово» вам и автору.</p>
+    <p class="hint">Тестировщик пишет в этого бота баги и идеи (можно со скриншотом). Вам приходит задача с кнопками «✅ В работу» и «❌ Отклонить». Подтверждённые задачи уходят Claude через приватный репозиторий GitHub, а когда всё готово и выкачено, бот пишет «готово» вам и автору. Сюда же сами приходят новые ошибки системы.</p>
     <div class="list">
       <div class="msg ${d.bot && d.owner ? 'ok' : 'wr'}">${d.bot ? `Бот: ${blink(d.bot)}<br>Владелец: ${d.owner ? esc(d.owner) : 'не подключён, нажмите «Ссылка для меня»'}<br>Тестировщики: ${d.testers.length ? d.testers.map((t) => `${esc(t.name)} <a href="#" data-dt="${esc(t.chat)}" title="Отключить">✕</a>`).join(', ') : 'нет, нажмите «Ссылка для тестировщика»'}` : 'Бот доработок не задан. Создайте нового бота в @BotFather (/newbot) и вставьте его токен ниже. В чат токен присылать не нужно.'}</div>
       ${d.error ? `<div class="msg er">${esc(d.error)}</div>` : ''}

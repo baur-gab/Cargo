@@ -825,6 +825,9 @@ async function reportBotLoop() {
 // ---------- журнал ошибок → личный Telegram главного администратора ----------
 // Новая ошибка приходит сразу; если та же ошибка повторяется, напоминание о ней — не чаще раза в 6 часов.
 async function errorsTick() {
+  // подключён «Бот доработок» — ошибки приходят туда как задачи (bot/devbot.js), сюда не дублируем
+  const dev = Object.fromEntries((await pool.query("SELECT key,value FROM app_settings WHERE key IN ('dev_bot_token','dev_bot_error','dev_owner_chat')")).rows.map((x) => [x.key, x.value]));
+  if (dev.dev_bot_token && dev.dev_owner_chat && !dev.dev_bot_error) return;
   const chat = (await pool.query("SELECT value FROM app_settings WHERE key='errors_chat_id'")).rows[0]?.value;
   if (!chat) return;
   const { rows } = await pool.query(
