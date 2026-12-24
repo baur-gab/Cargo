@@ -32,6 +32,7 @@ const STAFF_CMDS = [
   { command: 'start', description: 'Помощь' },
   { command: 'receive', description: 'Режим приёмки' },
   { command: 'issue', description: 'Режим выдачи' },
+  { command: 'clientpass', description: 'Задать пароль клиенту (администратор)' },
   { command: 'logout', description: 'Выйти из бота' },
 ];
 const ROLE = { owner: 'главный администратор', branch_admin: 'администратор филиала', warehouse: 'кладовщик' };
@@ -144,7 +145,7 @@ const help = (chat, link) => send(chat,
   '📷 Пришлите <b>фото накладной</b>: я найду трек-код, код клиента EXPO и сверю телефон. Приёмку подтверждаете кнопкой.\n' +
   '⌨️ Или напишите вручную: <code>трек-код код-клиента</code>, например <code>YT1234567890 686</code>\n\n' +
   '📤 Чтобы выдать товары клиенту, нажмите кнопку <b>«📤 Выдача»</b> внизу.\n' +
-  (canImport(link) ? `📄 Файл из Китая: нажмите <b>«${IMPORT_BTN}»</b> и пришлите .xlsx — трек-коды загрузятся как «В пути».\n` : '') + '\n' +
+  (canImport(link) ? `📄 Файл из Китая: нажмите <b>«${IMPORT_BTN}»</b> и пришлите .xlsx — трек-коды загрузятся как «В пути».\n🔑 Задать пароль клиенту: кнопка <b>«${CPW_BTN}»</b>.\n` : '') + '\n' +
   '/logout — выйти из бота', staffKb(link));
 
 // ---------- файл из Китая (как «Импорт отправлений» на сайте) ----------
@@ -337,7 +338,25 @@ async function handleManual(msg, link, track, codeRaw) {
 const IMPORT_BTN = '📄 Загрузка треков из Китая';
 const canImport = (link) => ['owner', 'branch_admin'].includes(link?.role);
 // кнопка загрузки файла из Китая — только главному админу и админу филиала
-const staffKb = (link) => ({ reply_markup: { keyboard: [[{ text: '📥 Приёмка' }, { text: '📤 Выдача' }], ...(canImport(link) ? [[{ text: IMPORT_BTN }]] : [])], resize_keyboard: true, is_persistent: true } });
+const staffKb = (link) => ({ reply_markup: { keyboard: [[{ text: '📥 Приёмка' }, { text: '📤 Выдача' }], ...(canImport(link) ? [[{ text: IMPORT_BTN }], [{ text: CPW_BTN }]] : [])], resize_keyboard: true, is_persistent: true } });
+// «Пароль клиента»: администратор присылает код клиента, затем пароль. Сообщение с паролем бот сразу удаляет
+const CPW_BTN = '🔑 Пароль клиента';
+const cpwState = new Map(); // chat -> { client, t } (client пустой — ждём код или телефон)
+async function clientPassword(msg, link, st, text) {
+  const chat = msg.chat.id;
+  if (!st.client) {
+    let r;
+    try { r = await site(link, 'GET', '/issue/client?q=' + encodeURIComponent(text)); }
+    catch (e) { return send(chat, `🔴 ${esc(e.message)}. Пришлите код (EXPO208) или телефон клиента ещё раз. Отменить: /cancel`); }
+    cpwState.set(chat, { client: r.client, t: Date.now() });
+    return send(chat, `Клиент <b>EXPO${r.client.code}</b> ${esc(r.client.first_name)}${r.client.phone ? ` · ${esc(r.client.phone)}` : ''}\n\nПришлите новый пароль: от 6 символов, без пробелов. Сообщение с паролем я сразу удалю. Старый пароль перестанет работать.\nОтменить: /cancel`);
+  }
+  await tg('deleteMessage', { chat_id: chat, message_id: msg.message_id }).catch(() => {});
+  try { await site(link, 'PATCH', '/clients/' + st.client.id, { password: text }); }
+  catch (e) { return send(chat, `🔴 ${esc(e.message)}. Пришлите другой пароль или отмените: /cancel`); }
+  cpwState.delete(chat);
+  return send(chat, `✅ Пароль для <b>EXPO${st.client.code}</b> задан.\nВход: ${CABINET}\nЛогин: код <b>${st.client.code}</b>${st.client.phone ? ` или телефон ${esc(st.client.phone)}` : ''}.${/[а-яёәіңғүұқөһ]/i.test(text) ? '\n⚠️ В пароле есть русские или казахские буквы: клиент должен вводить его в той же раскладке.' : ''}`, staffKb(link));
+}
 const mode = new Map();   // chat -> 'receive' | 'issue'
 const issues = new Map(); // chat -> { client, parcels, done:Set, share:Map(трек → ₸), methods, t }
 const tenge0 = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₸';
@@ -973,6 +992,19 @@ async function handleMessage(msg) {
   }
   if (text === '/branch') return link.role === 'owner' ? askBranch(chat) : send(chat, `Ваш филиал: ${esc(link.branch || '—')}. Он задаётся на сайте.`);
   if (!link.branch_id) return askBranch(chat);
+
+  if (text === CPW_BTN || text === '/clientpass') {
+    if (!canImport(link)) return send(chat, '⚠️ Задавать пароль клиенту может главный администратор или администратор филиала.', staffKb(link));
+    asking.delete(chat); cpwState.set(chat, { client: null, t: Date.now() });
+    return send(chat, '🔑 <b>Пароль клиента.</b>\nПришлите код клиента (EXPO208) или его телефон. Отменить: /cancel');
+  }
+  const cpw = cpwState.get(chat);
+  if (cpw) {
+    // другая кнопка, команда, фото или 10 минут тишины отменяют ввод пароля
+    if (text && !text.startsWith('/') && !['📤 Выдача', '📥 Приёмка', IMPORT_BTN].includes(text) && Date.now() - cpw.t < 10 * 60e3 && canImport(link)) return clientPassword(msg, link, cpw, text);
+    cpwState.delete(chat);
+    if (text === '/cancel') return send(chat, 'Отменено, пароль клиента не изменён.', staffKb(link));
+  }
 
   const ask = asking.get(chat);
   if (ask && text && !text.startsWith('/') && !['📤 Выдача', '📥 Приёмка', IMPORT_BTN].includes(text) && mode.get(chat) !== 'issue') return handleInput(msg, link, ask, text);

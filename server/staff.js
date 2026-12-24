@@ -259,24 +259,28 @@ r.post('/clients', wrap(async (req, res) => {
 }));
 
 r.patch('/clients/:id', roles(OWNER, BA), wrap(async (req, res) => {
-  const { first_name, phone, active, reset_password, telegram_unlink } = req.body;
+  const { first_name, phone, active, reset_password, password, password_temp, telegram_unlink } = req.body;
   const t = (s) => (s == null ? null : String(s).trim() || null);
   if (phone != null && normPhone(phone).length < 10) throw new HttpError(400, 'VALIDATION', 'Проверьте номер телефона');
-  const pw = reset_password ? String(crypto.randomInt(0, 10000)).padStart(4, '0') : null; // временный, клиент сменит при входе
+  // пароль, который сотрудник задал сам: по умолчанию постоянный, с password_temp клиент сменит его при первом входе
+  const manual = password == null ? null : String(password).trim();
+  if (manual != null && (manual.length < 6 || manual.length > 72 || /\s/.test(manual))) throw new HttpError(400, 'VALIDATION', 'Пароль — не короче 6 символов и без пробелов');
+  const pw = manual == null && reset_password ? String(crypto.randomInt(0, 10000)).padStart(4, '0') : null; // временный, клиент сменит при входе
+  const newPw = manual ?? pw;
   const before = (await pool.query('SELECT first_name,last_name,phone,active,telegram_chat_id FROM clients WHERE id=$1', [req.params.id])).rows[0];
   if (!before) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
   const { rows } = await pool.query(
     `UPDATE clients SET first_name=COALESCE($2,first_name), last_name=COALESCE($3,last_name), phone=COALESCE($4,phone),
-       active=COALESCE($5,active), password_hash=COALESCE($6,password_hash), pw_temp=CASE WHEN $6 IS NULL THEN pw_temp ELSE true END,
+       active=COALESCE($5,active), password_hash=COALESCE($6,password_hash), pw_temp=CASE WHEN $6 IS NULL THEN pw_temp ELSE $8 END,
        telegram_chat_id=CASE WHEN $7 THEN NULL ELSE telegram_chat_id END,
        telegram_username=CASE WHEN $7 THEN NULL ELSE telegram_username END,
        telegram_linked_at=CASE WHEN $7 THEN NULL ELSE telegram_linked_at END
      WHERE id=$1 RETURNING id,code,first_name,last_name,phone,active`,
-    [req.params.id, t(first_name), null, phone == null ? null : t(fmtPhone(phone)), active ?? null, pw ? bcrypt.hashSync(pw, 10) : null, !!telegram_unlink]);
+    [req.params.id, t(first_name), null, phone == null ? null : t(fmtPhone(phone)), active ?? null, newPw ? bcrypt.hashSync(newPw, 10) : null, !!telegram_unlink, manual == null || !!password_temp]);
   const changes = {};
   for (const k of ['first_name', 'phone', 'active']) if (rows[0][k] !== before[k]) changes[k] = { old: before[k], new: rows[0][k] };
   if (telegram_unlink && before.telegram_chat_id) changes.telegram = 'отвязан';
-  if (pw) changes.password = 'сброшен';
+  if (newPw) changes.password = manual == null ? 'сброшен' : 'задан вручную';
   await audit(pool, req.user.id, 'client.update', 'client', req.params.id, { code: rows[0].code, ...changes });
   res.json({ ...rows[0], password: pw || undefined });
 }));
