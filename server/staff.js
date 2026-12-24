@@ -872,7 +872,7 @@ r.get('/weighing/client/:code', wrap(async (req, res) => {
     const g = (groups[x.group_id || x.id] ??= { group_id: x.group_id || x.id, items: 0, weighings: 0, total_kg: 0, amount: 0, date: x.created_at });
     g.items += x.items_count; g.weighings++; g.total_kg = +(g.total_kg + Number(x.weight_kg)).toFixed(3); g.amount += x.amount || 0;
   }
-  res.json({ client: cl, unweighed: parcels.rows.filter((p) => !p.weighing_id), parcels: parcels.rows, weighings: w.rows, groups: Object.values(groups), tariff, tier_kg: tt.tier_kg, tier_rate: tt.tier_rate, ...(await fin.clientDebt(pool, cl.id)) });
+  res.json({ client: cl, unweighed: parcels.rows.filter((p) => !p.weighing_id), parcels: parcels.rows, weighings: w.rows, groups: Object.values(groups), tariff, tier_kg: tt.tier_kg, tier_rate: tt.tier_rate, debt: await fin.clientDue(pool, cl.id) });
 }));
 
 async function weigh(req, mode) {
@@ -899,7 +899,7 @@ async function weigh(req, mode) {
     const gid = w.group_id || w.id;
     const tot = (await c.query('SELECT count(*)::int n, sum(items_count)::int items, sum(weight_kg) kg, sum(COALESCE(amount,round(weight_kg*$2))) amt FROM weighings WHERE COALESCE(group_id,id)=$1', [mode === 'batch' ? (w.group_id || w.id) : w.id, tariff])).rows[0];
     return { weighing_id: w.id, group_id: mode === 'batch' ? (w.group_id || w.id) : w.id, weighings: tot.n, items: tot.items, total_kg: Number(tot.kg),
-      amount: Number(w.amount || 0), total_amount: Math.round(Number(tot.amt || 0)), tariff, rate: rt ? rt.rate : rate, tier_total_kg: rt?.total_kg, ...(await fin.clientDebt(c, clientId)) };
+      amount: Number(w.amount || 0), total_amount: Math.round(Number(tot.amt || 0)), tariff, rate: rt ? rt.rate : rate, tier_total_kg: rt?.total_kg, debt: await fin.clientDue(c, clientId) };
   });
 }
 r.post('/weighing/single', roles(OWNER, BA, WH), wrap(async (req, res) => res.json(await weigh(req, 'single'))));
@@ -939,9 +939,11 @@ r.get('/issue/client', wrap(async (req, res) => {
   if (!cl) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
   const b = branchOf(req, req.query.branch_id);
   const parcels = await pool.query(
-    `SELECT p.id,p.track,p.received_at,p.weighing_id,w.weight_kg::float wkg,w.amount::float wamt FROM parcels p LEFT JOIN weighings w ON w.id=p.weighing_id
-      WHERE p.client_id=$1 AND p.status='on_stock' AND ($2::int IS NULL OR p.branch_id=$2) ORDER BY p.received_at,p.id`, [cl.id, b]);
-  res.json({ client: cl, parcels: parcels.rows, expected: parcels.rows.length, ...(await fin.getTiers()), ...(await fin.clientDebt(pool, cl.id)), methods: fin.METHODS, bag_price: fin.BAG_PRICE });
+    `SELECT p.id,p.track,p.received_at,p.weighing_id,w.weight_kg::float wkg,COALESCE(w.amount,round(w.weight_kg*$3))::float wamt,
+        (COALESCE(w.amount,round(w.weight_kg*$3))/NULLIF((SELECT count(*) FROM parcels x WHERE x.weighing_id=w.id),0))::float share FROM parcels p LEFT JOIN weighings w ON w.id=p.weighing_id
+      WHERE p.client_id=$1 AND p.status='on_stock' AND ($2::int IS NULL OR p.branch_id=$2) ORDER BY p.received_at,p.id`, [cl.id, b, await fin.getTariff()]);
+  // share — доля посылки в сумме её взвешивания; debt — к оплате за всё взвешенное на складе (прошлых долгов нет)
+  res.json({ client: cl, parcels: parcels.rows, expected: parcels.rows.length, ...(await fin.getTiers()), debt: Math.round(parcels.rows.reduce((s, p) => s + (p.share || 0), 0)), methods: fin.METHODS, bag_price: fin.BAG_PRICE });
 }));
 
 // владелец определяется по сохранённой привязке, личный код вводить не нужно
@@ -1053,16 +1055,17 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
     // пакеты при выдаче: каждый +BAG_PRICE ₸ к начислению клиента
     const bags = Math.max(0, Math.min(99, Math.floor(Number(req.body.bags) || 0)));
     if (bags) await c.query('UPDATE issues SET bags=$2, bag_fee=$3 WHERE id=$1', [iss.id, bags, bags * fin.BAG_PRICE]);
-    // оплата при выдаче (необязательно): уменьшает долг клиента
+    // оплата при выдаче (необязательно)
     if (Number(req.body.payment?.amount) > 0) await fin.addPayment(c, req, { client_id: clientId, amount: req.body.payment.amount, method: req.body.payment.method, issue_id: iss.id, branch_id: branch });
-    // скидка при выдаче (например, за наличные): остаток к оплате не становится долгом. Не больше текущего долга.
+    // скидка при выдаче (например, за наличные): приняли меньше, чем к оплате за эту выдачу. Не больше этой разницы.
     let discount = 0;
     if (Number(req.body.discount) > 0) {
-      discount = Math.min(Math.round(Number(req.body.discount)), (await fin.clientDebt(c, clientId)).debt);
+      const d = await issueDoc(c, iss.id);
+      discount = Math.min(Math.round(Number(req.body.discount)), Math.max(0, d.due - d.paid));
       if (discount > 0) await fin.addPayment(c, req, { client_id: clientId, amount: discount, comment: 'скидка при выдаче', issue_id: iss.id, branch_id: branch }, true);
     }
     await audit(c, req.user.id, 'issue.complete', 'client', clientId, { issue_id: iss.id, expected: ps.length, scanned: issuedPs.length, override_by: overrideBy, ...(bags ? { bags, bag_fee: bags * fin.BAG_PRICE } : {}) });
-    return { issue_id: iss.id, issued: issuedPs.length, left: missing.length, weighed, discount, bags, ...(await fin.clientDebt(c, clientId)) };
+    return { issue_id: iss.id, issued: issuedPs.length, left: missing.length, weighed, discount, bags, debt: 0 };
   });
   photos.cleanup().catch((e) => console.error('Очистка фото:', e.message)); // фото выданных посылок больше не нужны
   res.json(out);
@@ -1140,7 +1143,7 @@ async function issueDoc(q, id) {
   const paid = payments.filter((x) => x.method !== 'discount').reduce((s, x) => s + x.amount, 0);
   const discount = payments.filter((x) => x.method === 'discount').reduce((s, x) => s + x.amount, 0);
   const method = payments.find((x) => x.method !== 'discount')?.method || 'cash';
-  return { ...iss, parcels, weighings, payments, due, paid: Math.round(paid), discount: Math.round(discount), method, debt: (await fin.clientDebt(q, iss.client_id)).debt };
+  return { ...iss, parcels, weighings, payments, due, paid: Math.round(paid), discount: Math.round(discount), method };
 }
 r.get('/docs/issue/:id', wrap(async (req, res) => {
   res.json({ ...(await issueDoc(pool, Number(req.params.id))), methods: fin.METHODS, can_edit: [OWNER, BA].includes(req.user.role) });
