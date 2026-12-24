@@ -378,3 +378,12 @@ CREATE TABLE IF NOT EXISTS dev_tasks (
 ALTER TABLE dev_tasks ADD COLUMN IF NOT EXISTS error_id int;
 CREATE UNIQUE INDEX IF NOT EXISTS dev_tasks_error_idx ON dev_tasks(error_id) WHERE error_id IS NOT NULL;
 INSERT INTO app_settings(key,value) VALUES ('dev_errors_since', now()::text) ON CONFLICT (key) DO NOTHING;
+
+-- название посылки, которое клиент дал сам («кроссовки»). Хранится по клиенту и номеру без букв в начале, а не в parcels:
+-- так название переживает импорт из Китая (JT123… вместо 123…) и не достаётся другому клиенту, если товар перенесли
+CREATE TABLE IF NOT EXISTS track_labels (
+  client_id int NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  key text NOT NULL,
+  label text NOT NULL,
+  PRIMARY KEY (client_id, key)
+);

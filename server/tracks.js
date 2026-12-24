@@ -13,6 +13,15 @@ const normTrack = (s) => {
   }
   return t.replace(/[^A-Z0-9-]/g, '');
 };
+const labelKey = (track) => track.replace(/^[A-Z]{1,3}/, '');
+// для запросов по посылкам p: название, которое дал клиент (LABEL — в SELECT)
+const LABEL = `(SELECT l.label FROM track_labels l WHERE l.client_id=p.client_id AND l.key=regexp_replace(p.track,'^[A-Z]{1,3}','')) label`;
+async function setLabel(clientId, track, raw) {
+  const label = String(raw ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (label) await pool.query('INSERT INTO track_labels(client_id,key,label) VALUES ($1,$2,$3) ON CONFLICT (client_id,key) DO UPDATE SET label=$3', [clientId, labelKey(track), label]);
+  else await pool.query('DELETE FROM track_labels WHERE client_id=$1 AND key=$2', [clientId, labelKey(track)]);
+  return label;
+}
 const SELF = 'Кабинет клиента'; // imports.filename для трек-кодов, которые клиент добавил сам
 
 async function addClientTrack(clientId, code, raw) {
@@ -50,9 +59,9 @@ async function addClientTrack(clientId, code, raw) {
 // клиент видит в «Мои посылки» (задачи №2 и №3 из бота доработок, 2026-12-23)
 async function clientHistory(ids, limit = 60) {
   const { rows } = await pool.query(
-    `SELECT issued_at at, track FROM parcels WHERE client_id=ANY($1) AND status='issued' AND issued_at >= now() - interval '3 months'
-      ORDER BY issued_at DESC, id DESC LIMIT $2`, [ids, limit]);
+    `SELECT p.issued_at at, p.track, ${LABEL} FROM parcels p WHERE p.client_id=ANY($1) AND p.status='issued' AND p.issued_at >= now() - interval '3 months'
+      ORDER BY p.issued_at DESC, p.id DESC LIMIT $2`, [ids, limit]);
   return rows;
 }
 
-module.exports = { normTrack, SELF, addClientTrack, clientHistory };
+module.exports = { LABEL, setLabel, normTrack, SELF, addClientTrack, clientHistory };
