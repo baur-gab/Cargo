@@ -37,14 +37,17 @@ input:focus{border-color:var(--acc)}
 .ready{display:flex;gap:14px;align-items:center}.ready.on{background:linear-gradient(135deg,#12a37a22,#12a37a08);border-color:#12a37a55}
 .ready .n{font-size:38px;font-weight:800;color:var(--ok);min-width:52px;text-align:center}.ready.off .n{color:var(--mut)}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.steps{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+/* путь посылки: этапы с датами */
+.way{display:flex;margin-top:8px}.way span{flex:1;min-width:0;font-size:11px;line-height:1.3;color:var(--mut);border-top:3px solid var(--bd);padding:4px 4px 0 0;margin-right:3px;overflow-wrap:break-word}.way span:last-child{margin-right:0}.way i{display:block;font-style:normal;font-weight:700;color:var(--tx);white-space:nowrap}.way .on{border-top-color:var(--ok)}.way .off i{color:var(--mut);font-weight:400}
+.pk.p4{flex-wrap:wrap}.pk.p4 .way{flex:1 0 100%;margin-top:0}
 .st{border-radius:16px;padding:10px 12px;background:var(--card);border:1px solid var(--bd);cursor:pointer}.st .v{font-size:24px;font-weight:800}.st small{color:var(--mut)}
 .st.a{background:linear-gradient(135deg,#e59b0022,transparent);border-color:#e59b0055}
 .addr{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;line-height:1.55;background:var(--in);border-radius:12px;padding:10px 12px;margin:4px 0 10px;white-space:pre-wrap;word-break:break-word}
 .pk{display:flex;gap:10px;align-items:center;padding:11px 0;border-top:1px solid var(--bd)}.pk:first-child{border-top:0}
 .pk .ic{width:38px;height:38px;flex:none;border-radius:12px;display:grid;place-items:center;font-size:18px;background:#2f6bff1c}
 .pk .t{flex:1;min-width:0}.pk .t b{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;word-break:break-all}.pk .t small{display:block;color:var(--mut)}
-.tag{font-size:12px;font-weight:700;border-radius:999px;padding:4px 9px;white-space:nowrap}.tag.s{background:#e59b0026;color:var(--wr)}.tag.w{background:#2f6bff22;color:var(--acc)}.tag.i{background:#12a37a22;color:var(--ok)}.tag.e{background:#b06bff26;color:#c9a2ff}[data-theme=dark] .tag.w{background:#3aa0ff26;color:#7cc4ff}[data-theme=dark] .tag.s{background:#ffb02e26;color:#ffc24d}[data-theme=dark] .tag.i{background:#1fd19a24;color:#4be3ae}
+.tag{font-size:12px;font-weight:700;border-radius:999px;padding:4px 9px;white-space:nowrap}.tag.s{background:#e59b0026;color:var(--wr)}.tag.w{background:#2f6bff22;color:var(--acc)}.tag.i{background:#12a37a22;color:var(--ok)}.tag.e{background:#8a3ffc1f;color:#7a35d8}[data-theme=dark] .tag.e{background:#b06bff26;color:#c9a2ff}[data-theme=dark] .tag.w{background:#3aa0ff26;color:#7cc4ff}[data-theme=dark] .tag.s{background:#ffb02e26;color:#ffc24d}[data-theme=dark] .tag.i{background:#1fd19a24;color:#4be3ae}
 .x{border:0;background:none;color:var(--mut);font-size:16px;cursor:pointer;padding:4px}.xh{visibility:hidden;cursor:default}/* место под ✕ всегда — статусы в одну колонку */
 .bar{height:6px;border-radius:9px;background:var(--bd);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:linear-gradient(90deg,#2f6bff,#b23bff);border-radius:9px}
 .bar.late i{background:linear-gradient(90deg,#e59b00,#d92d4b)}
@@ -137,26 +140,31 @@ function firstLogin(){
   try{const r=await api('/auth/login',{login:$('#op').value,password:$('#opw').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';main()}
   catch(x){$('#re').innerHTML=`<div class="msg er">${esc(x.code==='BAD_CREDENTIALS'?tr('Номер или первичный пароль не подходят. Проверьте номер (8 7XX XXX XX XX) или обратитесь в техподдержку {s}',{s:SUPPORT}):x.message)}</div>`}};
 }
-const ICON={on_stock:'🏬',in_transit:'🚚',issued:'✅'};
-const stOf=(p)=>p.status; // у клиента 3 статуса: «В пути», «Склад Астана» (задача №12), «Выдан»
+const ICON={waiting:'⏳',in_transit:'📦',on_stock:'🏬',issued:'✅'};
+// 4 статуса (решение владельца 2027-01-01): «В ожидании» (клиент добавил сам) → «Склад Китай» (импорт) → «Склад Астана» → «Выдан»
+const STN=[['waiting','В ожидании'],['in_transit','Склад Китай'],['on_stock','Склад Астана'],['issued','Выдан']];
+const stOf=(p)=>p.stage;
+// даты по этапам: пройденный этап без даты (клиент трек не добавлял, товара не было в импорте) не показываем, будущий — с прочерком
+function way(p){const at=[p.added_at,p.china_at,p.received_at,p.issued_at],cur=STN.findIndex(([k])=>k===stOf(p));
+ return `<div class="way">${STN.map(([k,n],i)=>i<=cur?(at[i]?`<span class="on">${tr(i?n:'Вы добавили')}<i>${dd(at[i])}</i></span>`:''):`<span class="off">${tr(n)}<i>—</i></span>`).join('')}</div>`}
 let edl=null; // трек-код, которому сейчас меняют название
 function parcelRow(p){
  let sub,tag,bar='';
  if(p.status==='on_stock'){const n=days(p.received_at);sub=tr('На складе {n}',{n:dn(n)});tag='<span class="tag s">'+tr('Склад Астана')+'</span><span class="x xh">✕</span>';bar=`<div class="bar${n>=14?' late':''}"><i style="width:${Math.min(100,Math.max(6,n/14*100))}%"></i></div>`}
- else if(p.status==='in_transit'){sub='';tag='<span class="tag w">'+tr('В пути')+'</span>'+(p.self?`<button class="x" data-del="${esc(p.track)}" title="${tr('Удалить')}">✕</button>`:'<span class="x xh">✕</span>')}
+ else if(p.status==='in_transit'){sub='';tag=(stOf(p)==='waiting'?'<span class="tag e">'+tr('В ожидании'):'<span class="tag w">'+tr('Склад Китай'))+'</span>'+(p.self?`<button class="x" data-del="${esc(p.track)}" title="${tr('Удалить')}">✕</button>`:'<span class="x xh">✕</span>')}
  else{sub='';tag='<span class="tag i">'+tr('Выдан')+'</span><span class="x xh">✕</span>'}
  if(edl===p.track)return `<form class="pk lbf" data-lt="${esc(p.track)}"><div class="t"><small>${esc(p.track)}</small><input value="${esc(p.label||'')}" maxlength="40" placeholder="${tr('Название, например: кроссовки')}" aria-label="${tr('Название посылки')}"></div><button class="btn">${tr('Сохранить')}</button></form>`;
  const pen=`<button class="lb1${p.label?' has':''}" data-lb="${esc(p.track)}" title="${tr(p.label?'Изменить название':'Дать название')}">${p.label?`${esc(p.label)} ✏️`:'✏️ '+tr('Дать название')}</button>`;
- return `<div class="pk"><div class="ic">${ICON[stOf(p)]}</div><div class="t">${p.label?pen:''}<b>${esc(p.track)}</b>${p.label?'':pen}${sub?`<small>${sub}</small>`:''}${bar}</div>${tag}</div>`;
+ return `<div class="pk p4"><div class="ic">${ICON[stOf(p)]}</div><div class="t">${p.label?pen:''}<b>${esc(p.track)}</b>${p.label?'':pen}${sub?`<small>${sub}</small>`:''}${bar}</div>${tag}${way(p)}</div>`;
 }
 function parcelsCard(full){
  const all=D.parcels;let list=all;
  if(full){if(filt!=='all')list=list.filter(p=>stOf(p)===filt);if(q){const s=q.toUpperCase().replace(/[^A-Z0-9]/g,'');const l=q.trim().toLowerCase();list=list.filter(p=>(s&&p.track.replace(/[^A-Z0-9]/g,'').includes(s))||(l&&(p.label||'').toLowerCase().includes(l)))}}
  else list=all.filter(p=>p.status!=='issued').slice(0,8);
  const cnt=(s)=>all.filter(p=>stOf(p)===s).length;
- return `<div class="card c-parc"><h3>${tr(full?'Все посылки':'Мои посылки')} <span class="badge">${full?all.length:cnt('on_stock')+cnt('in_transit')}</span></h3>
-  ${full?`<input id="q" placeholder="${tr('🔎 Найти по трек-коду или названию')}" value="${esc(q)}" style="margin-bottom:10px"><div class="seg">${[['all','Все'],['in_transit','В пути'],['on_stock','Склад Астана'],['issued','Выдан']].map(([k,n])=>`<button data-f="${k}" class="${filt===k?'on':''}">${tr(n)}</button>`).join('')}</div>`:''}
-  <div id="pl">${list.map(parcelRow).join('')||`<div class="empty">${tr(full?'Ничего не найдено':'Сейчас посылок в пути и на складе в Астане нет')}</div>`}</div>
+ return `<div class="card c-parc"><h3>${tr(full?'Все посылки':'Мои посылки')} <span class="badge">${full?all.length:all.length-cnt('issued')}</span></h3>
+  ${full?`<input id="q" placeholder="${tr('🔎 Найти по трек-коду или названию')}" value="${esc(q)}" style="margin-bottom:10px"><div class="seg">${[['all','Все'],...STN].map(([k,n])=>`<button data-f="${k}" class="${filt===k?'on':''}">${tr(n)}</button>`).join('')}</div>`:''}
+  <div id="pl">${list.map(parcelRow).join('')||`<div class="empty">${tr(full?'Ничего не найдено':'Сейчас посылок нет')}</div>`}</div>
   ${!full&&all.length?`<button class="btn sec" data-go="parcels" style="margin-top:8px;width:100%">${tr('Все посылки и поиск →')}</button>`:''}
   <form class="add" id="addf"><input id="addt" placeholder="${tr('Добавить трек-код заранее')}" autocomplete="off" autocapitalize="characters"><button class="btn sec">➕</button><input id="addl" maxlength="40" placeholder="${tr('Название, например: кроссовки')}" autocomplete="off"></form><div id="addm" style="margin-top:8px"></div>
   <small class="mut">${tr('Добавьте трек-код, как только продавец отправит товар: вы будете видеть его в списке, а на складе в Астане он сразу найдёт вас.')}</small></div>`;
@@ -208,8 +216,8 @@ function view(){
    <div class="card ready c-ready ${ready?'on':'off'}"><div class="n">${ready}</div><div style="flex:1;min-width:0"><b>${tr(ready?'Готово к выдаче':'На складе в Астане пока ничего нет')}</b><br>
     <small class="mut">${ready?(c.wh_hours?tr('Склад: {h}',{h:esc(c.wh_hours)}):tr('Можно забирать'))+(c.wh_address?' · '+esc(c.wh_address):''):tr(me.telegram?'Как только посылка придёт, она появится здесь и в Telegram':'Как только посылка придёт, она появится здесь')}</small>
     ${ready&&(c.wh_address||c.wh_phone)?`<div class="btns">${c.wh_address?`<a class="btn" href="${esc(mapHref(c))}" target="_blank" rel="noopener">${tr('📍 Маршрут')}</a>`:''}${c.wh_phone?`<a class="btn sec" href="${esc(phoneHref(c.wh_phone))}">${tr('📞 Позвонить')}</a>`:''}</div>`:''}
-    <div class="dsteps"><span>🚚 ${tr('В пути')} <b>${me.in_transit}</b></span><span>🏬 ${tr('Склад Астана')} <b>${me.on_stock}</b></span><span>✅ ${tr('Выдан')} <b>${me.issued}</b></span></div></div></div>
-   <div class="steps c-steps"><div class="st" data-go="parcels" data-fl="in_transit"><small>🚚 ${tr('В пути')}</small><div class="v">${me.in_transit}</div></div><div class="st a" data-go="parcels" data-fl="on_stock"><small>🏬 ${tr('Склад Астана')}</small><div class="v">${me.on_stock}</div></div><div class="st" data-go="parcels" data-fl="issued"><small>✅ ${tr('Выдан')}</small><div class="v">${me.issued}</div></div></div>
+    <div class="dsteps"><span>⏳ ${tr('В ожидании')} <b>${me.waiting}</b></span><span>📦 ${tr('Склад Китай')} <b>${me.in_transit}</b></span><span>🏬 ${tr('Склад Астана')} <b>${me.on_stock}</b></span><span>✅ ${tr('Выдан')} <b>${me.issued}</b></span></div></div></div>
+   <div class="steps c-steps"><div class="st" data-go="parcels" data-fl="waiting"><small>⏳ ${tr('В ожидании')}</small><div class="v">${me.waiting}</div></div><div class="st" data-go="parcels" data-fl="in_transit"><small>📦 ${tr('Склад Китай')}</small><div class="v">${me.in_transit}</div></div><div class="st a" data-go="parcels" data-fl="on_stock"><small>🏬 ${tr('Склад Астана')}</small><div class="v">${me.on_stock}</div></div><div class="st" data-go="parcels" data-fl="issued"><small>✅ ${tr('Выдан')}</small><div class="v">${me.issued}</div></div></div>
    ${me.telegram?'':`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;grid-column:1/-1"><span style="flex:1;min-width:200px">🔔 ${tr('Подключите {b} — пришлём сообщение, когда товар придёт на склад в Астане',{b:botLink(tr('наш Telegram-бот'))+(me.bot?` <b>@${esc(me.bot)}</b>`:'')})}</span><button class="btn" data-tg="1">${tr('Подключить')}</button></div>`}
    ${parcelsCard(false)}
    ${chinaCard()||`<div class="c-addr">${warehouseCard()}</div>`}
@@ -258,7 +266,7 @@ function bind(){
  if($('#cpa'))$('#cpa').onclick=(e)=>copy($('#cn').textContent,e.currentTarget);
  if($('#hall'))$('#hall').onclick=()=>{histAll=true;paint()};
  if($('#q'))$('#q').oninput=(e)=>{q=e.target.value;const pos=e.target.selectionStart;paint();const i=$('#q');i.focus();i.setSelectionRange(pos,pos)};
- if($('#addf'))$('#addf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/tracks',{track:$('#addt').value,label:$('#addl').value});await load();$('#addm').innerHTML=r.in_transit?`<div class="msg ok">${tr('Нашли в отправке из Китая: <b>{x}</b> — статус «В пути»',{x:esc(r.track)})}</div>`:`<div class="msg ok">${tr('Добавлен: <b>{x}</b>',{x:esc(r.track)})}</div>`}catch(x){$('#addm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
+ if($('#addf'))$('#addf').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/tracks',{track:$('#addt').value,label:$('#addl').value});await load();$('#addm').innerHTML=r.in_transit?`<div class="msg ok">${tr('Посылка <b>{x}</b> уже на складе в Китае',{x:esc(r.track)})}</div>`:`<div class="msg ok">${tr('Добавлен: <b>{x}</b> — статус «В ожидании»',{x:esc(r.track)})}</div>`}catch(x){$('#addm').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  document.querySelectorAll('[data-lb]').forEach(b=>b.onclick=()=>{edl=b.dataset.lb;paint();const i=$('.lbf input');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}});
  document.querySelectorAll('.lbf').forEach(f=>f.onsubmit=async(e)=>{e.preventDefault();const t=f.dataset.lt;try{const r=await api('/tracks/label',{track:t,label:f.querySelector('input').value});edl=null;for(const p of [...D.parcels,...(D.history||[])])if(p.track===t)p.label=r.label||null;paint()}catch(x){alert(x.message)}});
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm(tr('Удалить трек-код {x} из своего списка?',{x:b.dataset.del})))return;try{await api('/tracks/delete',{track:b.dataset.del});await load()}catch(x){alert(x.message)}});

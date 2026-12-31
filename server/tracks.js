@@ -23,6 +23,14 @@ async function setLabel(clientId, track, raw) {
   return label;
 }
 const SELF = 'Кабинет клиента'; // imports.filename для трек-кодов, которые клиент добавил сам
+// статус и даты для клиента (решение владельца 2027-01-01): waiting «В ожидании» (клиент добавил сам, в импорте ещё нет) →
+// in_transit «Склад Китай» (загружен через импорт) → on_stock «Склад Астана» → issued «Выдан».
+// Для запросов по посылкам p с LEFT JOIN imports i. Дата Китая есть только у треков из импорта
+const STAGE = `CASE WHEN p.status='in_transit' AND i.filename='${SELF}' THEN 'waiting' ELSE p.status END stage,
+  (SELECT a.added_at FROM track_added a WHERE a.client_id=p.client_id AND a.key=regexp_replace(p.track,'^[A-Z]{1,3}','')) added_at,
+  CASE WHEN i.filename<>'${SELF}' THEN p.shipped_at END china_at, p.received_at, p.issued_at`;
+const markAdded = (c, clientId, track) => c.query(
+  'INSERT INTO track_added(client_id,key) VALUES ($1,$2) ON CONFLICT (client_id,key) DO UPDATE SET added_at=now()', [clientId, labelKey(track)]);
 
 async function addClientTrack(clientId, code, raw) {
   const track = normTrack(raw);
@@ -33,16 +41,16 @@ async function addClientTrack(clientId, code, raw) {
   // или его раньше добавлял клиент, которого потом удалили (задача №11). Точное совпадение важнее, чем без/с буквами в начале
   const key = track.replace(/^[A-Z]{1,3}/, '');
   const free = (await pool.query(
-    `SELECT id,track FROM parcels WHERE client_id IS NULL AND status='in_transit'
-       AND (track=$1 OR ($2 AND regexp_replace(track,'^[A-Z]{1,3}','')=$3))`, [track, key.length >= 8, key])).rows;
+    `SELECT p.id,p.track,i.filename FROM parcels p LEFT JOIN imports i ON i.id=p.import_id WHERE p.client_id IS NULL AND p.status='in_transit'
+       AND (p.track=$1 OR ($2 AND regexp_replace(p.track,'^[A-Z]{1,3}','')=$3))`, [track, key.length >= 8, key])).rows;
   const mine = free.find((x) => x.track === track) || (free.length === 1 ? free[0] : null);
   if (mine) {
     const got = await tx(async (c) => {
       const u = await c.query("UPDATE parcels SET client_id=$2 WHERE id=$1 AND client_id IS NULL AND status='in_transit'", [mine.id, clientId]);
-      if (u.rowCount) await audit(c, null, 'client.track_add', 'parcel', mine.track, { code: code, claimed: true });
+      if (u.rowCount) { await markAdded(c, clientId, mine.track); await audit(c, null, 'client.track_add', 'parcel', mine.track, { code: code, claimed: true }); }
       return u.rowCount;
     });
-    if (got) return { ok: true, track: mine.track, in_transit: true };
+    if (got) return { ok: true, track: mine.track, in_transit: mine.filename !== SELF };
   }
   const ex = (await pool.query('SELECT client_id FROM parcels WHERE track=$1', [track])).rows[0];
   if (ex) throw new HttpError(409, 'TRACK_EXISTS', ex.client_id === clientId ? 'Этот трек-код уже есть в вашем списке' : 'Этот трек-код уже есть в базе. Если это ваш товар, напишите менеджеру');
@@ -50,6 +58,7 @@ async function addClientTrack(clientId, code, raw) {
   await tx(async (c) => {
     const imp = (await c.query('INSERT INTO imports(filename,user_id,branch_id,total,ok) VALUES ($1,NULL,$2,1,1) RETURNING id', [SELF, branch])).rows[0];
     await c.query('INSERT INTO parcels(track,import_id,branch_id,client_id) VALUES ($1,$2,$3,$4)', [track, imp.id, branch, clientId]);
+    await markAdded(c, clientId, track);
     await audit(c, null, 'client.track_add', 'parcel', track, { code: code });
   });
   return { ok: true, track };
@@ -64,4 +73,4 @@ async function clientHistory(ids, limit = 60) {
   return rows;
 }
 
-module.exports = { LABEL, setLabel, normTrack, SELF, addClientTrack, clientHistory };
+module.exports = { LABEL, STAGE, labelKey, setLabel, normTrack, SELF, addClientTrack, clientHistory };

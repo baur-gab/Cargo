@@ -387,3 +387,24 @@ CREATE TABLE IF NOT EXISTS track_labels (
   label text NOT NULL,
   PRIMARY KEY (client_id, key)
 );
+
+-- когда клиент сам добавил трек-код. По клиенту и номеру без букв в начале, как названия: дата переживает импорт (JT123… вместо 123…)
+-- и не показывается другому клиенту, если товар перенесли
+CREATE TABLE IF NOT EXISTS track_added (
+  client_id int NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  key text NOT NULL,
+  added_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (client_id, key)
+);
+-- один раз: даты уже добавленных трек-кодов берём из истории операций и из самих записей клиента
+WITH m AS (INSERT INTO app_settings(key,value) VALUES ('migr_track_added_20270101','1') ON CONFLICT (key) DO NOTHING RETURNING 1),
+ s AS (
+  SELECT c.id client_id, regexp_replace(a.entity_id,'^[A-Z]{1,3}','') key, a.created_at at
+    FROM audit_log a JOIN clients c ON c.code::text=a.details->>'code' WHERE a.action='client.track_add' AND a.entity_id IS NOT NULL
+  UNION ALL
+  SELECT p.client_id, regexp_replace(p.track,'^[A-Z]{1,3}',''), i.created_at
+    FROM parcels p JOIN imports i ON i.id=p.import_id AND i.filename='Кабинет клиента' WHERE p.client_id IS NOT NULL)
+INSERT INTO track_added(client_id,key,added_at) SELECT client_id,key,max(at) FROM s WHERE EXISTS (SELECT 1 FROM m) GROUP BY 1,2 ON CONFLICT DO NOTHING;
+
+-- дата, которую администратор выбрал при импорте: с неё трек-коды загрузки числятся на складе в Китае
+ALTER TABLE imports ADD COLUMN IF NOT EXISTS ship_date date;

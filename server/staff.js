@@ -450,9 +450,19 @@ const MERGE_SELF = `WITH m AS (
  di AS (DELETE FROM imports i WHERE i.id IN (SELECT import_id FROM d) AND i.filename='Кабинет клиента')
 SELECT track FROM u`;
 
+// дата, с которой трек-коды загрузки числятся на складе в Китае: выбирает администратор, без неё — сегодня (Казахстан, UTC+5)
+function importDate(v) {
+  const today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10), day = String(v || '').trim() || today;
+  const at = new Date(`${day}T12:00:00+05:00`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== day) throw new HttpError(400, 'VALIDATION', 'Проверьте дату импорта');
+  if (day > today) throw new HttpError(400, 'VALIDATION', 'Дата импорта не может быть в будущем');
+  if (day < '2020-01-01') throw new HttpError(400, 'VALIDATION', 'Проверьте год в дате импорта');
+  return { day, at: day === today ? new Date() : at };
+}
 r.post('/imports', roles(OWNER, BA), upload.single('file'), wrap(async (req, res) => {
   if (!req.file) throw new HttpError(400, 'VALIDATION', 'Прикрепите Excel-файл');
   const branch = await needBranch(req, req.body.branch_id);
+  const date = importDate(req.body.date);
   const wb = new ExcelJS.Workbook();
   try { await wb.xlsx.load(req.file.buffer); } catch { throw new HttpError(400, 'BAD_FILE', 'Не удалось прочитать файл. Нужен формат .xlsx'); }
   const seen = new Set(), valid = [], errorRows = [];
@@ -469,35 +479,36 @@ r.post('/imports', roles(OWNER, BA), upload.single('file'), wrap(async (req, res
     seen.add(track); valid.push(track);
   }));
   const out = await tx(async (c) => {
-    const imp = await c.query('INSERT INTO imports(filename,user_id,branch_id) VALUES ($1,$2,$3) RETURNING id', [req.file.originalname, req.user.id, branch]);
+    const imp = await c.query('INSERT INTO imports(filename,user_id,branch_id,ship_date) VALUES ($1,$2,$3,$4) RETURNING id', [req.file.originalname, req.user.id, branch, date.day]);
     const id = imp.rows[0].id;
     const ins = await c.query(
-      `INSERT INTO parcels(track,import_id,branch_id) SELECT t,$2,$3 FROM unnest($1::text[]) t ON CONFLICT (track) DO NOTHING RETURNING track`,
-      [valid, id, branch]);
+      `INSERT INTO parcels(track,import_id,branch_id,shipped_at) SELECT t,$2,$3,$4 FROM unnest($1::text[]) t ON CONFLICT (track) DO NOTHING RETURNING track`,
+      [valid, id, branch, date.at]);
     const added = new Set(ins.rows.map((x) => x.track));
     // трек-коды, которые клиент заранее добавил в кабинете («Ожидается»), переходят в этот файл и становятся «В пути»
     const own = await c.query(
-      `UPDATE parcels p SET import_id=$2, shipped_at=now() FROM imports i
-        WHERE i.id=p.import_id AND i.filename='Кабинет клиента' AND p.status='in_transit' AND p.track = ANY($1::text[]) RETURNING p.track`, [valid, id]);
+      `UPDATE parcels p SET import_id=$2, shipped_at=$3 FROM imports i
+        WHERE i.id=p.import_id AND i.filename='Кабинет клиента' AND p.status='in_transit' AND p.track = ANY($1::text[]) RETURNING p.track`, [valid, id, date.at]);
     for (const x of own.rows) added.add(x.track);
     await c.query(MERGE_SELF);
     for (const t of valid) if (!added.has(t)) { dups++; errorRows.push({ value: t, reason: 'Уже есть в базе' }); }
     const ok = added.size, errors = errorRows.length - dups;
     await c.query('UPDATE imports SET total=$2,ok=$3,duplicates=$4,errors=$5,error_rows=$6 WHERE id=$1',
       [id, total, ok, dups, errors, JSON.stringify(errorRows.slice(0, 500))]);
-    await audit(c, req.user.id, 'import.create', 'import', id, { file: req.file.originalname, ok, dups, errors });
-    return { id, total, ok, duplicates: dups, errors, error_rows: errorRows.slice(0, 100) };
+    await audit(c, req.user.id, 'import.create', 'import', id, { file: req.file.originalname, ok, dups, errors, date: date.day });
+    return { id, date: date.day, total, ok, duplicates: dups, errors, error_rows: errorRows.slice(0, 100) };
   });
   res.json(out);
 }));
 
 // ручной ввод одного трек-кода (для тестирования): трек + необязательно код клиента EXPO.
-// С кодом клиента товар сразу виден клиенту в кабинете как «В пути»; на складе его всё равно нужно принять.
+// С кодом клиента товар сразу виден клиенту в кабинете как «Склад Китай»; на складе его всё равно нужно принять.
 r.post('/imports/manual', roles(OWNER, BA), wrap(async (req, res) => {
   const track = normTrack(req.body.track);
   if (!/^[A-Z0-9-]{6,40}$/.test(track)) throw new HttpError(400, 'VALIDATION', 'Трек-код: от 6 до 40 латинских букв и цифр');
   const codeRaw = String(req.body.client_code ?? '').trim().toUpperCase().replace(/^EXP[OО0]?\s*/, '');
   const branch = await needBranch(req, req.body.branch_id);
+  const date = importDate(req.body.date);
   const out = await tx(async (c) => {
     let cl = null;
     if (codeRaw) {
@@ -508,12 +519,12 @@ r.post('/imports/manual', roles(OWNER, BA), wrap(async (req, res) => {
     const ex = (await c.query(`SELECT p.id,p.client_id,p.status,i.filename FROM parcels p LEFT JOIN imports i ON i.id=p.import_id WHERE p.track=$1`, [track])).rows[0];
     const self = ex && ex.filename === 'Кабинет клиента' && ex.status === 'in_transit'; // клиент добавил сам → переходит в «В пути»
     if (ex && !self) throw new HttpError(409, 'TRACK_EXISTS', `Трек-код ${track} уже есть в базе`);
-    const imp = (await c.query(`INSERT INTO imports(filename,user_id,branch_id,total,ok) VALUES ('Ручной ввод',$1,$2,1,1) RETURNING id`, [req.user.id, branch])).rows[0];
-    if (self) await c.query('UPDATE parcels SET import_id=$2, shipped_at=now(), client_id=COALESCE($3, client_id) WHERE id=$1', [ex.id, imp.id, cl?.id || null]);
-    else await c.query('INSERT INTO parcels(track,import_id,branch_id,client_id) VALUES ($1,$2,$3,$4)', [track, imp.id, branch, cl?.id || null]);
+    const imp = (await c.query(`INSERT INTO imports(filename,user_id,branch_id,total,ok,ship_date) VALUES ('Ручной ввод',$1,$2,1,1,$3) RETURNING id`, [req.user.id, branch, date.day])).rows[0];
+    if (self) await c.query('UPDATE parcels SET import_id=$2, shipped_at=$4, client_id=COALESCE($3, client_id) WHERE id=$1', [ex.id, imp.id, cl?.id || null, date.at]);
+    else await c.query('INSERT INTO parcels(track,import_id,branch_id,client_id,shipped_at) VALUES ($1,$2,$3,$4,$5)', [track, imp.id, branch, cl?.id || null, date.at]);
     await c.query(MERGE_SELF);
-    await audit(c, req.user.id, 'import.manual', 'parcel', track, { client_code: cl?.code || null });
-    return { track, client_code: cl?.code || null, client_name: cl ? `${cl.first_name}` : null };
+    await audit(c, req.user.id, 'import.manual', 'parcel', track, { client_code: cl?.code || null, date: date.day });
+    return { track, date: date.day, client_code: cl?.code || null, client_name: cl ? `${cl.first_name}` : null };
   });
   res.json(out);
 }));
@@ -521,7 +532,7 @@ r.post('/imports/manual', roles(OWNER, BA), wrap(async (req, res) => {
 r.get('/imports', roles(OWNER, BA), wrap(async (req, res) => {
   const b = branchOf(req);
   const { rows } = await pool.query(
-    `SELECT i.*, u.full_name user_name, br.name branch,
+    `SELECT i.*, to_char(i.ship_date,'YYYY-MM-DD') ship_date, u.full_name user_name, br.name branch,
        (SELECT count(*)::int FROM parcels p WHERE p.import_id=i.id AND p.status='in_transit' AND p.received_at IS NULL) removable
        FROM imports i LEFT JOIN users u ON u.id=i.user_id LEFT JOIN branches br ON br.id=i.branch_id
       WHERE ($1::int IS NULL OR i.branch_id=$1) ORDER BY i.id DESC LIMIT 100`, [b]);

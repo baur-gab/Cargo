@@ -168,7 +168,7 @@ async function handleImportFile(msg, link) {
         `Строк с трек-кодами: <b>${r.total}</b>\nДобавлено «В пути»: <b>${r.ok}</b>` +
         (r.duplicates ? `\nУже были в базе или повторы: ${r.duplicates}` : '') +
         (r.errors ? `\nОшибок: ${r.errors}${bad.length ? '\n' + bad.map((x) => `   • ${x.row ? 'строка ' + x.row + ': ' : ''}${esc(x.value)} — ${esc(x.reason)}`).join('\n') : ''}` : '') +
-        `\n\nТрек-коды, которые клиенты добавили сами, теперь «В пути». Отменить загрузку можно на сайте в «Импорт отправлений».` });
+        `\n\nДата на складе в Китае — сегодня. Если нужна другая дата, загружайте файл на сайте. Отменить загрузку можно на сайте в «Импорт отправлений».` });
   } catch (e) {
     return tg('editMessageText', { chat_id: chat, message_id: wait.message_id, text: `⚠️ Файл не загружен: ${e.message}` });
   }
@@ -470,22 +470,24 @@ const TR_BTN = '🔎 Ввести трек-номер';
 const CLIENT_KB = { reply_markup: { keyboard: [[{ text: '📦 Мои посылки' }, { text: '🕘 История' }], [{ text: TR_BTN }, { text: PW_BTN }], [{ text: FB_BTN }]], resize_keyboard: true } };
 const trState = new Map(); // chat -> время нажатия «Ввести трек-номер»: следующее сообщение — трек-код
 const tracks = require('../server/tracks');
-const ST_RU = { in_transit: '🚚 В пути', on_stock: '🏬 Склад Астана', issued: '✅ Выдан' };
-// клиент присылает трек-номер: если товар уже есть — показываем статус, иначе добавляем к его коду («В пути», как в кабинете)
+const ST_RU = { waiting: '⏳ В ожидании', in_transit: '📦 Склад Китай', on_stock: '🏬 Склад Астана', issued: '✅ Выдан' };
+// даты пройденных этапов, как в кабинете
+const wayText = (p) => [['Вы добавили', p.added_at], ['Склад Китай', p.china_at], ['Склад Астана', p.received_at], ['Выдан', p.issued_at]]
+  .filter(([, at]) => at).map(([n, at]) => `${n}: ${new Date(at).toLocaleDateString('ru-RU', { timeZone: 'Etc/GMT-5' })}`);
+// клиент присылает трек-номер: если товар уже есть — показываем статус, иначе добавляем к его коду («В ожидании», как в кабинете)
 async function clientTrack(chat, mine, raw) {
   const track = tracks.normTrack(raw);
   if (!/^[A-Z0-9-]{6,40}$/.test(track)) return send(chat, 'Трек-номер — это от 6 до 40 латинских букв и цифр, например JT1234567890123. Отправьте его ещё раз.', CLIENT_KB);
   const key = track.replace(/^[A-Z]{1,3}/, '');
   const ids = mine.map((c) => c.id);
-  const own = (await pool.query(`SELECT p.track,p.status,p.received_at,p.issued_at,c.code,${tracks.LABEL} FROM parcels p JOIN clients c ON c.id=p.client_id
+  const own = (await pool.query(`SELECT p.track,${tracks.STAGE},c.code,${tracks.LABEL} FROM parcels p JOIN clients c ON c.id=p.client_id LEFT JOIN imports i ON i.id=p.import_id
      WHERE p.client_id=ANY($1) AND (p.track=$2 OR ($3<>'' AND length($3)>=8 AND regexp_replace(p.track,'^[A-Z]{1,3}','')=$3)) ORDER BY p.id DESC LIMIT 1`, [ids, track, key])).rows[0];
   if (own) {
-    const when = own.status === 'on_stock' && own.received_at ? ` с ${new Date(own.received_at).toLocaleDateString('ru-RU')}` : own.status === 'issued' && own.issued_at ? ` ${new Date(own.issued_at).toLocaleDateString('ru-RU')}` : '';
-    return send(chat, `📦 ${own.label ? `<b>${esc(own.label)}</b>\n` : ''}<code>${esc(own.track)}</code> (EXPO${own.code})\nСтатус: <b>${ST_RU[own.status] || own.status}</b>${when}${own.status === 'on_stock' ? '\n\nМожно забирать!' : ''}`, CLIENT_KB);
+    return send(chat, `📦 ${own.label ? `<b>${esc(own.label)}</b>\n` : ''}<code>${esc(own.track)}</code> (EXPO${own.code})\nСтатус: <b>${ST_RU[own.stage] || own.stage}</b>\n${wayText(own).join('\n')}${own.stage === 'on_stock' ? '\n\nМожно забирать!' : ''}`, CLIENT_KB);
   }
   try {
     const r = await tracks.addClientTrack(mine[0].id, mine[0].code, track);
-    return send(chat, `✅ Трек-номер <code>${esc(r.track)}</code> добавлен к коду <b>EXPO${mine[0].code}</b>. Статус: <b>🚚 В пути</b>.\nКогда товар придёт на склад в Астане, я сразу напишу.`, CLIENT_KB);
+    return send(chat, `✅ Трек-номер <code>${esc(r.track)}</code> добавлен к коду <b>EXPO${mine[0].code}</b>. Статус: <b>${ST_RU[r.in_transit ? 'in_transit' : 'waiting']}</b>.\nКогда товар придёт на склад в Астане, я сразу напишу.`, CLIENT_KB);
   } catch (e) {
     if (e.status && e.status < 500) return send(chat, esc(e.message), CLIENT_KB);
     throw e;
@@ -494,7 +496,7 @@ async function clientTrack(chat, mine, raw) {
 const fbState = new Map(); // chat -> время нажатия «Оставить предложение»: следующее сообщение клиента — это предложение
 const fin = require('../server/finance');
 const tenge = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₸';
-const dmy = (d) => new Date(d).toLocaleDateString('ru-RU');
+const dmy = (d) => new Date(d).toLocaleDateString('ru-RU', { timeZone: 'Etc/GMT-5' });
 
 async function clientDueText(mine) {
   const lines = [];
@@ -511,17 +513,18 @@ async function clientHistoryText(mine) {
   if (!rows.length) return 'За последние 3 месяца выданных посылок нет.';
   return `🕘 Выданные посылки за последние 3 месяца:\n\n${rows.map((x) => `${dmy(x.at)} · ✅ ${x.label ? `${esc(x.label)} · ` : ''}<code>${esc(x.track)}</code>`).join('\n')}`;
 }
-// «Мои посылки»: сначала то, что уже ждёт на складе, потом то, что в пути
+// «Мои посылки»: сначала то, что уже ждёт в Астане, потом склад в Китае, потом то, что клиент только добавил
 async function clientParcelsText(mine) {
   const { rows } = await pool.query(
-    `SELECT p.track,p.status,p.received_at,b.name branch,${tracks.LABEL} FROM parcels p LEFT JOIN branches b ON b.id=p.branch_id
+    `SELECT p.track,${tracks.STAGE},b.name branch,${tracks.LABEL} FROM parcels p LEFT JOIN branches b ON b.id=p.branch_id LEFT JOIN imports i ON i.id=p.import_id
       WHERE p.client_id=ANY($1) AND p.status IN ('on_stock','in_transit') ORDER BY p.received_at, p.id`, [mine.map((c) => c.id)]);
-  if (!rows.length) return 'Сейчас посылок в пути и на складе в Астане нет. Как только товар придёт на склад, я напишу.';
+  if (!rows.length) return 'Сейчас посылок нет. Как только товар придёт на склад, я напишу.';
   const nm = (p) => (p.label ? `${esc(p.label)} · ` : ''); // название, которое клиент дал посылке в кабинете
   const block = (title, list, line) => (list.length ? `${title}: <b>${list.length} шт.</b>\n${list.slice(0, 50).map(line).join('\n')}${list.length > 50 ? `\n…и ещё ${list.length - 50}` : ''}` : `${title}: нет`);
   return [
-    block('🏬 Склад Астана', rows.filter((p) => p.status === 'on_stock'), (p) => `${nm(p)}<code>${esc(p.track)}</code> · ${dmy(p.received_at)}${p.branch ? ' · ' + esc(p.branch) : ''}`),
-    block('🚚 В пути', rows.filter((p) => p.status === 'in_transit'), (p) => `${nm(p)}<code>${esc(p.track)}</code>`),
+    block('🏬 Склад Астана', rows.filter((p) => p.stage === 'on_stock'), (p) => `${nm(p)}<code>${esc(p.track)}</code> · ${dmy(p.received_at)}${p.branch ? ' · ' + esc(p.branch) : ''}`),
+    block('📦 Склад Китай', rows.filter((p) => p.stage === 'in_transit'), (p) => `${nm(p)}<code>${esc(p.track)}</code>${p.china_at ? ' · ' + dmy(p.china_at) : ''}`),
+    block('⏳ В ожидании', rows.filter((p) => p.stage === 'waiting'), (p) => `${nm(p)}<code>${esc(p.track)}</code>${p.added_at ? ' · ' + dmy(p.added_at) : ''}`),
   ].join('\n\n');
 }
 
@@ -599,7 +602,7 @@ async function handleClient(msg) {
     fbState.set(chat, Date.now());
     return send(chat, '💡 Напишите одним сообщением, что можно улучшить в работе Expo Cargo AST. Мы читаем каждое предложение.\n\nПередумали — напишите «отмена».', { reply_markup: { remove_keyboard: true } });
   }
-  return send(chat, `Ваш код: ${mine.map((c) => `<b>EXPO${c.code}</b>`).join(', ')}. Уведомления о товарах приходят сюда автоматически.\n\n📦 Мои посылки — что в пути и что ждёт вас на складе в Астане\n🔎 Ввести трек-номер — узнать статус или добавить посылку\n🕘 История — выданные посылки за 3 месяца\n🔑 Пароль от кабинета — если забыли пароль от сайта\n💡 Предложение — напишите, что улучшить`, CLIENT_KB)
+  return send(chat, `Ваш код: ${mine.map((c) => `<b>EXPO${c.code}</b>`).join(', ')}. Уведомления о товарах приходят сюда автоматически.\n\n📦 Мои посылки — что ожидается, что на складе в Китае и что ждёт вас в Астане\n🔎 Ввести трек-номер — узнать статус или добавить посылку\n🕘 История — выданные посылки за 3 месяца\n🔑 Пароль от кабинета — если забыли пароль от сайта\n💡 Предложение — напишите, что улучшить`, CLIENT_KB)
     // в боте сотрудников Telegram сотрудника может быть привязан и к своему коду клиента — даём войти как сотрудник
     .then((m) => (MODE === 'main' ? send(chat, 'Вы сотрудник? Войдите, чтобы принимать и выдавать товары (или отправьте /staff):', kb([[{ text: '👷 Войти как сотрудник', callback_data: 'staff' }]])) : m));
 }
@@ -1026,7 +1029,7 @@ async function main() {
   // команды для всех (клиенты) и отдельно для сотрудников — в их чатах
   await tg('setMyCommands', { commands: [
     { command: 'start', description: 'Подключить уведомления / помощь' },
-    { command: 'my', description: 'Мои посылки: в пути и на складе в Астане' },
+    { command: 'my', description: 'Мои посылки: статусы и даты' },
     { command: 'history', description: 'Выданные посылки за 3 месяца' },
     { command: 'track', description: 'Статус посылки по трек-номеру' },
     { command: 'password', description: 'Новый пароль от кабинета' },

@@ -526,31 +526,32 @@ VIEWS.branches = async (el) => {
 
 VIEWS.imports = async (el) => {
   head('Импорт отправлений', 'Excel из Китая: в первом столбце трек-коды');
-  el.innerHTML = `<div class="card"><h3>Загрузить Excel</h3><form class="form" id="if">${branchSelect()}<label class="f">Файл .xlsx<input type="file" id="fl" accept=".xlsx" required></label><button class="btn">Загрузить</button></form><div id="im" style="margin-top:12px"></div></div>
-    <div class="card"><h3>Ручной ввод (для тестирования)</h3><p class="hint" style="margin-top:0">Добавить один трек-код без Excel. Код клиента необязателен: если указать, товар сразу появится у клиента в кабинете как «В пути». Принять на склад его всё равно нужно в «Приёмке».</p>
-      <form class="form" id="mf"><label class="f">Трек-код (штрих-код)<input id="mt" data-scan required autocomplete="off" placeholder="YT1234567890"></label><label class="f">Код клиента (необязательно)<input id="mc2" data-scan autocomplete="off" placeholder="EXPO208 или 208"></label><button class="btn">Добавить</button></form><div id="mm" style="margin-top:12px"></div></div>
+  const today = ymd(new Date()), dru = (s) => (s ? s.split('-').reverse().join('.') : '—');
+  el.innerHTML = `<div class="card"><h3>Загрузить Excel</h3><p class="hint" style="margin-top:0">С выбранной даты трек-коды числятся на складе в Китае: её увидит клиент в «Моих посылках».</p><form class="form" id="if">${branchSelect()}<label class="f">Дата прибытия на склад в Китае<input type="date" id="fd" value="${today}" min="2020-01-01" max="${today}" required></label><label class="f">Файл .xlsx<input type="file" id="fl" accept=".xlsx" required></label><button class="btn">Загрузить</button></form><div id="im" style="margin-top:12px"></div></div>
+    <div class="card"><h3>Ручной ввод (для тестирования)</h3><p class="hint" style="margin-top:0">Добавить один трек-код без Excel. Код клиента необязателен: если указать, товар сразу появится у клиента в кабинете как «Склад Китай». Принять на склад его всё равно нужно в «Приёмке».</p>
+      <form class="form" id="mf"><label class="f">Трек-код (штрих-код)<input id="mt" data-scan required autocomplete="off" placeholder="YT1234567890"></label><label class="f">Код клиента (необязательно)<input id="mc2" data-scan autocomplete="off" placeholder="EXPO208 или 208"></label><label class="f">Дата прибытия на склад в Китае<input type="date" id="md" value="${today}" min="2020-01-01" max="${today}" required></label><button class="btn">Добавить</button></form><div id="mm" style="margin-top:12px"></div></div>
     <div class="card tbl" id="tb"></div>`;
   $('#mf').onsubmit = act(async (e) => {
     e.preventDefault();
     try {
-      const r = await api('POST', '/imports/manual', { track: $('#mt').value, client_code: $('#mc2').value });
-      msg($('#mm'), `Добавлен трек ${r.track}${r.client_code ? ` для клиента EXPO${r.client_code} (${r.client_name})` : ' (без клиента)'}. Статус: «В пути».`, 'ok');
+      const r = await api('POST', '/imports/manual', { track: $('#mt').value, client_code: $('#mc2').value, date: $('#md').value });
+      msg($('#mm'), `Добавлен трек ${r.track}${r.client_code ? ` для клиента EXPO${r.client_code} (${r.client_name})` : ' (без клиента)'}. На складе в Китае с ${dru(r.date)}.`, 'ok');
       $('#mt').value = ''; $('#mt').focus(); list();
     } catch (err) { msg($('#mm'), err.message); }
   });
   const list = async () => {
     const rows = await api('GET', '/imports');
-    $('#tb').innerHTML = `<h3>История загрузок</h3><table><thead><tr><th>Дата</th><th>Файл</th><th>Кто</th><th>Всего</th><th>Принято</th><th>Дубли</th><th>Ошибки</th><th></th></tr></thead><tbody>${rows.map((i) => `<tr><td>${dt(i.created_at)}</td><td>${esc(i.filename)}</td><td>${esc(i.user_name)}</td><td>${i.total}</td><td>${i.ok}</td><td>${i.duplicates}</td><td>${i.errors}</td><td>${i.removable ? `<button class="btn sec" data-d="${i.id}" data-n="${i.removable}" style="min-height:36px">Удалить непринятые (${i.removable})</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">Загрузок ещё не было</td></tr>'}</tbody></table>`;
+    $('#tb').innerHTML = `<h3>История загрузок</h3><table><thead><tr><th>Загружено</th><th>Склад Китай с</th><th>Файл</th><th>Кто</th><th>Всего</th><th>Принято</th><th>Дубли</th><th>Ошибки</th><th></th></tr></thead><tbody>${rows.map((i) => `<tr><td>${dt(i.created_at)}</td><td>${dru(i.ship_date)}</td><td>${esc(i.filename)}</td><td>${esc(i.user_name)}</td><td>${i.total}</td><td>${i.ok}</td><td>${i.duplicates}</td><td>${i.errors}</td><td>${i.removable ? `<button class="btn sec" data-d="${i.id}" data-n="${i.removable}" style="min-height:36px">Удалить непринятые (${i.removable})</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">Загрузок ещё не было</td></tr>'}</tbody></table>`;
     document.querySelectorAll('[data-d]').forEach((b) => (b.onclick = act(async () => {
       if (!confirm(`Удалить ${b.dataset.n} непринятых трек-кодов из этой загрузки? Принятые на склад товары останутся.`)) return;
       const r = await api('DELETE', `/imports/${b.dataset.d}/parcels`); alert(`Удалено: ${r.deleted}. Сохранено принятых: ${r.protected}`); list();
     })));
   };
   $('#if').onsubmit = act(async (e) => {
-    e.preventDefault(); const fd = new FormData(); fd.append('file', $('#fl').files[0]); if (brVal()) fd.append('branch_id', brVal());
+    e.preventDefault(); const fd = new FormData(); fd.append('file', $('#fl').files[0]); fd.append('date', $('#fd').value); if (brVal()) fd.append('branch_id', brVal());
     try {
       const r = await api('POST', '/imports', fd, true);
-      $('#im').innerHTML = `<div class="msg ${r.errors || r.duplicates ? 'wr' : 'ok'}">Загружено: <b>${r.ok}</b> из ${r.total}. Дублей: ${r.duplicates}, ошибок: ${r.errors}.</div>${r.error_rows.length ? `<div class="tbl"><table><tbody>${r.error_rows.map((x) => `<tr><td>${esc(x.value)}</td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+      $('#im').innerHTML = `<div class="msg ${r.errors || r.duplicates ? 'wr' : 'ok'}">Загружено: <b>${r.ok}</b> из ${r.total}, на складе в Китае с ${dru(r.date)}. Дублей: ${r.duplicates}, ошибок: ${r.errors}.</div>${r.error_rows.length ? `<div class="tbl"><table><tbody>${r.error_rows.map((x) => `<tr><td>${esc(x.value)}</td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
       list();
     } catch (err) { msg($('#im'), err.message); }
   });
@@ -1593,8 +1594,8 @@ function auditText(a) {
     case 'parcel.delete': return { t: 'Удалён трек-код', o: trk(), d: `${d.client_code != null ? `клиент EXPO${d.client_code}, ` : ''}был: ${STATUS_RU[d.status] || d.status}${d.reason ? `. Причина: ${d.reason}` : ''}` };
     case 'parcel.reassign': return { t: 'Товар перенесён на другого клиента', o: trk(), d: `с EXPO${d.from_code ?? '—'} на EXPO${d.to_code}${d.reason ? `. Причина: ${d.reason}` : ''}` };
     case 'parcel.correct': return { t: 'Ручное исправление товара', o: trk(), d: (d.unlink ? 'отвязан от клиента, снова «В пути»' : `статус изменён на ${STATUS_RU[d.status] || d.status}`) + (d.reason ? `. Причина: ${d.reason}` : '') };
-    case 'import.create': return { t: 'Импорт отправлений из Китая', o: d.file ? `файл «${d.file}»` : 'файл', d: `добавлено трек-кодов: ${n(d.ok)}${d.dups ? `, дублей: ${n(d.dups)}` : ''}${d.errors ? `, ошибок: ${n(d.errors)}` : ''}` };
-    case 'import.manual': return { t: 'Трек-код добавлен вручную', o: trk(), d: d.client_code ? `для клиента EXPO${d.client_code}` : 'без клиента' };
+    case 'import.create': return { t: 'Импорт отправлений из Китая', o: d.file ? `файл «${d.file}»` : 'файл', d: `добавлено трек-кодов: ${n(d.ok)}${d.dups ? `, дублей: ${n(d.dups)}` : ''}${d.errors ? `, ошибок: ${n(d.errors)}` : ''}${d.date ? `, склад Китай с ${d.date.split('-').reverse().join('.')}` : ''}` };
+    case 'import.manual': return { t: 'Трек-код добавлен вручную', o: trk(), d: (d.client_code ? `для клиента EXPO${d.client_code}` : 'без клиента') + (d.date ? `, склад Китай с ${d.date.split('-').reverse().join('.')}` : '') };
     case 'import.delete_parcels': return { t: 'Удалены непринятые трек-коды', o: a.import_file ? `загрузка «${a.import_file}»` : 'загрузка', d: `удалено: ${n(d.deleted)}${d.protected ? `, осталось (уже приняты): ${n(d.protected)}` : ''}` };
     case 'client.create': return { t: d.self_registered ? (d.via === 'site' ? 'Клиент зарегистрировался сам на сайте' : 'Клиент зарегистрировался сам в Telegram') : d.auto_created ? 'Клиент создан автоматически при приёмке' : 'Создан клиент', o: cli(), d: d.auto_created ? (d.phone ? `по коду и телефону с наклейки, тел. ${d.phone}` : 'по коду с наклейки, без телефона') : d.manual_code ? 'личный код задан вручную' : d.self_registered ? (d.username ? '@' + d.username : '') : 'код выдан автоматически' };
     case 'client.update': {
