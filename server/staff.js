@@ -7,6 +7,7 @@ const { pool, tx, audit, clientBotUsername } = require('./db');
 const { sign, staff, roles, HttpError, checkLoginLimit, loginFailed, loginOk } = require('./auth');
 const fin = require('./finance');
 const photos = require('./photos');
+const { LABEL } = require('./tracks');
 const { normPhone, fmtPhone } = require('./phone');
 
 const r = express.Router();
@@ -679,8 +680,9 @@ r.post('/receive', roles(OWNER, BA, WH), wrap(async (req, res) => {
     await c.query(`UPDATE parcels SET status='on_stock',client_id=$2,branch_id=$3,received_at=now(),received_by=$4 WHERE id=$1`, [p.id, cl.id, branch, req.user.id]);
     await photos.link(c, Number(req.body.photo_id) || null, p.id, track);
     await audit(c, req.user.id, 'parcel.receive', 'parcel', track, { client_code: cl.code, branch_id: branch, ...(noImport ? { no_import: true } : {}) });
+    const notified = await notifyReceived(c, req, p.id);
     const br = (await c.query('SELECT name FROM branches WHERE id=$1', [branch])).rows[0];
-    return { track, client_code: cl.code, client_name: cl.first_name || 'без имени', client_created: created, status: 'on_stock', branch: br.name };
+    return { track, notified, client_code: cl.code, client_name: cl.first_name || 'без имени', client_created: created, status: 'on_stock', branch: br.name };
   });
   res.json(out);
 }));
@@ -722,6 +724,18 @@ function fillTemplate(tpl, c, branch) {
   const map = { '{имя}': c.first_name, '{фамилия}': '', '{код}': 'EXPO' + c.code, '{кол}': String(c.tracks.length),
     '{треки}': tr.join('\n'), '{филиал}': branch || c.branch ? ' · ' + (branch || c.branch) : '' };
   return String(tpl || DEFAULT_TG).replace(/\{(имя|фамилия|код|кол|треки|филиал)\}/g, (m) => map[m]).slice(0, 4000);
+}
+// товар принят на склад в Астане — клиенту сразу личное сообщение в его боте (решение владельца 2027-01-01), без общей рассылки.
+// Кладём в ту же очередь, бот отправляет её каждые 3 секунды. Нет Telegram — остаётся в списке «ещё не сообщали»
+async function notifyReceived(c, req, parcelId) {
+  const p = (await c.query(`SELECT p.id,p.track,p.client_id,c.code,c.first_name,c.telegram_chat_id,${LABEL},
+      (SELECT count(*)::int FROM parcels x WHERE x.client_id=p.client_id AND x.status='on_stock') n
+    FROM parcels p JOIN clients c ON c.id=p.client_id WHERE p.id=$1`, [parcelId])).rows[0];
+  if (!p || !p.telegram_chat_id) return false;
+  const text = `Здравствуйте${p.first_name ? ', ' + p.first_name : ''}!\n📦 Ваша посылка принята на склад в Астане.\n\n${p.label ? `${p.label}\n` : ''}Трек-код: ${p.track}\nВаш код: EXPO${p.code}\n\n${p.n > 1 ? `Всего на складе вас ждёт посылок: ${p.n}. ` : ''}Ждём вас за получением!`;
+  await c.query('INSERT INTO telegram_outbox(batch_id,client_id,chat_id,text,user_id) VALUES ($1,$2,$3,$4,$5)', ['receive-' + p.id, p.client_id, p.telegram_chat_id, text, req.user.id]);
+  await c.query('UPDATE parcels SET tg_notified_at=now() WHERE id=$1', [p.id]);
+  return true;
 }
 async function botAlive() {
   const { rows } = await pool.query("SELECT key,value FROM app_settings WHERE key IN ('telegram_bot_username','telegram_bot_seen')");

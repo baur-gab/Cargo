@@ -51,8 +51,10 @@ async function undoOne(c, a, logOnly) {
       if (p.status === 'issued') fail(`Трек ${p.track} уже выдан. Сначала отмените выдачу`);
       if (p.weighing_id) fail(`Трек ${p.track} уже взвешен. Сначала отмените взвешивание`);
       if (p.status !== 'on_stock') return 'товар уже не на складе';
+      // сообщение клиенту ещё не ушло — не отправляем; при новой приёмке клиент получит новое
+      await c.query(`DELETE FROM telegram_outbox WHERE batch_id=$1 AND status='pending'`, ['receive-' + p.id]);
       if (d.no_import && !p.import_id) { await c.query('DELETE FROM parcels WHERE id=$1', [p.id]); return `трек ${p.track} удалён из базы`; }
-      await c.query(`UPDATE parcels SET status='in_transit', received_at=NULL, received_by=NULL WHERE id=$1`, [p.id]);
+      await c.query(`UPDATE parcels SET status='in_transit', received_at=NULL, received_by=NULL, tg_notified_at=NULL WHERE id=$1`, [p.id]);
       return `трек ${p.track} снова «В пути»`;
     }
     case 'parcel.weigh': {
