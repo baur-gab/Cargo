@@ -22,7 +22,7 @@ r.post('/auth/login', wrap(async (req, res) => {
   res.json({ token: sign({ kind: 'client', id: c.id, code: c.code }), client: { code: c.code, name: `${c.first_name}` }, pw_temp: !!c.pw_temp });
 }));
 
-const { normTrack, SELF, LABEL, setLabel, addClientTrack, clientHistory } = require('./tracks');
+const { normTrack, SELF, LABEL, setLabel, addClientTrack, clientHistory, STAGE, labelKey } = require('./tracks');
 
 // саморегистрации нет: клиента с кодом заводит администратор (решение владельца 2027-01-01).
 // Ответ нужен страницам, открытым до обновления
@@ -37,9 +37,10 @@ r.use(client);
 // клиент видит только свои данные; веса, цены и финансы не отдаются
 r.get('/me', wrap(async (req, res) => {
   const c = (await pool.query('SELECT code,first_name,last_name,phone,pw_temp,theme,lang,(telegram_chat_id IS NOT NULL) telegram,telegram_username,telegram_linked_at FROM clients WHERE id=$1', [req.user.id])).rows[0];
-  // 3 статуса для клиента (решение владельца 2026-12-23): «В пути» (в т.ч. треки, которые клиент добавил сам), «На складе», «Выдан»
-  const s = (await pool.query(`SELECT count(*) FILTER (WHERE status='in_transit')::int in_transit, count(*) FILTER (WHERE status='on_stock')::int on_stock,
-    count(*) FILTER (WHERE status='issued')::int issued FROM parcels WHERE client_id=$1`, [req.user.id])).rows[0];
+  // 4 статуса для клиента (решение владельца 2027-01-01): «В ожидании» → «Склад Китай» → «Склад Астана» → «Выдан», см. STAGE в tracks.js
+  const s = (await pool.query(`SELECT count(*) FILTER (WHERE stage='waiting')::int waiting, count(*) FILTER (WHERE stage='in_transit')::int in_transit,
+    count(*) FILTER (WHERE stage='on_stock')::int on_stock, count(*) FILTER (WHERE stage='issued')::int issued
+    FROM (SELECT ${STAGE} FROM parcels p LEFT JOIN imports i ON i.id=p.import_id WHERE p.client_id=$1) x`, [req.user.id])).rows[0];
   const cab = Object.fromEntries((await pool.query("SELECT key,value FROM app_settings WHERE key LIKE 'cab\\_%'")).rows.map((x) => [x.key.slice(4), x.value]));
   res.json({ ...c, ...s, cab, bot: await clientBotUsername() });
 }));
@@ -58,9 +59,9 @@ r.post('/feedback', wrap(async (req, res) => {
 }));
 r.get('/parcels', wrap(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT p.track,p.status,p.shipped_at,p.received_at,p.issued_at,(i.filename=$2 AND p.status='in_transit') self, ${LABEL}
+    `SELECT p.track, p.status, ${STAGE}, (i.filename=$2 AND p.status='in_transit') self, ${LABEL}
        FROM parcels p LEFT JOIN imports i ON i.id=p.import_id WHERE p.client_id=$1
-      ORDER BY (p.status='on_stock') DESC, (p.status='in_transit') DESC, p.id DESC LIMIT 500`, [req.user.id, SELF]);
+      ORDER BY (p.status='on_stock') DESC, (p.status='in_transit') DESC, (i.filename IS DISTINCT FROM $2) DESC, p.id DESC LIMIT 500`, [req.user.id, SELF]);
   res.json(rows);
 }));
 // история за 3 месяца: только выданные посылки
@@ -98,7 +99,7 @@ r.post('/telegram-unlink', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// клиент сам добавляет трек-код заранее (сайт и клиентский бот): товар виден как «В пути» и при приёмке сразу привязан к нему
+// клиент сам добавляет трек-код заранее (сайт и клиентский бот): товар виден как «В ожидании» (или сразу «Склад Китай», если он уже в импорте) и при приёмке сразу привязан к нему
 r.post('/tracks', wrap(async (req, res) => {
   const out = await addClientTrack(req.user.id, req.user.code, req.body?.track);
   if (String(req.body?.label || '').trim()) out.label = await setLabel(req.user.id, out.track, req.body.label);
@@ -118,6 +119,7 @@ r.post('/tracks/delete', wrap(async (req, res) => {
   await tx(async (c) => {
     await c.query('DELETE FROM parcels WHERE id=$1', [p.id]);
     await c.query('DELETE FROM imports WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM parcels WHERE import_id=$1)', [p.import_id]);
+    await c.query('DELETE FROM track_added WHERE client_id=$1 AND key=$2', [req.user.id, labelKey(track)]);
     await audit(c, null, 'client.track_delete', 'parcel', track, { code: req.user.code });
   });
   await setLabel(req.user.id, track, '');
