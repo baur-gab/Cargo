@@ -213,6 +213,21 @@ r.post('/clients/restore', roles(OWNER, BA), wrap(async (req, res) => {
   res.json({ ...out, password: pw.plain, initial: pw.temp });
 }));
 
+// последний код по порядку. Начинаем от прежнего счётчика и идём вверх, пока разрыв не больше 100:
+// так отдельные большие коды (например 9999 из старого файла) и старые коды, заведённые на приёмке, не сбивают подсказку
+async function lastClientCode() {
+  const base = Number((await pool.query("SELECT last_value FROM counters WHERE name='client_code'")).rows[0]?.last_value || 0);
+  const codes = (await pool.query('SELECT code FROM clients ORDER BY code')).rows.map((x) => Number(x.code));
+  let last = 0;
+  for (const c of codes) { if (c > base && c - Math.max(base, last) > 100) break; last = c; }
+  return last;
+}
+r.get('/clients/last-code', roles(OWNER, BA), wrap(async (req, res) => {
+  const last = await lastClientCode();
+  const c = (await pool.query('SELECT first_name,created_at FROM clients WHERE code=$1', [last])).rows[0];
+  res.json({ last, next: last < 9999 ? last + 1 : null, name: c?.first_name || '', created_at: c?.created_at || null });
+}));
+
 r.get('/clients/:id', wrap(async (req, res) => {
   const c = await pool.query(`SELECT ${clientSelect} FROM clients c WHERE c.id=$1`, [req.params.id]);
   if (!c.rows[0]) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Клиент не найден');
@@ -1225,7 +1240,7 @@ r.get('/stats/overview', wrap(async (req, res) => {
         count(*) FILTER (WHERE received_at >= current_date)::int recv_today,
         count(*) FILTER (WHERE issued_at >= current_date)::int iss_today
         FROM parcels WHERE ($1::int IS NULL OR branch_id=$1)`, [b]),
-    pool.query(`SELECT (SELECT code FROM clients ORDER BY id DESC LIMIT 1) last_code, (SELECT count(*)::int FROM clients) clients`),
+    pool.query(`SELECT (SELECT count(*)::int FROM clients) clients`),
     pool.query(`SELECT br.id,br.name,
         count(p.*) FILTER (WHERE p.status='in_transit')::int in_transit,
         count(p.*) FILTER (WHERE p.status='on_stock')::int on_stock,
@@ -1251,7 +1266,7 @@ r.get('/stats/overview', wrap(async (req, res) => {
   const d = delta.rows[0];
   const pct = (a, p) => (p === 0 ? (a > 0 ? 100 : 0) : Math.round(((a - p) / p) * 100));
   res.json({
-    ...counts.rows[0], clients: code.rows[0].clients, last_code: code.rows[0].last_code,
+    ...counts.rows[0], clients: code.rows[0].clients, last_code: await lastClientCode(),
     branches: branches.rows, series: series.rows, recent: recent.rows, days,
     deltas: { clients: pct(d.c_now, d.c_prev), in_transit: pct(d.t_now, d.t_prev), on_stock: pct(d.s_now, d.s_prev), issued: pct(d.i_now, d.i_prev) },
   });
