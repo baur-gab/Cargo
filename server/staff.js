@@ -956,6 +956,7 @@ r.get('/issue/client', wrap(async (req, res) => {
   const b = branchOf(req, req.query.branch_id);
   const parcels = await pool.query(
     `SELECT p.id,p.track,p.received_at,p.weighing_id,w.weight_kg::float wkg,COALESCE(w.amount,round(w.weight_kg*$3))::float wamt,
+        (w.weight_kg/NULLIF((SELECT count(*) FROM parcels x WHERE x.weighing_id=w.id),0))::float kgs,
         (COALESCE(w.amount,round(w.weight_kg*$3))/NULLIF((SELECT count(*) FROM parcels x WHERE x.weighing_id=w.id),0))::float share FROM parcels p LEFT JOIN weighings w ON w.id=p.weighing_id
       WHERE p.client_id=$1 AND p.status='on_stock' AND ($2::int IS NULL OR p.branch_id=$2) ORDER BY p.received_at,p.id`, [cl.id, b, await fin.getTariff()]);
   // share — доля посылки в сумме её взвешивания; debt — к оплате за всё взвешенное на складе (прошлых долгов нет)
@@ -1018,6 +1019,44 @@ r.delete('/parcels/:track', roles(OWNER, BA), wrap(async (req, res) => {
   res.json(out);
 }));
 
+// товары взвесили заранее, а при выдаче вес поправили: weight — новый общий вес выдаваемых товаров.
+// Делится по их взвешиваниям пропорционально прежнему весу. Если часть взвешивания не в этой выдаче (осталась на складе или выдана раньше),
+// выдаваемые товары отделяются в своё взвешивание: вес и сумма остальных не меняются.
+async function correctIssued(c, req, ps, weight) {
+  const tt = await fin.getTiers(c), ids = [...new Set(ps.map((p) => p.weighing_id))].sort((a, b) => a - b), ws = [];
+  for (const id of ids) {
+    let w = (await c.query('SELECT * FROM weighings WHERE id=$1 FOR UPDATE', [id])).rows[0];
+    const n = (await c.query('SELECT count(*)::int n FROM parcels WHERE weighing_id=$1', [id])).rows[0].n, here = ps.filter((p) => p.weighing_id === id);
+    const full = Number(w.weight_kg), amt = w.amount != null ? Number(w.amount) : null;
+    if (here.length < n) {
+      const part = Math.max(0.001, +(full * here.length / n).toFixed(3)), pAmt = amt != null ? Math.round(amt * here.length / n) : null;
+      const nw = (await c.query(`INSERT INTO weighings(client_id,branch_id,mode,items_count,weight_kg,user_id,price_per_kg,amount,created_at) VALUES ($1,$2,'batch',$3,$4,$5,$6,$7,$8) RETURNING *`,
+        [w.client_id, w.branch_id, here.length, part, w.user_id, w.price_per_kg, pAmt, w.created_at])).rows[0];
+      await c.query('UPDATE weighings SET group_id=id WHERE id=$1', [nw.id]);
+      await c.query('UPDATE weighings SET items_count=$2, weight_kg=GREATEST(0.001,weight_kg-$3), amount=amount-$4 WHERE id=$1', [id, n - here.length, part, pAmt || 0]);
+      await c.query('UPDATE parcels SET weighing_id=$2 WHERE id=ANY($1)', [here.map((p) => p.id), nw.id]);
+      // отмена взвешивания в «Истории операций» ищет его по номеру
+      await c.query(`UPDATE audit_log SET details=jsonb_set(details,'{weighing_id}',to_jsonb($3::int)) WHERE action='parcel.weigh' AND entity_id=ANY($1) AND details->>'weighing_id'=$2::text`, [here.map((p) => p.track), String(id), nw.id]);
+      w = nw;
+    }
+    ws.push(w);
+  }
+  const kgOf = (w) => Number(w.weight_kg), amtOf = (w) => (w.amount != null ? Number(w.amount) : Math.round(kgOf(w) * tt.tariff));
+  const was = ws.reduce((s, w) => s + kgOf(w), 0), wasAmt = ws.reduce((s, w) => s + amtOf(w), 0);
+  // с порогом цена зависит от нового общего веса; без порога остаётся цена, по которой взвешивали
+  const rate = tt.tier_kg ? fin.rateFor(weight, tt) : 0, total = rate ? Math.round(weight * rate) : Math.round(wasAmt * weight / was);
+  let kgLeft = weight, amtLeft = total;
+  for (const [i, w] of ws.entries()) {
+    const last = i === ws.length - 1, k = kgOf(w) / was;
+    const nk = last ? Math.max(0.001, +kgLeft.toFixed(3)) : Math.max(0.001, +(weight * k).toFixed(3)), na = last ? amtLeft : Math.round(total * (rate || !wasAmt ? k : amtOf(w) / wasAmt));
+    kgLeft -= nk; amtLeft -= na;
+    await c.query('INSERT INTO weighing_history(weighing_id,old_weight,new_weight,reason,user_id) VALUES ($1,$2,$3,$4,$5)', [w.id, w.weight_kg, nk, 'при выдаче', req.user.id]);
+    await c.query('UPDATE weighings SET weight_kg=$2, amount=$3, price_per_kg=$4 WHERE id=$1', [w.id, nk, total ? Math.max(0, na) : null, rate || w.price_per_kg]);
+    await audit(c, req.user.id, 'weighing.correct', 'weighing', w.id, { old: kgOf(w), new: nk, old_rate: Number(w.price_per_kg) || null, old_amount: w.amount != null ? Number(w.amount) : null, at_issue: true });
+  }
+  return { weight_kg: weight, items: ps.length, amount: total, corrected: true };
+}
+
 r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
   const clientId = Number(req.body.client_id);
   const tracks = [...new Set((req.body.tracks || []).map(normTrack))];
@@ -1067,6 +1106,14 @@ r.post('/issue/complete', roles(OWNER, BA, WH), wrap(async (req, res) => {
       if (await fin.retier(c, clientId, [w.id, ...issuedPs.map((p) => p.weighing_id)], false)) w.amount = (await c.query('SELECT amount FROM weighings WHERE id=$1', [w.id])).rows[0].amount;
       for (const p of un) await audit(c, req.user.id, 'parcel.weigh', 'parcel', p.track, { weighing_id: w.id, weight_kg: weight, mode: 'batch', at_issue: true });
       weighed = { weight_kg: weight, items: un.length, amount: Number(w.amount || 0) };
+    }
+    // вес уже был (взвесили заранее), при выдаче его поправили
+    const cRaw = String(req.body.weight_fix ?? '').replace(',', '.').trim();
+    if (cRaw) {
+      const weight = Number(cRaw);
+      if (!(weight > 0) || weight > 5000) throw new HttpError(400, 'VALIDATION', 'Введите корректный вес в кг');
+      if (wRaw || issuedPs.some((p) => !p.weighing_id)) throw new HttpError(409, 'NOT_WEIGHED', 'Не все товары взвешены заранее. Откройте клиента заново и введите вес');
+      weighed = await correctIssued(c, req, issuedPs, weight);
     }
     // пакеты при выдаче: каждый +BAG_PRICE ₸ к начислению клиента
     const bags = Math.max(0, Math.min(99, Math.floor(Number(req.body.bags) || 0)));
