@@ -1319,16 +1319,25 @@ VIEWS.issue = async (el) => {
     const admin = ['owner', 'branch_admin'].includes(S.user.role);
     // поле веса активно сразу, до скана: вес можно ввести заранее, он запишется на выдаваемые невзвешенные товары
     const unw = st.parcels.filter((p) => !p.weighing_id).length;
+    // все товары клиента взвесили заранее: вес сразу в поле, его можно поправить. fix — новый вес (0 — не меняли)
+    const allW = st.parcels.length > 0 && !unw;
+    const num = (v) => Number(String(v || '').replace(',', '.').replace(/\s/g, '')) || 0, r3 = (n) => Math.round(n * 1000) / 1000;
+    const kgSum = (ps) => r3(ps.reduce((a, p) => a + (p.kgs || 0), 0));
+    const autoKg = allW ? kgSum(st.parcels) : 0, marked = () => st.parcels.filter((p) => st.done.has(p.track));
+    const fix = () => { const w = num(st.weight); return allW && w > 0 && w !== autoKg ? w : 0; };
+    // сумма за исправленный вес: с порогом — по новому весу, без порога — по цене, по которой взвешивали
+    const fixCost = () => { const w = fix(), ps = st.done.size ? marked() : st.parcels, k = ps.reduce((a, p) => a + (p.kgs || 0), 0);
+      return st.tier_kg ? Math.round(w * rateOf(w, st)) : k ? Math.round(ps.reduce((a, p) => a + (p.share || 0), 0) * w / k) : 0; };
     // вес: стоимость по тарифу добавляется к сумме оплаты (если сумму не меняли вручную)
     // порог — по общему весу выдачи: новый вес + уже взвешенные товары из отсканированных; их сумма тоже пересчитается
     const done = () => { const m = new Map(); for (const p of st.parcels) if (p.weighing_id && st.done.has(p.track)) m.set(p.weighing_id, p); return [...m.values()]; };
-    const wrate = () => { const w = Number(String(st.weight || '').replace(',', '.')); return w > 0 ? rateOf(w + (st.tier_kg ? done().reduce((a, p) => a + (p.wkg || 0), 0) : 0), st) : 0; };
+    const wrate = () => { const w = Number(String(st.weight || '').replace(',', '.')); return w > 0 && !allW ? rateOf(w + (st.tier_kg ? done().reduce((a, p) => a + (p.wkg || 0), 0) : 0), st) : 0; };
     const wcost = () => { const w = Number(String(st.weight || '').replace(',', '.')), r = wrate(); if (!(r && w > 0)) return 0;
       return Math.round(w * r) + (st.tier_kg ? done().reduce((a, p) => a + Math.round((p.wkg || 0) * r) - (p.wamt || 0), 0) : 0); };
     const bagSum = () => (st.bags || 0) * (st.bag_price || 100); // пакеты: +100 ₸ за каждый
     const extra = () => wcost() + bagSum();
     // к оплате — только эта выдача: уже взвешенные из отмеченных + введённый вес × тариф + пакеты. Прошлых долгов и переплат нет
-    const base = () => Math.round(st.parcels.reduce((a, p) => a + (st.done.has(p.track) ? p.share || 0 : 0), 0));
+    const base = () => fix() ? fixCost() : Math.round(st.parcels.reduce((a, p) => a + (st.done.has(p.track) ? p.share || 0 : 0), 0));
     const total = () => Math.max(0, base() + extra());
     const syncPay = () => { if (!st.pay.edited) st.pay.amount = total() > 0 ? String(total()) : ''; };
     syncPay();
@@ -1344,7 +1353,7 @@ VIEWS.issue = async (el) => {
       <div class="bar" style="margin:14px 0" role="progressbar" aria-valuenow="${st.done.size}" aria-valuemax="${st.parcels.length}"><i style="width:${st.parcels.length ? (st.done.size / st.parcels.length) * 100 : 0}%"></i></div>`;
     $('#idyn').innerHTML = `<div class="list">${st.parcels.map((p) => `<div class="li ${st.done.has(p.track) ? 'done' : 'miss'}${st.last === p.track ? ' just' : ''}"><span class="mono" style="flex:1">${esc(p.track)}</span>${st.done.has(p.track) ? '<span class="tag ok">проверен</span>' : '<span class="tag wr">не найден</span>'}</div>`).join('') || '<div class="empty">На складе нет товаров этого клиента</div>'}</div>
       <div class="form" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
-        <label class="f">Вес выдаваемых товаров, кг<input id="iw" inputmode="decimal" value="${esc(st.weight || '')}" placeholder="${unw ? `не взвешено: ${unw} шт.` : 'всё уже взвешено'}" ${unw ? '' : 'disabled'}></label>
+        <label class="f">Вес выдаваемых товаров, кг<input id="iw" inputmode="decimal" value="${esc(st.weight || (allW ? String(autoKg).replace('.', ',') : ''))}" placeholder="${unw ? `не взвешено: ${unw} шт.` : allW ? 'вес из взвешивания' : 'нет товаров'}" ${st.parcels.length ? '' : 'disabled'}></label>
         <label class="f">Оплата при выдаче, ₸<input id="pa" inputmode="decimal" value="${esc(st.pay.amount)}" placeholder="0 — без оплаты"></label>
         <label class="f">Способ<select id="pm">${Object.entries(st.methods).map(([k, v]) => `<option value="${k}" ${st.pay.method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
       <div class="row" style="margin-top:10px;gap:8px;align-items:center"><button class="btn sec" id="bag" type="button">🛍 Добавить пакет (+${tg(st.bag_price || 100)})</button>${st.bags ? `<button class="btn sec" id="bagm" type="button" aria-label="Убрать пакет">−</button><span class="hint" style="margin:0">Пакетов: <b>${st.bags}</b> × ${tg(st.bag_price || 100)} = <b>${tg(st.bags * (st.bag_price || 100))}</b></span>` : ''}</div>
@@ -1354,10 +1363,13 @@ VIEWS.issue = async (el) => {
     const showCost = () => {
       const w = Number(String(st.weight || '').replace(',', '.')) || 0, c = wcost(), was = st.tier_kg ? done().reduce((a, p) => a + (p.wkg || 0), 0) : 0, adj = c - Math.round(w * (wrate() || 0));
       const parts = [
-        base() ? `Уже взвешенное: <b>${tg(base())}</b>` : '',
+        base() ? `${fix() ? `Исправленный вес ${kg(fix())}` : 'Уже взвешенное'}: <b>${tg(base())}</b>` : '',
         wrate() ? `${base() ? 'за' : 'За'} вес: <b>${tg(Math.round(w * wrate()))}</b> (тариф ${tg(wrate())} за кг${st.tier_kg ? `, от ${kg(st.tier_kg)} — ${tg(st.tier_rate)}` : ''}${was ? `; общий вес выдачи ${kg(was + w)}` : ''})${adj ? `, перерасчёт уже взвешенных ${kg(was)}: <b>${adj > 0 ? '+' : '−'}${tg(Math.abs(adj))}</b>` : ''}` : '',
         bagSum() ? `пакеты <b>${tg(bagSum())}</b>` : ''].filter(Boolean);
-      $('#iwc').innerHTML = (st.weight && !st.tariff ? 'Тариф за кг не задан: вес сохранится без суммы. ' : '') + (parts.length ? `${parts.join(' + ')}. Итого к оплате: <b>${tg(total())}</b>` : '');
+      const m = marked(), some = m.length < st.parcels.length;
+      const info = !allW ? '' : fix() ? `Вес изменён: было ${kg(some && m.length ? kgSum(m) : autoKg)}${some && m.length ? ' у отмеченных' : ''}, запишется <b>${kg(fix())}</b> на выдаваемые товары.<br>`
+        : `Вес из взвешивания: <b>${kg(autoKg)}</b>, товаров: ${st.parcels.length}${some && m.length ? `, у отмеченных ${m.length} — ${kg(kgSum(m))}` : ''}${m.length ? '' : '. Сумма посчитается по мере сканирования'}<br>`;
+      $('#iwc').innerHTML = info + (st.weight && !st.tariff ? 'Тариф за кг не задан: вес сохранится без суммы. ' : '') + (parts.length ? `${parts.join(' + ')}. Итого к оплате: <b>${tg(total())}</b>` : '');
       $('#idue').innerHTML = dueBox('К оплате за эту выдачу', total());
     };
     // оплатили меньше, чем к оплате: введённая сумма — правильная, разница всегда скидка
@@ -1377,13 +1389,13 @@ VIEWS.issue = async (el) => {
     const finish = async (override) => {
       if (takeScan()) { while (busy || queue.length) await new Promise((r) => setTimeout(r, 50)); if (!st) return; }
       const paid = Number(String(st.pay.amount || '').replace(',', '.').replace(/\s/g, '')) || 0;
-      if (!override && st.done.size < st.parcels.length && !confirm(`Выдать ${st.done.size} из ${st.parcels.length}? Остальные ${st.parcels.length - st.done.size} останутся на складе.`)) return;
+      if (!override && st.done.size < st.parcels.length && !confirm(`Выдать ${st.done.size} из ${st.parcels.length}? Остальные ${st.parcels.length - st.done.size} останутся на складе.${fix() ? ` На выдаваемые запишется вес ${kg(fix())}.` : ''}`)) return;
       const due = total();
       const disc = paid > 0 ? gap() : 0;
       if (due > 0 && paid < due && !disc && !confirm(`К оплате ${tg(due)}, а оплата не введена. Выдать без оплаты?`)) return;
       try {
-        const r = await api('POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], override, weight: st.weight || undefined, payment: paid > 0 ? { amount: paid, method: st.pay.method } : undefined, discount: disc || undefined, bags: st.bags || undefined });
-        $('#body').innerHTML = `<div class="msg ok">Выдача завершена: выдано ${r.issued}${r.left ? `, оставлено ${r.left}` : ''}. Статус «Выдано» сохранён.${r.weighed ? ` Вес ${kg(r.weighed.weight_kg)} записан${r.weighed.amount ? ` (${tg(r.weighed.amount)})` : ''}.` : ''}${r.bags ? ` Пакетов: ${r.bags}.` : ''}${paid > 0 ? ` Оплата ${tg(paid)} записана.` : ''}${r.discount ? ` Скидка ${tg(r.discount)}.` : ''}</div>`; st = null; delete $('#body').dataset.cid; $('#q').value = ''; $('#q').focus();
+        const r = await api('POST', '/issue/complete', { client_id: st.client.id, tracks: [...st.done], override, ...(allW ? { weight_fix: fix() || undefined } : { weight: st.weight || undefined }), payment: paid > 0 ? { amount: paid, method: st.pay.method } : undefined, discount: disc || undefined, bags: st.bags || undefined });
+        $('#body').innerHTML = `<div class="msg ok">Выдача завершена: выдано ${r.issued}${r.left ? `, оставлено ${r.left}` : ''}. Статус «Выдано» сохранён.${r.weighed ? ` Вес ${kg(r.weighed.weight_kg)} ${r.weighed.corrected ? 'исправлен' : 'записан'}${r.weighed.amount ? ` (${tg(r.weighed.amount)})` : ''}.` : ''}${r.bags ? ` Пакетов: ${r.bags}.` : ''}${paid > 0 ? ` Оплата ${tg(paid)} записана.` : ''}${r.discount ? ` Скидка ${tg(r.discount)}.` : ''}</div>`; st = null; delete $('#body').dataset.cid; $('#q').value = ''; $('#q').focus();
       } catch (err) { msg($('#fm'), err.message + (err.missing ? ': ' + err.missing.join(', ') : '')); }
     };
     $('#fin').onclick = act(() => finish());
