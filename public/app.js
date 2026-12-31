@@ -320,7 +320,7 @@ VIEWS[''] = async (el) => {
       <div class="card"><h3>Статусы отправлений</h3>${donut(o)}</div>
     </div>
     <div class="card"><h3>Последние операции</h3><div class="list">${o.recent.map((a) => `<div class="li"><div style="flex:1"><b>${OP[a.action]}</b><br><small style="color:var(--mut)">${esc(opText(a))}</small></div><small style="color:var(--mut);text-align:right">${dt(a.created_at)}<br>${esc(a.user_name || '')}</small></div>`).join('') || '<div class="empty">Операций пока нет</div>'}</div></div>
-    <div class="foot"><div><span>Последний созданный клиент</span><b>${o.last_code ? 'EXPO' + o.last_code : '—'}</b></div><div><span>Всего трек-кодов</span><b>${fmt(o.total)}</b></div></div>`;
+    <div class="foot"><div><span>Последний код клиента</span><b>${o.last_code ? 'EXPO' + o.last_code : '—'}</b></div><div><span>Всего трек-кодов</span><b>${fmt(o.total)}</b></div></div>`;
     document.querySelectorAll('[data-d]').forEach((b2) => (b2.onclick = () => { S.days = +b2.dataset.d; load(); }));
   };
   $('#topctl').innerHTML = branchSelect('fbr', true);
@@ -417,7 +417,7 @@ VIEWS.clients = async (el) => {
   head('Клиенты', 'Поиск по коду или телефону, правка данных и Telegram');
   const canEdit = ['owner', 'branch_admin'].includes(S.user.role), owner = S.user.role === 'owner';
   el.innerHTML = `<div class="card"><h3>Найти клиента</h3><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Код (208 или EXPO208), телефон (8 775… или +7 775…) или имя" style="flex:1;min-width:220px;font-size:17px" autofocus></div><div class="tbl cl-list" id="tb"></div></div>
-    ${canEdit ? `<div class="${owner ? 'grid2b' : ''}"><div class="card"><h3>Новый клиент</h3><form class="form" id="nf">
+    ${canEdit ? `<div class="${owner ? 'grid2b' : ''}"><div class="card"><h3>Новый клиент</h3><div id="lc" class="row" style="gap:8px;margin-bottom:12px;align-items:center;flex-wrap:wrap"></div><form class="form" id="nf">
     <label class="f">Код клиента<input id="mc" inputmode="numeric" maxlength="8" required placeholder="например 1435"></label><label class="f">Имя (необязательно)<input id="fn"></label><label class="f">Телефон<input id="ph" type="tel" required></label>${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
     ${owner ? `<div class="card"><h3>Загрузить базу клиентов из файла</h3>
       <p class="hint" style="margin-top:0">Файл Excel (.xlsx) или CSV, столбцы: <b>Код | Имя | Телефон</b> (код — «208» или «EXPO208», телефон в любом виде). <details style="display:inline"><summary style="display:inline;cursor:pointer;color:var(--blue)">подробнее</summary> Столбец «Фамилия» в старых файлах пропускается. Клиенты с кодом, который уже есть в базе, пропускаются (ничего не перезаписывается).</details></p>
@@ -469,15 +469,20 @@ VIEWS.clients = async (el) => {
       const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'Шаблон-клиенты.xlsx'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     });
   }
+  const lastCode = async () => {
+    const l = await api('GET', '/clients/last-code');
+    $('#lc').innerHTML = `<span>Последний код: <b class="mono">${l.last ? 'EXPO' + l.last : 'нет'}</b>${l.name ? ' · ' + esc(l.name) : ''}${l.created_at ? ' · ' + dd(l.created_at) : ''}</span>${l.next ? `<button class="btn sec" type="button" id="lcn" style="min-height:36px">Поставить следующий: ${l.next}</button>` : ''}`;
+    if (l.next) $('#lcn').onclick = () => { $('#mc').value = l.next; $('#fn').focus(); };
+  };
   if (canEdit) $('#nf').onsubmit = act(async (e) => {
     e.preventDefault();
     try {
       const c = await api('POST', '/clients', { first_name: $('#fn').value, phone: $('#ph').value, code: $('#mc').value, branch_id: brVal() || undefined });
       $('#nm').innerHTML = `<div class="msg ok">Клиент зарегистрирован. Личный код: <b class="big">${c.code}</b><br>${c.initial ? LOGIN_INIT : `Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b> · вход на главной странице сайта`}</div>`;
-      $('#nf').reset(); list();
+      $('#nf').reset(); list(); lastCode();
     } catch (err) { msg($('#nm'), err.message); }
   });
-  await list();
+  await Promise.all([list(), canEdit && lastCode()]);
 };
 
 VIEWS.staff = async (el) => {
