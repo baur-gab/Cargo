@@ -186,7 +186,7 @@ function offer(chat, track, code, photo = null, phone = null, create = !!phone) 
 async function receiveOne(link, p) {
   try {
     const r = await site(link, 'POST', '/receive', { track: p.track, client_code: p.code, branch_id: link.branch_id, photo_id: p.photo || undefined, phone: p.phone || undefined, auto_create: !!p.create });
-    return { ok: true, text: `✅ Принято: <code>${esc(r.track)}</code> → клиент EXPO${esc(r.client_code)} (${esc(r.client_name)}) · ${esc(r.branch)}${r.client_created ? `\n🆕 Клиент создан автоматически по коду${p.phone ? ' и телефону' : ''} с наклейки. ${p.phone ? 'Имя' : 'Имя и телефон'} можно добавить на сайте.` : ''}` };
+    return { ok: true, text: `✅ Принято: <code>${esc(r.track)}</code> → клиент EXPO${esc(r.client_code)} (${esc(r.client_name)}) · ${esc(r.branch)}${r.client_created ? `\n🆕 Клиент создан автоматически по коду${p.phone ? ' и телефону' : ''} с наклейки. ${p.phone ? 'Имя' : 'Имя и телефон'} можно добавить на сайте.` : ''}${r.notified ? '\n💬 Клиенту уйдёт сообщение в Telegram' : ''}` };
   } catch (e) {
     return { ok: false, error: e.error, text: `${e.error === 'DUPLICATE_SCAN' ? '🟡' : '🔴'} <code>${esc(p.track)}</code>: ${esc(e.message)}` };
   }

@@ -575,6 +575,7 @@ VIEWS.receive = async (el) => {
       <div class="row wa-btns" style="gap:8px;flex-wrap:wrap"><button class="btn" id="wa" style="background:#1fa855;border-color:#1fa855;flex:1">Открыть WhatsApp с этим текстом</button><button class="btn sec" id="wcp" type="button">📋 Скопировать</button></div>
       <small style="color:var(--mut)">Откроется WhatsApp: выберите группу и нажмите «Отправить».</small></div></div>
     <div class="card" style="margin-top:16px"><h3>Сообщить клиентам в Telegram (каждому лично)</h3><div class="list">
+      <p class="hint" style="margin:0">При приёмке сообщение клиенту уходит само. Здесь можно написать тем, кому оно не ушло, например если клиент подключил Telegram позже.</p>
       <div id="tgbot"></div>
       <label class="f">Кому писать<select id="tp"><option value="new">О товарах, о которых ещё не сообщали</option><option value="since">Обо всех принятых сегодня</option></select></label>
       <div id="tgl"></div>
@@ -672,7 +673,7 @@ VIEWS.receive = async (el) => {
     const isNew = !!row && row.phone_check === 'new_client', phone = isNew ? row.phone || undefined : undefined;
     try {
       const r = await api('POST', '/receive', { track, client_code: code, branch_id: brVal() || undefined, photo_id, phone, auto_create: isNew });
-      msg($('#rm'), `Принято: ${r.track} → клиент ${r.client_code} (${r.client_name}) · ${r.branch}${r.client_created ? '. Новый клиент создан автоматически по коду с наклейки' : ''}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
+      msg($('#rm'), `Принято: ${r.track} → клиент ${r.client_code} (${r.client_name}) · ${r.branch}${r.client_created ? '. Новый клиент создан автоматически по коду с наклейки' : ''}${r.notified ? '. Клиенту уйдёт сообщение в Telegram' : ''}`, 'ok'); feed.unshift({ ok: 1, track: r.track, text: `клиент ${r.client_code}`, t: new Date().toLocaleTimeString('ru-RU') }); sound(true);
       $('#tr').value = ''; $('#cc').value = ''; msg($('#om'), ''); msg($('#pc'), ''); $('#tr').focus();
     } catch (err) { msg($('#rm'), err.message, err.error === 'DUPLICATE_SCAN' ? 'wr' : 'er'); feed.unshift({ ok: 0, track, text: err.message, t: new Date().toLocaleTimeString('ru-RU') }); sound(false); }
     draw(); waText().catch(() => {}); tgLoad().catch(() => {});
