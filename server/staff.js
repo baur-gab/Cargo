@@ -220,39 +220,25 @@ r.get('/clients/:id', wrap(async (req, res) => {
   res.json({ ...c.rows[0], parcels: p.rows });
 }));
 
-r.post('/clients', wrap(async (req, res) => {
+r.post('/clients', roles(OWNER, BA), wrap(async (req, res) => {
   const { phone, branch_id } = req.body;
   const first_name = String(req.body.first_name ?? '').trim(); // имя необязательно (решение владельца 2026-12-20)
   if (!phone) throw new HttpError(400, 'VALIDATION', 'Заполните телефон');
   if (normPhone(phone).length !== 11) throw new HttpError(400, 'VALIDATION', 'Телефон в виде 8 7XX XXX XX XX');
-  // код вручную (временно, для тестов): только главный администратор, 3–4 цифры как в EXPO-коде
-  const manualRaw = String(req.body.code ?? '').trim().toUpperCase().replace(/^EXP[OО0]?\s*/, '');
-  let manual = null;
-  if (manualRaw) {
-    if (req.user.role !== OWNER) throw new HttpError(403, 'FORBIDDEN', 'Задавать код вручную может только главный администратор');
-    if (!/^\d{1,4}$/.test(manualRaw) || Number(manualRaw) < 1) throw new HttpError(400, 'VALIDATION', 'Личный код: от 1 до 4 цифр (например 208 или 1435)');
-    manual = Number(manualRaw);
-  }
+  // код указывает администратор, автоматически коды не выдаются (решение владельца 2027-01-01)
+  const raw = String(req.body.code ?? '').trim().toUpperCase().replace(/^EXP[OО0]?\s*/, '');
+  if (!raw) throw new HttpError(400, 'VALIDATION', 'Укажите код клиента');
+  if (!/^\d{1,4}$/.test(raw) || Number(raw) < 1) throw new HttpError(400, 'VALIDATION', 'Код клиента: от 1 до 4 цифр (например 208 или 1435)');
+  const code = Number(raw);
   const b = branchOf(req, branch_id) || await defaultBranch();
   const pw = await clientPassword(pool);
   const client = await tx(async (c) => {
-    let code;
-    if (manual) {
-      if ((await c.query('SELECT 1 FROM clients WHERE code=$1', [manual])).rows[0]) throw new HttpError(409, 'CODE_TAKEN', `Личный код ${manual} уже занят другим клиентом`);
-      code = manual;
-    } else {
-      // UPDATE блокирует строку счётчика до конца транзакции — два администратора не получат один код.
-      // Коды, занятые вручную, пропускаем.
-      for (;;) {
-        const n = await c.query("UPDATE counters SET last_value=last_value+1 WHERE name='client_code' RETURNING last_value");
-        code = Number(n.rows[0].last_value);
-        if (!(await c.query('SELECT 1 FROM clients WHERE code=$1', [code])).rows[0]) break;
-      }
-    }
     const { rows } = await c.query(
-      'INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,pw_temp) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id,code,first_name,last_name,phone',
-      [code, first_name.trim(), '', fmtPhone(phone), pw.hash, b, pw.temp]);
-    await audit(c, req.user.id, 'client.create', 'client', rows[0].id, { code, manual_code: !!manual });
+      `INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,pw_temp) VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (code) DO NOTHING RETURNING id,code,first_name,last_name,phone`,
+      [code, first_name, '', fmtPhone(phone), pw.hash, b, pw.temp]);
+    if (!rows[0]) throw new HttpError(409, 'CODE_TAKEN', `Код EXPO${code} уже занят другим клиентом`);
+    await audit(c, req.user.id, 'client.create', 'client', rows[0].id, { code, manual_code: true });
     return rows[0];
   });
   res.json({ ...client, password: pw.plain, initial: pw.temp });
@@ -1239,7 +1225,7 @@ r.get('/stats/overview', wrap(async (req, res) => {
         count(*) FILTER (WHERE received_at >= current_date)::int recv_today,
         count(*) FILTER (WHERE issued_at >= current_date)::int iss_today
         FROM parcels WHERE ($1::int IS NULL OR branch_id=$1)`, [b]),
-    pool.query(`SELECT (SELECT last_value FROM counters WHERE name='client_code') last_code, (SELECT count(*)::int FROM clients) clients`),
+    pool.query(`SELECT (SELECT code FROM clients ORDER BY id DESC LIMIT 1) last_code, (SELECT count(*)::int FROM clients) clients`),
     pool.query(`SELECT br.id,br.name,
         count(p.*) FILTER (WHERE p.status='in_transit')::int in_transit,
         count(p.*) FILTER (WHERE p.status='on_stock')::int on_stock,
@@ -1264,9 +1250,8 @@ r.get('/stats/overview', wrap(async (req, res) => {
   ]);
   const d = delta.rows[0];
   const pct = (a, p) => (p === 0 ? (a > 0 ? 100 : 0) : Math.round(((a - p) / p) * 100));
-  const last = Number(code.rows[0].last_code);
   res.json({
-    ...counts.rows[0], clients: code.rows[0].clients, last_code: last, next_code: last + 1,
+    ...counts.rows[0], clients: code.rows[0].clients, last_code: code.rows[0].last_code,
     branches: branches.rows, series: series.rows, recent: recent.rows, days,
     deltas: { clients: pct(d.c_now, d.c_prev), in_transit: pct(d.t_now, d.t_prev), on_stock: pct(d.s_now, d.s_prev), issued: pct(d.i_now, d.i_prev) },
   });

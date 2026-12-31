@@ -540,85 +540,11 @@ async function linkClients(msg, ids, how) {
   const codes = rows.map((c) => `<b>EXPO${c.code}</b>`).join(', ');
   await send(chat, `✅ Готово${rows[0].first_name ? ', ' + esc(rows[0].first_name) : ''}! Telegram подключён к коду ${codes}.\n\nКогда ваши товары придут на склад, я пришлю сюда сообщение.`, CLIENT_KB);
 }
-// ---------- самостоятельная регистрация клиента ----------
-// Номер берём только из кнопки «Поделиться номером» (его подтверждает Telegram), имя клиент пишет сам.
-const regState = new Map(); // chat -> { step: 'ask'|'first'|'last'|'branch'|'confirm', phone, first, last, branch, t }
-const nameOk = (s) => /^[\p{L}][\p{L}' .-]{0,39}$/u.test(s);
-const cap = (s) => s.trim().replace(/\s+/g, ' ').replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
-
-async function regAskConfirm(chat, st) {
-  st.step = 'confirm';
-  const br = st.branch ? (await pool.query('SELECT name FROM branches WHERE id=$1', [st.branch])).rows[0]?.name : null;
-  return send(chat, `Проверьте:\n\nИмя: <b>${esc(st.first)}</b>\nТелефон: <b>${esc(fmtPhone(st.phone))}</b>${br ? `\nФилиал: <b>${esc(br)}</b>` : ''}`,
-    kb([[{ text: '✅ Всё верно, получить код', callback_data: 'reg:ok' }], [{ text: '✏️ Исправить', callback_data: 'reg:go' }]]));
-}
-async function regInput(msg, st) {
-  const chat = msg.chat.id, text = (msg.text || '').trim();
-  if (st.step === 'first') {
-    if (!nameOk(text)) return send(chat, 'Напишите только буквами, например: <b>Айгерим</b>');
-    st[st.step] = cap(text);
-    const brs = (await pool.query('SELECT id,name FROM branches WHERE active ORDER BY id')).rows;
-    if (brs.length > 1) { st.step = 'branch'; return send(chat, 'Где вам удобнее забирать товары?', kb(brs.map((b) => [{ text: b.name, callback_data: `regb:${b.id}` }]))); }
-    st.branch = brs[0]?.id || null;
-    return regAskConfirm(chat, st);
-  }
-  return send(chat, 'Нажмите одну из кнопок выше.');
-}
-async function regCreate(q, st) {
-  const chat = q.message.chat.id;
-  // тот же номер могли зарегистрировать на сайте, пока клиент заполнял имя: тогда просто привязываем
-  const ex = (await pool.query(`SELECT id FROM clients WHERE active AND right(regexp_replace(phone,'\\D','','g'),10)=$1`, [st.phone.slice(-10)])).rows;
-  regState.delete(chat);
-  if (ex.length) return linkClients({ chat: { id: chat }, from: q.from }, ex.map((x) => x.id), 'phone');
-  const password = tempPassword();
-  const bcrypt = require('bcryptjs');
-  const c = await pool.connect();
-  let cl;
-  try {
-    await c.query('BEGIN');
-    let code;
-    for (;;) { // следующий свободный код: счётчик + пропуск кодов, заданных вручную или загруженных из файла
-      code = Number((await c.query("UPDATE counters SET last_value=last_value+1 WHERE name='client_code' RETURNING last_value")).rows[0].last_value);
-      if (!(await c.query('SELECT 1 FROM clients WHERE code=$1', [code])).rows[0]) break;
-    }
-    cl = (await c.query(
-      `INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id,telegram_chat_id,telegram_username,telegram_linked_at,telegram_bot,pw_temp)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now(),$9,true) RETURNING id,code`,
-      [code, st.first, '', fmtPhone(st.phone), bcrypt.hashSync(password, 10), st.branch, chat, q.from?.username || null, MODE])).rows[0];
-    await c.query('INSERT INTO audit_log(user_id,action,entity,entity_id,details) VALUES (NULL,$1,$2,$3,$4)',
-      ['client.create', 'client', String(cl.id), { code, self_registered: true, chat_id: chat, username: q.from?.username || '' }]);
-    await c.query('COMMIT');
-  } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
-  const site = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
-  return send(chat, `🎉 Готово, ${esc(st.first)}! Вы зарегистрированы в Expo Cargo AST.\n\nВаш личный код: <b>EXPO${cl.code}</b>\n\n` +
-    `Пишите этот код на каждой посылке вместе с вашим номером телефона. Когда товары придут на склад, я сразу сообщу сюда.\n\n` +
-    `Временный пароль от личного кабинета: <code>${password}</code>${site ? ` (вход: ${site}/)` : ''}. После входа сайт попросит придумать свой пароль.`, CLIENT_KB);
-}
-async function regCallback(q, data) {
-  const chat = q.message.chat.id;
-  const answer = (text) => tg('answerCallbackQuery', { callback_query_id: q.id, text }).catch(() => {});
-  const st = regState.get(chat);
-  await tg('editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
-  if (!st || Date.now() - st.t > 3600e3) { regState.delete(chat); await answer('Начните заново'); return clientWelcome(chat); }
-  if (data === 'reg:old') {
-    st.step = 'ask'; await answer(''); // номер помним: из этого сообщения можно сразу зарегистрироваться
-    return send(chat, `Кода EXPO с номером ${esc(fmtPhone(st.phone))} у нас сейчас нет.\n\n`
-      + `• Если код записан на другой номер, позвоните в техподдержку <b>${SUPPORT}</b> и назовите код: вам пришлют ссылку для подключения.\n`
-      + '• Если ваш код удалили, техподдержка восстановит его, или зарегистрируйтесь заново и получите новый код.',
-      kb([[{ text: '✅ Зарегистрироваться', callback_data: 'reg:go' }]]));
-  }
-  if (data === 'reg:go') { st.step = 'first'; await answer(''); return send(chat, 'Напишите ваше <b>имя</b>:'); }
-  if (data.startsWith('regb:') && st.step === 'branch') {
-    const b = (await pool.query('SELECT id FROM branches WHERE id=$1 AND active', [Number(data.slice(5))])).rows[0];
-    if (!b) return answer('Филиал не найден');
-    st.branch = b.id; await answer(''); return regAskConfirm(chat, st);
-  }
-  if (data === 'reg:ok' && st.step === 'confirm') { await answer('Регистрирую…'); return regCreate(q, st); }
-  return answer('');
-}
+// Саморегистрации нет: код EXPO выдаёт администратор (решение владельца 2027-01-01)
+const NO_CODE = `Личный код EXPO выдаёт администратор. Позвоните в техподдержку <b>${SUPPORT}</b>: вас добавят в базу, после этого снова нажмите здесь «📱 Поделиться номером».`;
 
 async function clientWelcome(chat) {
-  await send(chat, 'Здравствуйте! Это бот <b>Expo Cargo AST</b>.\n\nНажмите кнопку <b>«📱 Поделиться номером»</b> внизу.\n• Если вы уже наш клиент, я подключу уведомления о ваших товарах.\n• Если нет, зарегистрирую вас и сразу выдам личный код EXPO.', CONTACT_KB);
+  await send(chat, 'Здравствуйте! Это бот <b>Expo Cargo AST</b>.\n\nНажмите кнопку <b>«📱 Поделиться номером»</b> внизу.\n• Если вы уже наш клиент, я подключу уведомления о ваших товарах.\n• Если ещё нет, личный код EXPO выдаст администратор: техподдержка <b>' + SUPPORT + '</b>.', CONTACT_KB);
   if (MODE === 'main') await send(chat, 'Если вы сотрудник склада, нажмите сюда:', kb([[{ text: '👷 Я сотрудник', callback_data: 'staff' }]]));
 }
 async function handleClient(msg) {
@@ -637,16 +563,9 @@ async function handleClient(msg) {
     const all = (await pool.query(`SELECT id,phone,active FROM clients WHERE right(regexp_replace(phone,'\\D','','g'),10)=$1`, [ph.slice(-10)])).rows;
     const rows = all.filter((x) => x.active);
     if (!rows.length && all.length) return send(chat, 'Ваш номер есть в базе, но аккаунт отключён. Обратитесь к менеджеру Expo Cargo AST.', { reply_markup: { remove_keyboard: true } });
-    if (!rows.length) {
-      regState.set(chat, { step: 'ask', phone: ph, t: Date.now() });
-      await send(chat, `Номер ${esc(fmtPhone(ph))} не найден среди клиентов Expo Cargo AST.`, { reply_markup: { remove_keyboard: true } });
-      return send(chat, 'Хотите зарегистрироваться и сразу получить личный код EXPO?\n\nЕсли вы уже клиент, но давали другой номер, нажмите «Я уже клиент».',
-        kb([[{ text: '✅ Зарегистрироваться', callback_data: 'reg:go' }], [{ text: 'Я уже клиент', callback_data: 'reg:old' }]]));
-    }
+    if (!rows.length) return send(chat, `Номера ${esc(fmtPhone(ph))} нет среди клиентов Expo Cargo AST.\n\n${NO_CODE}\n\nЕсли код у вас уже есть, но записан на другой номер, назовите его техподдержке.`, CONTACT_KB);
     return linkClients(msg, rows.map((x) => x.id), 'phone');
   }
-  const rs = regState.get(chat);
-  if (rs && rs.step !== 'ask' && text && !text.startsWith('/')) return regInput(msg, rs);
   const mine = await clientsOf(chat);
   if (!mine.length) return clientWelcome(chat);
   const fb = fbState.get(chat);
@@ -899,7 +818,7 @@ async function autoLoop() {
 async function handleCallback(q) {
   const chat = q.message?.chat?.id, data = q.data || '';
   const answer = (text) => tg('answerCallbackQuery', { callback_query_id: q.id, text }).catch(() => {});
-  if (/^regb?:/.test(data)) return regCallback(q, data);
+  if (/^regb?:/.test(data)) { await answer(''); return send(chat, NO_CODE, CONTACT_KB); } // кнопки в старых сообщениях
   if (/^pw:\d+$/.test(data)) { // новый пароль от кабинета — только для клиента, привязанного к этому чату
     const c = (await pool.query('SELECT id,code,phone FROM clients WHERE id=$1 AND telegram_chat_id=$2 AND active', [Number(data.slice(3)), chat])).rows[0];
     await tg('editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
@@ -911,7 +830,7 @@ async function handleCallback(q) {
     return send(chat, `🔑 Временный пароль для <b>EXPO${c.code}</b>: <code>${password}</code>\n\nВход: ${CABINET}\nЛогин — код <b>${c.code}</b>${c.phone ? ` или телефон ${esc(c.phone)}` : ''}.\nПосле входа сайт сразу попросит придумать свой пароль. Если забудете — снова нажмите «${PW_BTN}».`, CLIENT_KB);
   }
   if (MODE === 'client') return answer('');
-  if (data === 'staff') { await answer(''); regState.delete(chat); return askLogin(chat); }
+  if (data === 'staff') { await answer(''); return askLogin(chat); }
   const link = chat && await getLink(chat);
   if (!link) { await answer('Нужно войти'); return askLogin(chat); }
 
@@ -976,11 +895,11 @@ async function handleMessage(msg) {
   }
 
   const link = await getLink(chat);
-  if (!link && MODE === 'main' && /^\/(staff|admin|login)$/.test(text)) { regState.delete(chat); return askLogin(chat); }
+  if (!link && MODE === 'main' && /^\/(staff|admin|login)$/.test(text)) return askLogin(chat);
   if (!link) {
     // есть отдельный бот для клиентов: новых клиентов направляем туда; уже подключённые здесь пока продолжают работать
     const cb = await clientBotName();
-    if (cb && !regState.get(chat) && !msg.contact && !(await clientsOf(chat)).length) {
+    if (cb && !msg.contact && !(await clientsOf(chat)).length) {
       return send(chat, `Это бот для сотрудников Expo Cargo AST.\n\n📦 Клиентам: откройте наш бот для клиентов @${esc(cb)} и нажмите «Старт».`,
         kb([[{ text: '📦 Открыть бот для клиентов', url: `https://t.me/${cb}` }], [{ text: '👷 Я сотрудник', callback_data: 'staff' }]]));
     }

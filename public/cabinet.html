@@ -112,45 +112,31 @@ function login(){
  $('#app').innerHTML=`<div class="login">${langSeg()}<form class="card fade" id="f"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div><h2 style="margin:0">${tr('Личный кабинет')}</h2>
   <label class="f">${tr('Личный код или телефон (8 7** *** ** **)')}<input id="l" required autofocus autocomplete="username" placeholder="${tr('Код EXPO или 8 7XX XXX XX XX')}"></label><label class="f">${tr('Пароль')}<input id="p" type="password" required autocomplete="current-password"></label>
   <div id="e"></div><button class="btn">${tr('Войти')}</button><a href="#" id="fg" style="text-align:center;font-size:14px">${tr('Забыли пароль?')}</a><div id="fgm"></div>
-  <div style="border-top:1px solid var(--bd);padding-top:12px;text-align:center"><span class="mut">${tr('Ещё нет кода EXPO?')}</span><br><button type="button" class="btn sec" id="rg" style="margin-top:8px;width:100%">${tr('Зарегистрироваться')}</button></div></form>
+  <button type="button" class="btn sec" id="rg">${tr('Первый вход по первичному паролю')}</button>
+  <div style="border-top:1px solid var(--bd);padding-top:12px;text-align:center"><b>${tr('Ещё нет кода EXPO?')}</b><br><span class="mut">${tr('Личный код выдаёт администратор. Позвоните в техподдержку: {s}',{s:`<a href="tel:+77009291454" style="white-space:nowrap">${SUPPORT}</a>`})}</span></div></form>
   <a href="/admin" class="staff">${tr('👷 Я сотрудник')}</a>${supportLine()}</div>`;
  bindLang(login);
- $('#rg').onclick=()=>register('new');
+ $('#rg').onclick=firstLogin;
  $('#f').onsubmit=async(e)=>{e.preventDefault();try{const r=await api('/auth/login',{login:$('#l').value,password:$('#p').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';main()}catch(x){$('#e').innerHTML=`<div class="msg er">${esc(x.message)}</div>`}};
  $('#fg').onclick=async(e)=>{e.preventDefault();let b=null;try{b=(await api('/bot')).bot}catch(x){}
-  $('#fgm').innerHTML=`<div class="msg ok">${tr('Новый пароль можно получить в нашем Telegram-боте{bot}: нажмите «🔑 Пароль от кабинета». Если Telegram ещё не подключён, сначала нажмите в боте «Старт» и «📱 Поделиться номером».',{bot:b?` <a href="https://t.me/${esc(b)}" target="_blank" rel="noopener"><b>@${esc(b)}</b></a>`:''})}<br><br>${tr('Бот пишет, что номер не найден? Значит, этого номера нет в базе: позвоните в техподдержку {s} или зарегистрируйтесь заново.',{s:SUPPORT})}</div>`};
+  $('#fgm').innerHTML=`<div class="msg ok">${tr('Новый пароль можно получить в нашем Telegram-боте{bot}: нажмите «🔑 Пароль от кабинета». Если Telegram ещё не подключён, сначала нажмите в боте «Старт» и «📱 Поделиться номером».',{bot:b?` <a href="https://t.me/${esc(b)}" target="_blank" rel="noopener"><b>@${esc(b)}</b></a>`:''})}<br><br>${tr('Бот пишет, что номер не найден? Значит, этого номера нет в базе: позвоните в техподдержку {s}.',{s:SUPPORT})}</div>`};
 }
 
-// регистрация: «Новый клиент» получает код EXPO, «Действующий клиент» (уже есть в базе) входит по телефону
-// и первичному паролю, после входа сразу придумывает свой пароль (окно pwTempModal). Решение владельца 2026-12-23.
-function register(mode){
- mode=mode==='old'?'old':'new';
- const seg=`<div class="seg rseg" style="margin:0"><button type="button" data-m="new" class="${mode==='new'?'on':''}">${tr('Новый клиент')}</button><button type="button" data-m="old" class="${mode==='old'?'on':''}">${tr('Действующий клиент')}</button></div>`;
- const body=mode==='new'?`<p class="mut" style="margin:0">${tr('Получите личный код EXPO сразу после регистрации. Его нужно писать на каждой посылке вместе с телефоном.')}</p>
-  <label class="f">${tr('Имя')}<input id="rn" required autocomplete="name"></label><label class="f">${tr('Телефон')}<input id="rp" required type="tel" inputmode="tel" placeholder="8 7XX XXX XX XX" autocomplete="tel"></label>
-  <label class="f">${tr('Придумайте пароль')}<input id="rpw" type="password" required minlength="6" autocomplete="new-password"></label>
-  <div id="re"></div><button class="btn">${tr('Получить код')}</button>`
- :`<p class="mut" style="margin:0">${tr('Вы уже получали посылки в Expo Cargo AST? Введите свой номер телефона и первичный пароль, который вам сообщили. После входа придумаете свой пароль.')}</p>
+// первый вход: клиент уже есть в базе, входит по телефону и первичному паролю, после входа сразу придумывает свой пароль
+// (окно pwTempModal). Саморегистрации нет: код выдаёт администратор (решение владельца 2027-01-01)
+function firstLogin(){
+ $('#app').innerHTML=`<div class="login">${langSeg()}<form class="card fade" id="rf"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div><h2 style="margin:0">${tr('Первый вход')}</h2>
+  <p class="mut" style="margin:0">${tr('Введите свой номер телефона и первичный пароль, который вам сообщили. После входа придумаете свой пароль.')}</p>
   <label class="f">${tr('Телефон')}<input id="op" required type="tel" inputmode="tel" placeholder="8 7XX XXX XX XX" autocomplete="tel"></label>
   <label class="f">${tr('Первичный пароль')}<input id="opw" type="password" required autocomplete="current-password"></label>
-  <div id="re"></div><button class="btn">${tr('Войти')}</button>`;
- $('#app').innerHTML=`<div class="login">${langSeg()}<form class="card fade" id="rf"><div class="brand"><div class="logo">E</div>Expo Cargo AST</div><h2 style="margin:0">${tr('Регистрация')}</h2>
-  ${seg}${body}<a href="#" id="bk" style="text-align:center;font-size:14px">${tr('У меня уже есть пароль — войти')}</a></form>
+  <div id="re"></div><button class="btn">${tr('Войти')}</button><a href="#" id="bk" style="text-align:center;font-size:14px">${tr('У меня уже есть пароль — войти')}</a></form>
   <a href="/admin" class="staff">${tr('👷 Я сотрудник')}</a>${supportLine()}</div>`;
- bindLang(()=>register(mode));
- document.querySelectorAll('.rseg [data-m]').forEach(b=>b.onclick=()=>register(b.dataset.m));
+ bindLang(firstLogin);
  $('#bk').onclick=(e)=>{e.preventDefault();login()};
- const err=(m)=>{$('#re').innerHTML=`<div class="msg er">${esc(m)}</div>`};
  $('#rf').onsubmit=async(e)=>{e.preventDefault();
-  if(mode==='old'){
-   try{const r=await api('/auth/login',{login:$('#op').value,password:$('#opw').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';main()}
-   catch(x){err(x.code==='BAD_CREDENTIALS'?tr('Номер или первичный пароль не подходят. Проверьте номер (8 7XX XXX XX XX) или обратитесь в техподдержку {s}',{s:SUPPORT}):x.message)}
-   return;
-  }
-  try{const r=await api('/auth/register',{name:$('#rn').value,phone:$('#rp').value,password:$('#rpw').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';welcome=r.client.code;main()}
-  catch(x){if(x.code==='PHONE_EXISTS'){const ph=$('#rp').value;register('old');$('#op').value=ph;err(tr('Этот номер уже есть в базе: вы действующий клиент. Введите первичный пароль, который вам сообщили.'));return}err(x.message)}};
+  try{const r=await api('/auth/login',{login:$('#op').value,password:$('#opw').value});tok=r.token;localStorage.setItem('ctok',tok);tab='home';main()}
+  catch(x){$('#re').innerHTML=`<div class="msg er">${esc(x.code==='BAD_CREDENTIALS'?tr('Номер или первичный пароль не подходят. Проверьте номер (8 7XX XXX XX XX) или обратитесь в техподдержку {s}',{s:SUPPORT}):x.message)}</div>`}};
 }
-let welcome=null;
 const ICON={on_stock:'🏬',in_transit:'🚚',issued:'✅'};
 const stOf=(p)=>p.status; // у клиента 3 статуса: «В пути», «Склад Астана» (задача №12), «Выдан»
 let edl=null; // трек-код, которому сейчас меняют название
@@ -217,9 +203,7 @@ function view(){
  const me=D.me,c=me.cab;
  if(tab==='home'){
   const ready=me.on_stock;
-  const w=welcome;welcome=null;
   return `<div class="grid home fade">
-   ${w?`<div class="card msg ok" style="grid-column:1/-1">${tr('🎉 Готово! Ваш личный код <b>{code}</b>. Пишите его на каждой посылке вместе с номером телефона. Подключите {b} — пришлём сообщение, когда товар придёт.',{code:'EXPO'+w,b:botLink(tr('наш Telegram-бот'))+(me.bot?' (@'+esc(me.bot)+')':'')})}</div>`:''}
    <div class="mcard c-card"><div class="l">${tr('Карта клиента Expo Cargo AST')}</div><div class="code">EXPO${me.code}</div><div class="row"><button class="pill" id="cpc">${tr('📋 Скопировать код')}</button><span style="font-size:28px">📦</span></div></div>
    <div class="card ready c-ready ${ready?'on':'off'}"><div class="n">${ready}</div><div style="flex:1;min-width:0"><b>${tr(ready?'Готово к выдаче':'На складе в Астане пока ничего нет')}</b><br>
     <small class="mut">${ready?(c.wh_hours?tr('Склад: {h}',{h:esc(c.wh_hours)}):tr('Можно забирать'))+(c.wh_address?' · '+esc(c.wh_address):''):tr(me.telegram?'Как только посылка придёт, она появится здесь и в Telegram':'Как только посылка придёт, она появится здесь')}</small>

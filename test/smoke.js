@@ -14,12 +14,14 @@ const call = async (m, p, body, tok = T) => {
   if (!lg.j.token) lg = await call('POST', '/auth/login', { login: 'admin', password: NEWPW });
   T = lg.j.token;
 
-  // 1. параллельная регистрация — коды уникальны и подряд
-  const res = await Promise.all(Array.from({ length: 20 }, (_, i) => call('POST', '/clients', { first_name: 'Тест ' + i, phone: '8700' + String(1000000 + i), branch_id: 1 })));
-  const codes = res.map((x) => x.j.code).sort((a, b) => a - b);
-  assert.strictEqual(new Set(codes).size, 20, 'дубли кодов');
-  assert.strictEqual(codes[19] - codes[0], 19, 'коды не подряд');
-  console.log('OK коды при 20 параллельных регистрациях:', codes[0], '..', codes[19]);
+  // 1. код указывает администратор: без кода клиент не создаётся, один код достаётся только одному из 20 запросов
+  let free = 1; const used = new Set((await call('GET', '/clients?q=')).j.map((x) => x.code));
+  const nextFree = async () => { for (;;) { free = 1 + Math.floor(Math.random() * 9000); if (!used.has(free) && !(await call('GET', '/clients?q=' + free)).j.some((x) => x.code === free)) { used.add(free); return free; } } };
+  assert.strictEqual((await call('POST', '/clients', { phone: '87001112233' })).s, 400, 'без кода'); const one = await nextFree();
+  const res = await Promise.all(Array.from({ length: 20 }, (_, i) => call('POST', '/clients', { code: one, first_name: 'Тест ' + i, phone: '8700' + String(1000000 + i), branch_id: 1 })));
+  assert.strictEqual(res.filter((x) => x.s === 200).length, 1, 'код выдан дважды');
+  assert.ok(res.filter((x) => x.s !== 200).every((x) => x.j.error === 'CODE_TAKEN'));
+  console.log('OK один код при 20 параллельных запросах:', one);
 
   // 2. импорт Excel с дублем и мусором
   const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('s');
@@ -36,7 +38,7 @@ const call = async (m, p, body, tok = T) => {
   assert.strictEqual(imp2.ok, 0); console.log('OK повторная загрузка не плодит дубли');
 
   // 3. приёмка
-  const c1 = res[0].j.code, c2 = res[1].j.code;
+  const c1 = one, c2 = (await call('POST', '/clients', { code: await nextFree(), first_name: 'Тест', phone: '87002000000', branch_id: 1 })).j.code;
   // проверка «трек есть в импорте» включается в настройках; по умолчанию выключена — новый трек заводится при приёмке
   await call('PUT', '/settings/auto', { receive_require_import: true });
   assert.strictEqual((await call('POST', '/receive', { track: 'NOPE' + Date.now(), client_code: c1, branch_id: 1 })).j.error, 'TRACK_NOT_FOUND');
@@ -81,7 +83,7 @@ const call = async (m, p, body, tok = T) => {
 
   // 6. права и клиентский кабинет
   assert.strictEqual((await call('POST', '/branches', { name: 'X' }, whTok)).s, 403);
-  const ct = (await call('POST', '/clients', { first_name: 'A', phone: '87001112233', branch_id: 1 })).j;
+  const ct = (await call('POST', '/clients', { code: await nextFree(), first_name: 'A', phone: '87001112233', branch_id: 1 })).j;
   const cl = (await call('POST', '/auth/login', { login: ct.code, password: ct.password }, null));
   const cr = await fetch(B + '/client/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: String(ct.code), password: ct.password }) });
   const ctok = (await cr.json()).token; assert.ok(ctok);
@@ -90,6 +92,6 @@ const call = async (m, p, body, tok = T) => {
   console.log('OK права: склад не создаёт филиалы, клиент не попадает в админ-API');
 
   const ov = (await call('GET', '/stats/overview')).j;
-  assert.ok(ov.next_code === ov.last_code + 1 && ov.series.length === 30, 'обзор'); console.log('Обзор:', { clients: ov.clients, last: ov.last_code, next: ov.next_code, in_transit: ov.in_transit, on_stock: ov.on_stock, issued: ov.issued });
+  assert.ok(ov.last_code === ct.code && ov.series.length === 30, 'обзор'); console.log('Обзор:', { clients: ov.clients, last: ov.last_code, in_transit: ov.in_transit, on_stock: ov.on_stock, issued: ov.issued });
   console.log('ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ');
 })().catch((e) => { console.error('ПРОВАЛ:', e.message); process.exit(1); });
