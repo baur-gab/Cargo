@@ -24,35 +24,10 @@ r.post('/auth/login', wrap(async (req, res) => {
 
 const { normTrack, SELF, LABEL, setLabel, addClientTrack, clientHistory } = require('./tracks');
 
-// регистрация на сайте: имя, телефон, пароль → следующий свободный код EXPO (как при регистрации в боте)
-const { normPhone, fmtPhone } = require('./phone');
-const regHits = new Map(); // ip -> [время] — не больше 5 регистраций в час с одного адреса
-r.post('/auth/register', wrap(async (req, res) => {
-  const name = String(req.body?.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
-  const phone = normPhone(req.body?.phone), password = String(req.body?.password || '');
-  if (name.length < 2) throw new HttpError(400, 'VALIDATION', 'Укажите имя');
-  if (!/^8\d{10}$/.test(phone)) throw new HttpError(400, 'VALIDATION', 'Телефон в виде 8 7XX XXX XX XX');
-  if (password.length < 6) throw new HttpError(400, 'VALIDATION', 'Пароль — не короче 6 символов');
-  const ip = req.ip || '', now = Date.now(), hits = (regHits.get(ip) || []).filter((t) => now - t < 3600e3);
-  if (hits.length >= 5) throw new HttpError(429, 'TOO_MANY', 'Слишком много регистраций, попробуйте через час');
-  const ex = (await pool.query(`SELECT code,active FROM clients WHERE right(regexp_replace(phone,'\\D','','g'),10)=$1`, [phone.slice(-10)])).rows;
-  if (ex.some((x) => x.active)) throw new HttpError(409, 'PHONE_EXISTS', 'Этот номер уже зарегистрирован. Войдите по коду или телефону; если забыли пароль, нажмите «Забыли пароль?»');
-  if (ex.length) throw new HttpError(409, 'PHONE_DISABLED', 'Этот номер есть в базе, но аккаунт отключён. Обратитесь к менеджеру Expo Cargo AST');
-  const branch = (await pool.query('SELECT id FROM branches WHERE active ORDER BY id LIMIT 1')).rows[0]?.id || null;
-  const cl = await tx(async (c) => {
-    let code;
-    for (;;) { // следующий свободный код: счётчик + пропуск кодов, заданных вручную или загруженных из файла
-      code = Number((await c.query("UPDATE counters SET last_value=last_value+1 WHERE name='client_code' RETURNING last_value")).rows[0].last_value);
-      if (!(await c.query('SELECT 1 FROM clients WHERE code=$1', [code])).rows[0]) break;
-    }
-    const row = (await c.query(`INSERT INTO clients(code,first_name,last_name,phone,password_hash,branch_id) VALUES ($1,$2,'',$3,$4,$5) RETURNING id,code,first_name`,
-      [code, name, fmtPhone(phone), bcrypt.hashSync(password, 10), branch])).rows[0];
-    await audit(c, null, 'client.create', 'client', row.id, { code, self_registered: true, via: 'site' });
-    return row;
-  });
-  hits.push(now); regHits.set(ip, hits);
-  res.json({ token: sign({ kind: 'client', id: cl.id, code: cl.code }), client: { code: cl.code, name: cl.first_name } });
-}));
+// саморегистрации нет: клиента с кодом заводит администратор (решение владельца 2027-01-01).
+// Ответ нужен страницам, открытым до обновления
+const { normPhone } = require('./phone');
+r.post('/auth/register', (req, res, next) => next(new HttpError(403, 'REGISTRATION_CLOSED', 'Личный код EXPO выдаёт администратор. Позвоните в техподдержку')));
 
 // для страницы входа: в каком боте клиент может получить новый пароль
 r.get('/bot', wrap(async (req, res) => res.json({ bot: await clientBotUsername() })));

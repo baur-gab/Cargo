@@ -320,7 +320,7 @@ VIEWS[''] = async (el) => {
       <div class="card"><h3>Статусы отправлений</h3>${donut(o)}</div>
     </div>
     <div class="card"><h3>Последние операции</h3><div class="list">${o.recent.map((a) => `<div class="li"><div style="flex:1"><b>${OP[a.action]}</b><br><small style="color:var(--mut)">${esc(opText(a))}</small></div><small style="color:var(--mut);text-align:right">${dt(a.created_at)}<br>${esc(a.user_name || '')}</small></div>`).join('') || '<div class="empty">Операций пока нет</div>'}</div></div>
-    <div class="foot"><div><span>Последний код клиента</span><b>${o.last_code}</b></div><div><span>Следующий код</span><b style="color:var(--blue)">${o.next_code}</b></div><div><span>Всего трек-кодов</span><b>${fmt(o.total)}</b></div></div>`;
+    <div class="foot"><div><span>Последний созданный клиент</span><b>${o.last_code ? 'EXPO' + o.last_code : '—'}</b></div><div><span>Всего трек-кодов</span><b>${fmt(o.total)}</b></div></div>`;
     document.querySelectorAll('[data-d]').forEach((b2) => (b2.onclick = () => { S.days = +b2.dataset.d; load(); }));
   };
   $('#topctl').innerHTML = branchSelect('fbr', true);
@@ -417,11 +417,11 @@ VIEWS.clients = async (el) => {
   head('Клиенты', 'Поиск по коду или телефону, правка данных и Telegram');
   const canEdit = ['owner', 'branch_admin'].includes(S.user.role), owner = S.user.role === 'owner';
   el.innerHTML = `<div class="card"><h3>Найти клиента</h3><div class="row" style="margin-bottom:12px"><input id="q" placeholder="Код (208 или EXPO208), телефон (8 775… или +7 775…) или имя" style="flex:1;min-width:220px;font-size:17px" autofocus></div><div class="tbl cl-list" id="tb"></div></div>
-    <div class="${owner ? 'grid2b' : ''}"><div class="card"><h3>Новый клиент</h3><form class="form" id="nf">
-    <label class="f">Имя (необязательно)<input id="fn"></label><label class="f">Телефон<input id="ph" type="tel" required></label>${owner ? '<label class="f">Личный код вручную (необязательно)<input id="mc" inputmode="numeric" maxlength="8" placeholder="пусто = выдать автоматически"></label>' : ''}${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
+    ${canEdit ? `<div class="${owner ? 'grid2b' : ''}"><div class="card"><h3>Новый клиент</h3><form class="form" id="nf">
+    <label class="f">Код клиента<input id="mc" inputmode="numeric" maxlength="8" required placeholder="например 1435"></label><label class="f">Имя (необязательно)<input id="fn"></label><label class="f">Телефон<input id="ph" type="tel" required></label>${branchSelect()}<button class="btn">Зарегистрировать</button></form><div id="nm" style="margin-top:12px"></div></div>
     ${owner ? `<div class="card"><h3>Загрузить базу клиентов из файла</h3>
-      <p class="hint" style="margin-top:0">Файл Excel (.xlsx) или CSV, столбцы: <b>Код | Имя | Телефон</b> (код — «208» или «EXPO208», телефон в любом виде). <details style="display:inline"><summary style="display:inline;cursor:pointer;color:var(--blue)">подробнее</summary> Столбец «Фамилия» в старых файлах пропускается. Клиенты с кодом, который уже есть в базе, пропускаются (ничего не перезаписывается). Новые коды продолжатся после самого большого из файла.</details></p>
-      <form class="form" id="cif">${branchSelect('cib')}<label class="f">Файл .xlsx или .csv<input type="file" id="cifl" accept=".xlsx,.csv" required></label><button class="btn sec">Проверить файл</button><button class="btn sec" type="button" id="ctpl">⬇ Скачать шаблон</button></form><div id="cim" style="margin-top:12px"></div></div>` : ''}</div>
+      <p class="hint" style="margin-top:0">Файл Excel (.xlsx) или CSV, столбцы: <b>Код | Имя | Телефон</b> (код — «208» или «EXPO208», телефон в любом виде). <details style="display:inline"><summary style="display:inline;cursor:pointer;color:var(--blue)">подробнее</summary> Столбец «Фамилия» в старых файлах пропускается. Клиенты с кодом, который уже есть в базе, пропускаются (ничего не перезаписывается).</details></p>
+      <form class="form" id="cif">${branchSelect('cib')}<label class="f">Файл .xlsx или .csv<input type="file" id="cifl" accept=".xlsx,.csv" required></label><button class="btn sec">Проверить файл</button><button class="btn sec" type="button" id="ctpl">⬇ Скачать шаблон</button></form><div id="cim" style="margin-top:12px"></div></div>` : ''}</div>` : ''}
     ${canEdit ? '<div class="card"><details id="cdd"><summary style="cursor:pointer;font-weight:700">Удалённые клиенты</summary><p class="hint">Восстановленный клиент получает прежний код, имя и телефон. Оплаты, взвешивания и старые посылки не возвращаются.</p><div id="cdm"></div><div class="tbl" id="cdl"></div></details></div>' : ''}`;
   let rows = [];
   const list = async () => {
@@ -429,7 +429,7 @@ VIEWS.clients = async (el) => {
     $('#tb').innerHTML = `<table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>В пути</th><th>На складе</th><th>Выдано</th><th>Telegram</th><th>Регистрация</th>${canEdit ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((c, i) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.first_name) || '<span style="color:var(--mut)">без имени</span>'} ${c.active ? '' : '<span class="tag er">отключён</span>'}</td><td class="nw">${esc(c.phone)}</td><td>${c.in_transit}</td><td>${c.on_stock}</td><td>${c.issued}</td><td>${tgTag(c)}</td><td>${dd(c.created_at)}</td>${canEdit ? `<td><button class="btn sec" data-ed="${i}" style="min-height:36px">Изменить</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="9" class="empty">Ничего не найдено</td></tr>'}</tbody></table>`;
     document.querySelectorAll('[data-ed]').forEach((b) => (b.onclick = () => editClient({ ...rows[b.dataset.ed] }, () => list())));
   };
-  const LOGIN_INIT = 'Вход в кабинет: телефон и первичный пароль («Регистрация» → «Действующий клиент»), потом клиент придумает свой';
+  const LOGIN_INIT = 'Вход в кабинет: телефон и первичный пароль (кнопка «Первый вход»), потом клиент придумает свой';
   const deleted = async () => {
     const d = await api('GET', '/clients/deleted');
     $('#cdl').innerHTML = `<table><thead><tr><th>Код</th><th>Клиент</th><th>Телефон</th><th>Удалён</th><th>Кто удалил</th><th></th></tr></thead><tbody>${d.map((c) => `<tr><td><b class="mono">EXPO${c.code}</b></td><td>${esc(c.name) || '<span style="color:var(--mut)">без имени</span>'}</td><td class="nw">${esc(c.phone) || '—'}</td><td class="nw">${dt(c.created_at)}</td><td>${esc(c.user_name || '')}</td><td><button class="btn sec" data-rst="${c.id}" data-code="${c.code}" style="min-height:36px">Восстановить</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Удалённых клиентов нет</td></tr>'}</tbody></table>`;
@@ -469,10 +469,10 @@ VIEWS.clients = async (el) => {
       const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'Шаблон-клиенты.xlsx'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     });
   }
-  $('#nf').onsubmit = act(async (e) => {
+  if (canEdit) $('#nf').onsubmit = act(async (e) => {
     e.preventDefault();
     try {
-      const c = await api('POST', '/clients', { first_name: $('#fn').value, phone: $('#ph').value, code: $('#mc')?.value || undefined, branch_id: brVal() || undefined });
+      const c = await api('POST', '/clients', { first_name: $('#fn').value, phone: $('#ph').value, code: $('#mc').value, branch_id: brVal() || undefined });
       $('#nm').innerHTML = `<div class="msg ok">Клиент зарегистрирован. Личный код: <b class="big">${c.code}</b><br>${c.initial ? LOGIN_INIT : `Пароль для кабинета (показывается один раз): <b class="mono">${esc(c.password)}</b> · вход на главной странице сайта`}</div>`;
       $('#nf').reset(); list();
     } catch (err) { msg($('#nm'), err.message); }
@@ -2010,7 +2010,7 @@ VIEWS.settings = async (el) => {
       <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><label class="f">Адрес склада в Астане<input id="cbw" value="${esc(cab.wh_address)}" placeholder="ул. …, 1"></label><label class="f">Телефон склада<input id="cbp" value="${esc(cab.wh_phone)}" placeholder="8 7XX XXX XX XX"></label><label class="f">Часы работы<input id="cbh" value="${esc(cab.wh_hours)}" placeholder="Пн–Сб 10:00–20:00"></label><label class="f">Ссылка на карту (2ГИС, необязательно)<input id="cbm" value="${esc(cab.wh_map)}" placeholder="https://2gis.kz/…"></label></div>
       <div><button class="btn sec" id="cbsv">Сохранить</button> <a class="btn sec" href="/" target="_blank" rel="noopener">Открыть кабинет</a></div><div id="cbmm"></div></div></div>
     ${S.user.role === 'owner' ? `<div class="card"><h3>Первичный пароль клиентов</h3>
-    <p class="hint">Этот пароль получают клиенты, которых вы заводите сами: при приёмке, в «Клиенты» и импортом из Excel. Клиент входит на сайте через «Регистрация» → «Действующий клиент» по телефону и этому паролю, а потом сразу придумывает свой. Пароль хранится зашифрованным, посмотреть его потом нельзя.</p>
+    <p class="hint">Этот пароль получают клиенты, которых вы заводите сами: при приёмке, в «Клиенты» и импортом из Excel. Клиент входит на сайте через кнопку «Первый вход» по телефону и этому паролю, а потом сразу придумывает свой. Пароль хранится зашифрованным, посмотреть его потом нельзя.</p>
     <div class="list"><div class="msg ${s.ip_set ? 'ok' : 'wr'}" id="ipst">${s.ip_set ? 'Первичный пароль задан' : 'Не задан: новым клиентам выдаётся случайный пароль'}</div>
       <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><label class="f">${s.ip_set ? 'Новый первичный пароль' : 'Первичный пароль'}<input id="ipw" type="text" autocomplete="off" spellcheck="false" placeholder="не короче 6 символов"></label><button class="btn sec" id="ips" style="align-self:end">Сохранить</button>${s.ip_set ? '<button class="btn sec" id="ipd" style="align-self:end">Отключить</button>' : ''}</div><div id="ipm"></div></div></div>` : ''}
     <div class="card"><h3>Резервные копии базы</h3>
