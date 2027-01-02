@@ -16,6 +16,11 @@ Node.js 22 + Express + PostgreSQL. Фронтенд без сборки (PWA).
 ## Интернет-доступ
 Поставьте перед приложением HTTPS (Caddy / nginx + Let's Encrypt).
 
+## Стенд разработки
+Обновления сначала идут на стенд (ветка `staging`), потом на прод (`main`): порядок в `CLAUDE.md`. Установка стенда на сервер прода (от root, можно повторять):
+    bash deploy/staging/install.sh
+Нужна DNS-запись A `staging` на этот сервер. Копия базы обезличивается (`deploy/staging/anonymize.sql`) и обновляется раз в неделю или командой `expo-staging-refresh`.
+
 ## Распознавание фото накладной
 Папка `scanner/` — Python-сервис (Python 3.11+): находит номер под штрих-кодом и код `EXPO` + 3 или 4 цифры (личный код клиента).
     python -m venv .venv && .venv/bin/pip install -r scanner/requirements.txt

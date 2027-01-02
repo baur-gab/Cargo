@@ -99,7 +99,7 @@ r.post('/test', wrap(async (req, res) => {
 
 // обновление с GitHub не выкатилось: сервер пишет итог в deploy-status.json. Обычная выкатка занимает 1–2 минуты,
 // поэтому жалуемся, только если один и тот же статус, отличный от ok, держится дольше 10 минут
-const DEPLOY_URL = process.env.DEPLOY_STATUS_URL ?? 'https://expo-cargoast.kz/deploy-status.json';
+const DEPLOY_URL = process.env.DEPLOY_STATUS_URL ?? (require('./stand').STAND ? '' : 'https://expo-cargoast.kz/deploy-status.json');
 const DEPLOY_WAIT = Number(process.env.DEPLOY_WAIT_MS) || 10 * 60e3;
 let badDeploy = null;
 async function checkDeploy() {

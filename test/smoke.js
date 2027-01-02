@@ -1,6 +1,6 @@
 const ExcelJS = require('exceljs');
 const assert = require('assert');
-const B = 'http://localhost:3000/api';
+const B = (process.env.SMOKE_URL || 'http://localhost:3000') + '/api';
 let T;
 const call = async (m, p, body, tok = T) => {
   const r = await fetch(B + p, { method: m, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: body ? JSON.stringify(body) : undefined });
@@ -91,6 +91,10 @@ const call = async (m, p, body, tok = T) => {
   const me = (await call('GET', '/client/me', null, ctok)).j; assert.strictEqual(me.code, ct.code);
   console.log('OK права: склад не создаёт филиалы, клиент не попадает в админ-API');
 
+  // подсказка «следующий код»: клиент с этим кодом становится последним (случайные большие коды выше на неё не влияют)
+  const next = (await call('GET', '/clients/last-code')).j.next;
+  assert.strictEqual((await call('POST', '/clients', { code: next, first_name: 'След', phone: '87003334455', branch_id: 1 })).s, 200, 'следующий код');
+  assert.ok((await call('GET', '/clients/last-code')).j.last >= next, 'последний код');
   const ov = (await call('GET', '/stats/overview')).j;
   assert.ok(ov.last_code > 0 && ov.series.length === 30, 'обзор'); console.log('Обзор:', { clients: ov.clients, last: ov.last_code, in_transit: ov.in_transit, on_stock: ov.on_stock, issued: ov.issued });
   console.log('ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ');
