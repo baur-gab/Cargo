@@ -26,7 +26,7 @@ fi
 if ss -ltnH "sport = :$PORT" | grep -q . && ! systemctl is-active -q expo-cargo-staging.service; then echo "Порт $PORT занят"; exit 1; fi
 
 id expo-staging >/dev/null 2>&1 || useradd --system --home-dir $BASE/home --shell /usr/sbin/nologin expo-staging
-mkdir -p $BASE/state/www $CONF /var/www/expo-staging-acme
+mkdir -p $BASE/state/www $CONF
 install -d -o expo-staging -g expo-staging -m 750 $BASE/home
 chmod 700 $CONF
 
@@ -138,54 +138,8 @@ systemctl daemon-reload
 /usr/local/sbin/expo-staging-refresh
 systemctl enable -q --now expo-cargo-staging.service expo-cargo-staging-deploy.timer expo-cargo-staging-refresh.timer
 
-# nginx: вход на стенд по секретной ссылке (cookie). Обычный пароль nginx не подходит: сайт сам использует заголовок Authorization.
-N=/etc/nginx/sites-available/expo-cargo-staging
-site() { # $1 = tls|http
-  echo "map \$cookie_expo_stand \$expo_stand_ok { default 0; \"$GATE_KEY\" 1; }"
-  echo "server { listen 80; server_name $DOMAIN; location /.well-known/acme-challenge/ { root /var/www/expo-staging-acme; } location / { return 301 https://\$host\$request_uri; } }"
-  [ "$1" = tls ] || return 0
-  cat <<X
-server {
-  listen 443 ssl;
-  server_name $DOMAIN;
-  ssl_certificate ${CERT_DIR:-/etc/letsencrypt/live/$DOMAIN}/fullchain.pem;
-  ssl_certificate_key ${CERT_DIR:-/etc/letsencrypt/live/$DOMAIN}/privkey.pem;
-  access_log off;
-  client_max_body_size 30m;
-  add_header X-Robots-Tag "noindex, nofollow" always;
-  location = /deploy-status.json { root $BASE/state/www; default_type application/json; add_header Cache-Control no-store always; }
-  location = /open/$GATE_KEY {
-    add_header Set-Cookie "expo_stand=$GATE_KEY; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax" always;
-    add_header Cache-Control no-store always;
-    return 302 /admin;
-  }
-  location / {
-    if (\$expo_stand_ok = 0) { return 403; }
-    proxy_pass http://127.0.0.1:$PORT;
-    proxy_set_header Host \$host;
-    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_read_timeout 150s;
-  }
-}
-X
-}
-apply() { # при ошибке nginx возвращаем прежнее, чтобы не задеть прод
-  cp -a $N $N.bak 2>/dev/null || true
-  (umask 077; site "$1" > $N); ln -sfn $N /etc/nginx/sites-enabled/expo-cargo-staging
-  if nginx -t 2>/tmp/expo-staging-nginx.log; then systemctl reload nginx; rm -f $N.bak; return 0; fi
-  cat /tmp/expo-staging-nginx.log
-  if [ -f $N.bak ]; then mv $N.bak $N; else rm -f /etc/nginx/sites-enabled/expo-cargo-staging $N; fi
-  echo "nginx не принял настройку стенда, прежняя возвращена"; return 1
-}
-CERT=${CERT_DIR:-/etc/letsencrypt/live/$DOMAIN}
-if [ ! -f "$CERT/fullchain.pem" ]; then
-  apply http
-  if ! certbot certonly --webroot -w /var/www/expo-staging-acme -d "$DOMAIN" -n --agree-tos --deploy-hook "systemctl reload nginx"; then
-    echo "Сертификат не получен. Проверьте DNS: A-запись $DOMAIN должна вести на этот сервер. Потом запустите install.sh ещё раз."; exit 1
-  fi
-fi
-apply tls
+. "$SRC/../lib-nginx.sh"
+publish_site expo-cargo-staging "$DOMAIN" "$PORT" "$GATE_KEY" /admin $BASE/state/www
 echo
 echo "Стенд готов:   https://$DOMAIN"
 echo "Вход на стенд: https://$DOMAIN/open/$GATE_KEY"

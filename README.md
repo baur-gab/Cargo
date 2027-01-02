@@ -21,6 +21,10 @@ Node.js 22 + Express + PostgreSQL. Фронтенд без сборки (PWA).
     bash deploy/staging/install.sh
 Нужна DNS-запись A `staging` на этот сервер. Копия базы обезличивается (`deploy/staging/anonymize.sql`) и обновляется раз в неделю или командой `expo-staging-refresh`.
 
+## Демо для показа
+    bash deploy/demo/install.sh
+Отдельный сайт с выдуманными данными (DNS-запись A `demo`). Локально: `APP_ENV=demo DATABASE_URL=postgres://…/cargo_demo node server/index.js`, страница `/demo`.
+
 ## Распознавание фото накладной
 Папка `scanner/` — Python-сервис (Python 3.11+): находит номер под штрих-кодом и код `EXPO` + 3 или 4 цифры (личный код клиента).
     python -m venv .venv && .venv/bin/pip install -r scanner/requirements.txt

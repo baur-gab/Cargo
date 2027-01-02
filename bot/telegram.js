@@ -1001,9 +1001,9 @@ async function superviseClientBot() {
 
 // ---------- запуск ----------
 async function main() {
-  // на стенде разработки боты не работают никогда: иначе сообщения уйдут настоящим клиентам (проверять можно с поддельным TELEGRAM_API)
+  // на стендах (разработка, демо) боты не работают никогда: иначе сообщения уйдут настоящим клиентам (проверять можно с поддельным TELEGRAM_API)
   if (require('../server/stand').STAND && API === 'https://api.telegram.org') {
-    console.log('Стенд разработки: Telegram-бот выключен.');
+    console.log('Стенд: Telegram-бот выключен.');
     process.exit(0);
   }
   if (!TOKEN) {

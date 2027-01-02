@@ -10,7 +10,7 @@ app.set('trust proxy', 'loopback');
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 const PUB = path.join(__dirname, '../public');
-stand.mount(app, PUB); // только на стенде разработки: плашка «СТЕНД» и запрет токенов ботов
+stand.mount(app, PUB); // только на стендах (разработка, демо); на проде ничего не делает
 app.use('/api/client', require('./client'));
 app.use('/api/reports', require('./reports'));
 app.use('/api/finance', require('./finance').router);
